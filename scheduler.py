@@ -9,7 +9,6 @@ import threading
 
 import db
 import fetcher
-import probe
 
 TICK_SECONDS = 60
 _busy = threading.Lock()
@@ -57,7 +56,6 @@ class Scheduler:
 
 
 def _loop():
-    probe.main()  # one-off run on Render; removed in the next commit
     scheduler, pause = Scheduler(), threading.Event()
     while True:
         scheduler.tick()
