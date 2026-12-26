@@ -449,6 +449,43 @@ def settle_ticket(
         conn.isolation_level = prev_isolation
 
 
+def confirm_result(conn: sqlite3.Connection, result_id: str, confirmed_by: str) -> dict:
+    prev_isolation = conn.isolation_level
+    conn.isolation_level = None
+    cur = conn.cursor()
+    cur.execute("BEGIN IMMEDIATE")
+    try:
+        row = cur.execute(
+            """SELECT entered_by, confirm_status, superseded_by, settlement_hash
+               FROM trial_result WHERE result_id = ?""",
+            (result_id,),
+        ).fetchone()
+        if not row:
+            raise ValueError(f"Missing result {result_id}")
+        entered_by, status, superseded_by, settlement_hash = row
+        if superseded_by is not None:
+            raise ValueError(f"Result {result_id} has been superseded")
+        if status == "CONFIRMED":
+            raise ValueError(f"Result {result_id} is already confirmed")
+        if confirmed_by == entered_by:
+            raise ValueError("confirmed_by must differ from entered_by")
+        confirmed_at = now_utc()
+        confirm_hash = sha256(f"{settlement_hash}|{confirmed_by}|{confirmed_at}")
+        cur.execute(
+            """UPDATE trial_result SET confirm_status = 'CONFIRMED', confirmed_by = ?,
+               confirmed_at_utc = ?, confirm_hash = ? WHERE result_id = ?""",
+            (confirmed_by, confirmed_at, confirm_hash, result_id),
+        )
+        _refresh_trial_state(cur)
+        cur.execute("COMMIT")
+        return {"result_id": result_id, "confirm_status": "CONFIRMED", "confirm_hash": confirm_hash}
+    except Exception:
+        cur.execute("ROLLBACK")
+        raise
+    finally:
+        conn.isolation_level = prev_isolation
+
+
 def settle_multi_ticket(
     conn: sqlite3.Connection,
     result_id: str,
@@ -669,10 +706,9 @@ def settle_multi(legs: list[dict], stake: float, commission_rate: float = 0.0) -
         return {"outcome": "UNSETTLED", "return": None, "net": None}
     if any(l["outcome"] == "LOSS" for l in non_void):
         return {"outcome": "LOSS", "return": 0.00, "net": round(-stake, 2)}
-    prod = 1.0
+    gross = 1.0
     for l in non_void:
-        prod *= (l["odds"] - 1.0)
-    gross = 1.0 + prod
+        gross *= l["odds"]
     net_price = 1.0 + (gross - 1.0) * (1.0 - commission_rate)
     payout = round(stake * net_price, 2)
     return {"outcome": "WIN", "return": payout, "net": round(payout - stake, 2)}

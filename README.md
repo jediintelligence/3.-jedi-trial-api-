@@ -12,3 +12,9 @@ with `STAGING_BASE_URL` as the fallback.
 
 ## Environment variables
 `ODDS_API_KEY`, `STAGING_BASE_URL`, `TEST_TOKEN_1`, `TEST_TOKEN_2`
+
+## Staging gate
+`python gate.py` with `STAGING_BASE_URL`, `TEST_TOKEN_1` (fresh) and
+`TEST_TOKEN_2` (issued over 24h ago, same value as on the server).
+Exit 0 means every check passed. `/confirm` needs both tokens fresh,
+so renew `TEST_TOKEN_2` after the gate.

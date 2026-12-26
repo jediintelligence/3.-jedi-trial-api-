@@ -1,15 +1,17 @@
 import hmac
+import math
 import os
 import sqlite3
 import threading
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 
 from flask import Flask, g, jsonify, request
 
 import db
-from engine import settle_ticket
+import engine
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
@@ -80,30 +82,150 @@ def health():
     return jsonify(status="ok")
 
 
-REQUIRED = ("result_id", "ticket_id", "outcome", "official_source_url")
-OPTIONAL = ("void_reason", "supersedes")
+MARKET_TYPES = ("MATCH", "FUTURES", "LINE", "SPECIAL")
+OUTCOMES = ("WIN", "LOSS", "VOID", "UNSETTLED")
 
 
-@app.post("/settle")
-def settle():
-    payload = request.get_json(silent=True)
-    if not isinstance(payload, dict):
-        return jsonify(error="JSON object required"), 400
-    # entered_by comes from the token. confirmed_by is refused: one caller
-    # must not be able to claim the second person's confirmation.
-    unknown = sorted(set(payload) - set(REQUIRED) - set(OPTIONAL))
-    if unknown:
-        return jsonify(error="fields not accepted", fields=unknown), 400
-    bad = [k for k in REQUIRED if not isinstance(payload.get(k), str) or not payload[k]]
-    bad += [k for k in OPTIONAL if not isinstance(payload.get(k), (str, type(None)))]
-    if bad:
-        return jsonify(error="missing or invalid fields", fields=bad), 400
+def _require(ok, message):
+    if not ok:
+        raise ValueError(message)
 
-    conn = db.connect()
-    try:
-        result = settle_ticket(conn, entered_by=g.token_name, **payload)
-    except (ValueError, sqlite3.IntegrityError) as exc:
-        return jsonify(error=str(exc)), 400
-    finally:
-        conn.close()
-    return jsonify(result)
+
+def _fields(data, required, optional=()):
+    _require(isinstance(data, dict), "JSON object required")
+    unknown = sorted(set(data) - set(required) - set(optional))
+    _require(not unknown, f"fields not accepted: {unknown}")
+    missing = [k for k in required if data.get(k) in (None, "")]
+    _require(not missing, f"missing fields: {missing}")
+    return data
+
+
+def _text(data, *keys):
+    for key in keys:
+        value = data.get(key)
+        _require(value is None or (isinstance(value, str) and value), f"{key} must be text")
+
+
+def _number(value, name):
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+    _require(ok and math.isfinite(value), f"{name} must be a number")
+    return float(value)
+
+
+def _utc(data, key):
+    # The engine compares these as strings, so only one format is safe.
+    if data.get(key) is not None:
+        try:
+            datetime.strptime(data[key], "%Y-%m-%dT%H:%M:%SZ")
+        except (TypeError, ValueError):
+            raise ValueError(f"{key} must be YYYY-MM-DDTHH:MM:SSZ") from None
+
+
+def route(path):
+    """POST route that runs with its own connection and maps bad input to 400."""
+    def wrap(handler):
+        @wraps(handler)
+        def view():
+            conn = db.connect()
+            try:
+                return jsonify(handler(conn, request.get_json(silent=True)))
+            except (ValueError, sqlite3.IntegrityError) as exc:
+                return jsonify(error=str(exc)), 400
+            finally:
+                conn.close()
+        app.post(path)(view)
+        return handler
+    return wrap
+
+
+@route("/market")
+def create_market(conn, data):
+    d = _fields(data, ("market_id", "sport", "market_type"),
+                ("event_start_utc", "scheduled_conclusion_utc"))
+    _text(d, "market_id", "sport", "market_type")
+    _require(d["market_type"] in MARKET_TYPES, "invalid market_type")
+    _utc(d, "event_start_utc")
+    _utc(d, "scheduled_conclusion_utc")
+    with conn:
+        conn.execute(
+            "INSERT INTO market (market_id, sport, market_type, event_start_utc, "
+            "scheduled_conclusion_utc) VALUES (?,?,?,?,?)",
+            (d["market_id"], d["sport"], d["market_type"],
+             d.get("event_start_utc"), d.get("scheduled_conclusion_utc")),
+        )
+    return {"market_id": d["market_id"]}
+
+
+def _market_type(conn, market_id):
+    row = conn.execute("SELECT market_type FROM market WHERE market_id = ?", (market_id,)).fetchone()
+    _require(row, f"Missing market {market_id}")
+    return row[0]
+
+
+@route("/ticket")
+def create_ticket(conn, data):
+    d = _fields(data, ("ticket_id", "market_id", "selection", "stake"), ("legs",))
+    _text(d, "ticket_id", "market_id", "selection")
+    stake = _number(d["stake"], "stake")
+    legs = d.get("legs") or []
+    _require(isinstance(legs, list), "legs must be a list")
+    with conn:
+        conn.execute(
+            "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake) "
+            "VALUES (?,?,?,?,?)",
+            (d["ticket_id"], d["market_id"], _market_type(conn, d["market_id"]),
+             d["selection"], stake),
+        )
+        for leg in legs:
+            _fields(leg, ("ticket_leg_id", "market_id", "selection", "odds"))
+            _text(leg, "ticket_leg_id", "market_id", "selection")
+            conn.execute(
+                "INSERT INTO ticket_leg (ticket_leg_id, ticket_id, market_id, market_type, "
+                "selection, odds) VALUES (?,?,?,?,?,?)",
+                (leg["ticket_leg_id"], d["ticket_id"], leg["market_id"],
+                 _market_type(conn, leg["market_id"]), leg["selection"],
+                 _number(leg["odds"], "odds")),
+            )
+    return {"ticket_id": d["ticket_id"], "legs": len(legs)}
+
+
+@route("/lock")
+def lock(conn, data):
+    d = _fields(data, ("ticket_id", "price_taken"))
+    _text(d, "ticket_id")
+    return engine.lock_ticket(conn, d["ticket_id"], _number(d["price_taken"], "price_taken"))
+
+
+# entered_by and confirmed_by always come from the token, never from the body.
+@route("/settle")
+def settle(conn, data):
+    d = _fields(data, ("result_id", "ticket_id", "outcome", "official_source_url"),
+                ("void_reason", "supersedes"))
+    _text(d, *d)
+    has_legs = conn.execute("SELECT 1 FROM ticket_leg WHERE ticket_id = ?", (d["ticket_id"],)).fetchone()
+    _require(not has_legs, "ticket has legs: use /settle-multi")
+    return engine.settle_ticket(conn, entered_by=g.token_name, **d)
+
+
+@route("/settle-multi")
+def settle_multi(conn, data):
+    d = _fields(data, ("result_id", "ticket_id", "leg_outcomes", "official_source_url"),
+                ("commission_rate", "supersedes"))
+    _text(d, "result_id", "ticket_id", "official_source_url", "supersedes")
+    _require(isinstance(d["leg_outcomes"], list), "leg_outcomes must be a list")
+    for leg in d["leg_outcomes"]:
+        _fields(leg, ("ticket_leg_id", "outcome"), ("void_reason", "official_source_url"))
+        _text(leg, *leg)
+        _require(leg["outcome"] in OUTCOMES, "invalid leg outcome")
+    ids = [leg["ticket_leg_id"] for leg in d["leg_outcomes"]]
+    _require(len(ids) == len(set(ids)), "duplicate ticket_leg_id")
+    rate = _number(d.get("commission_rate", 0.0), "commission_rate")
+    _require(0 <= rate < 1, "commission_rate must be from 0 to below 1")
+    return engine.settle_multi_ticket(conn, entered_by=g.token_name, **{**d, "commission_rate": rate})
+
+
+@route("/confirm")
+def confirm(conn, data):
+    d = _fields(data, ("result_id",))
+    _text(d, "result_id")
+    return engine.confirm_result(conn, d["result_id"], g.token_name)
