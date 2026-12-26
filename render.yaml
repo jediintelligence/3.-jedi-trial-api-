@@ -9,7 +9,7 @@ services:
     buildCommand: pip install -r requirements.txt pytest && python -m pytest
     # Assumes app.py exposes `app` and gunicorn is in requirements.txt.
     # Confirm when the API file arrives.
-    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT
+    startCommand: gunicorn app:app --workers 1 --threads 4 --bind 0.0.0.0:$PORT
     healthCheckPath: /health
     autoDeploy: true
     envVars:
@@ -19,6 +19,7 @@ services:
       # Leave unset for the first deploy.
       - key: STAGING_BASE_URL
         sync: false
+      # Format <token>:<issued_at ISO with timezone>; expires after 24h.
       - key: TEST_TOKEN_1
         sync: false
       - key: TEST_TOKEN_2
