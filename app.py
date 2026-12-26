@@ -164,17 +164,17 @@ def _market_type(conn, market_id):
 
 @route("/ticket")
 def create_ticket(conn, data):
-    d = _fields(data, ("ticket_id", "market_id", "selection", "stake"), ("legs",))
-    _text(d, "ticket_id", "market_id", "selection")
+    d = _fields(data, ("ticket_id", "market_id", "operator_id", "selection", "stake"), ("legs",))
+    _text(d, "ticket_id", "market_id", "operator_id", "selection")
     stake = _number(d["stake"], "stake")
     legs = d.get("legs") or []
     _require(isinstance(legs, list), "legs must be a list")
     with conn:
         conn.execute(
-            "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake) "
-            "VALUES (?,?,?,?,?)",
+            "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, "
+            "selection, stake) VALUES (?,?,?,?,?,?)",
             (d["ticket_id"], d["market_id"], _market_type(conn, d["market_id"]),
-             d["selection"], stake),
+             d["operator_id"], d["selection"], stake),
         )
         for leg in legs:
             _fields(leg, ("ticket_leg_id", "market_id", "selection", "odds"))
@@ -210,7 +210,7 @@ def settle(conn, data):
 @route("/settle-multi")
 def settle_multi(conn, data):
     d = _fields(data, ("result_id", "ticket_id", "leg_outcomes", "official_source_url"),
-                ("commission_rate", "supersedes"))
+                ("supersedes",))
     _text(d, "result_id", "ticket_id", "official_source_url", "supersedes")
     _require(isinstance(d["leg_outcomes"], list), "leg_outcomes must be a list")
     for leg in d["leg_outcomes"]:
@@ -219,9 +219,7 @@ def settle_multi(conn, data):
         _require(leg["outcome"] in OUTCOMES, "invalid leg outcome")
     ids = [leg["ticket_leg_id"] for leg in d["leg_outcomes"]]
     _require(len(ids) == len(set(ids)), "duplicate ticket_leg_id")
-    rate = _number(d.get("commission_rate", 0.0), "commission_rate")
-    _require(0 <= rate < 1, "commission_rate must be from 0 to below 1")
-    return engine.settle_multi_ticket(conn, entered_by=g.token_name, **{**d, "commission_rate": rate})
+    return engine.settle_multi_ticket(conn, entered_by=g.token_name, **d)
 
 
 @route("/confirm")

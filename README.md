@@ -18,3 +18,8 @@ with `STAGING_BASE_URL` as the fallback.
 `TEST_TOKEN_2` (issued over 24h ago, same value as on the server).
 Exit 0 means every check passed. `/confirm` needs both tokens fresh,
 so renew `TEST_TOKEN_2` after the gate.
+
+## /confirm and two-person checks
+`/confirm` is only two-eyes if `TEST_TOKEN_2` sits on another person's
+device. Anyone who can read the Render environment variables can see
+both tokens, so that person must not use the second one.

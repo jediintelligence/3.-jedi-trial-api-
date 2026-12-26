@@ -55,6 +55,7 @@ MIGRATION_001_STATEMENTS = [
         market_type TEXT NOT NULL CHECK (market_type IN ('MATCH','FUTURES','LINE','SPECIAL')),
         selection TEXT NOT NULL,
         stake REAL NOT NULL CHECK (stake > 0),
+        operator_id TEXT NOT NULL REFERENCES operator_registry(operator_id),
         chain_seq INTEGER NULL,
         prev_hash TEXT NULL,
         lock_hash TEXT NULL,
@@ -248,6 +249,18 @@ def lock_ticket(conn: sqlite3.Connection, ticket_id: str, price_taken: float) ->
         if ev_start is not None and not (lock_time < ev_start):
             raise ValueError(
                 f"lock_time_utc ({lock_time}) must be strictly before event_start_utc ({ev_start})"
+            )
+
+        started = cur.execute(
+            """SELECT l.ticket_leg_id, m.event_start_utc
+               FROM ticket_leg l JOIN market m ON m.market_id = l.market_id
+               WHERE l.ticket_id = ? AND m.event_start_utc IS NOT NULL
+                 AND m.event_start_utc <= ?""",
+            (ticket_id, lock_time),
+        ).fetchone()
+        if started:
+            raise ValueError(
+                f"Leg '{started[0]}' market started at {started[1]}, at or before lock time {lock_time}"
             )
 
         last = cur.execute(
@@ -493,7 +506,6 @@ def settle_multi_ticket(
     leg_outcomes: list[dict],
     official_source_url: str,
     entered_by: str,
-    commission_rate: float = 0.0,
     confirmed_by: str | None = None,
     supersedes: str | None = None,
 ) -> dict:
@@ -503,11 +515,15 @@ def settle_multi_ticket(
     cur.execute("BEGIN IMMEDIATE")
     try:
         trow = cur.execute(
-            "SELECT stake FROM trial_ticket WHERE ticket_id = ?", (ticket_id,)
+            """SELECT t.stake, o.commission_rate
+               FROM trial_ticket t
+               JOIN operator_registry o ON o.operator_id = t.operator_id
+               WHERE t.ticket_id = ?""",
+            (ticket_id,),
         ).fetchone()
         if not trow:
             raise ValueError(f"Missing ticket {ticket_id}")
-        stake = trow[0]
+        stake, commission_rate = trow[0], float(trow[1])
 
         db_legs = cur.execute(
             """SELECT l.ticket_leg_id, l.market_type, l.odds, m.sport
@@ -724,6 +740,11 @@ def run_tests():
     mig = cur.execute("SELECT version FROM schema_migrations WHERE version = 1").fetchone()
     assert mig == (1,), "schema_migrations not written on apply"
 
+    cur.execute(
+        "INSERT INTO operator_registry (operator_id, health, commission_rate, supports_multis, preferred_singles) "
+        "VALUES ('op_test','UNVERIFIED','0.00',1,0)"
+    )
+
     try:
         close_trial(conn)
         raise AssertionError("close_trial should reject closing from PENDING")
@@ -735,7 +756,7 @@ def run_tests():
     )
     try:
         cur.execute(
-            "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake) VALUES ('T_ZERO','M1','MATCH','H1',0.0)"
+            "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake, operator_id) VALUES ('T_ZERO','M1','MATCH','H1',0.0,'op_test')"
         )
         raise AssertionError("CHECK (stake > 0) failed")
     except sqlite3.IntegrityError:
@@ -743,14 +764,14 @@ def run_tests():
 
     try:
         cur.execute(
-            "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake) VALUES ('T_BAD','M1','FUTURES','H1',10.0)"
+            "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake, operator_id) VALUES ('T_BAD','M1','FUTURES','H1',10.0,'op_test')"
         )
         raise AssertionError("Trigger failed to reject mismatched trial_ticket.market_type")
     except sqlite3.IntegrityError:
         pass
 
     cur.execute(
-        "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake) VALUES ('T1','M1','MATCH','H1',10.0)"
+        "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake, operator_id) VALUES ('T1','M1','MATCH','H1',10.0,'op_test')"
     )
 
     try:
@@ -784,7 +805,7 @@ def run_tests():
         "INSERT INTO market (market_id, sport, market_type, event_start_utc) VALUES ('M_PAST','TB','MATCH','2020-01-01T00:00:00Z')"
     )
     cur.execute(
-        "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake) VALUES ('T_PAST','M_PAST','MATCH','H1',10.0)"
+        "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake, operator_id) VALUES ('T_PAST','M_PAST','MATCH','H1',10.0,'op_test')"
     )
     try:
         lock_ticket(conn, "T_PAST", 2.5)
@@ -826,7 +847,7 @@ def run_tests():
     assert cur.execute("SELECT supersedes FROM trial_result WHERE result_id='R1_CORR'").fetchone() == ("R1",)
 
     cur.execute(
-        "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake) VALUES ('T2','M1','MATCH','H2',10.0)"
+        "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake, operator_id) VALUES ('T2','M1','MATCH','H2',10.0,'op_test')"
     )
     lock_ticket(conn, "T2", 3.0)
     s2 = settle_ticket(conn, "R2", "T2", "LOSS", "https://racingwa.com.au/r2", "op1", confirmed_by="op2")
@@ -840,7 +861,7 @@ def run_tests():
         pass
 
     cur.execute(
-        "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake) VALUES ('T_MULTI','M1','MATCH','MULTI',20.0)"
+        "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake, operator_id) VALUES ('T_MULTI','M1','MATCH','MULTI',20.0,'op_test')"
     )
     lock_ticket(conn, "T_MULTI", 4.0)
     cur.execute(
@@ -911,7 +932,7 @@ def run_tests():
         "INSERT INTO market (market_id, sport, market_type, scheduled_conclusion_utc) VALUES ('F1','AFL','FUTURES','2027-09-30T10:00:00Z')"
     )
     cur.execute(
-        "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake) VALUES ('T_FUT','F1','FUTURES','LIONS',50.0)"
+        "INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake, operator_id) VALUES ('T_FUT','F1','FUTURES','LIONS',50.0,'op_test')"
     )
     lock_ticket(conn, "T_FUT", 5.0)
     closed = close_trial(conn)

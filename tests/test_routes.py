@@ -28,16 +28,21 @@ def test_full_multi_flow(post):
     assert post("/market", market).status_code == 400
     legs = [{"ticket_leg_id": f"RL{i}", "market_id": "RM", "selection": "H", "odds": o}
             for i, o in enumerate((2.5, 2.0))]
-    ticket = {"ticket_id": "RT", "market_id": "RM", "selection": "MULTI", "stake": 10, "legs": legs}
+    ticket = {"ticket_id": "RT", "market_id": "RM", "selection": "MULTI", "stake": 10, "legs": legs,
+              "operator_id": "betfair_au"}
+    no_operator = {k: v for k, v in ticket.items() if k != "operator_id"}
+    assert post("/ticket", no_operator).status_code == 400
+    assert post("/ticket", {**ticket, "operator_id": "nobody"}).status_code == 400
     assert post("/ticket", ticket).status_code == 200
     assert post("/lock", {"ticket_id": "RT", "price_taken": 5.0}).status_code == 200
     single = {"result_id": "RS", "ticket_id": "RT", "outcome": "WIN", "official_source_url": URL}
     assert post("/settle", single).status_code == 400
     body = {"result_id": "RR", "ticket_id": "RT", "official_source_url": URL,
             "leg_outcomes": [{"ticket_leg_id": f"RL{i}", "outcome": "WIN"} for i in range(2)]}
+    assert post("/settle-multi", {**body, "commission_rate": 0}).status_code == 400
     r = post("/settle-multi", body)
     assert r.status_code == 200
-    assert (r.get_json()["return"], r.get_json()["confirm_status"]) == (50.0, "UNCONFIRMED")
+    assert (r.get_json()["return"], r.get_json()["confirm_status"]) == (48.0, "UNCONFIRMED")  # Betfair AU 0.05
     assert post("/confirm", {"result_id": "RR"}).status_code == 400  # same token
     r = post("/confirm", {"result_id": "RR"}, "unit-two")
     assert r.status_code == 200 and r.get_json()["confirm_hash"]
@@ -48,3 +53,22 @@ def test_full_multi_flow(post):
 def test_routes_need_token_and_valid_body(post, path):
     assert post(path, {}, "wrong").status_code == 401
     assert post(path, {}).status_code == 400
+
+
+@pytest.mark.parametrize("start,ok", [
+    ("2020-01-01T00:00:00Z", False), ("2099-01-01T00:00:00Z", True), (None, True),
+])
+def test_lock_checks_every_leg_start(post, start, ok):
+    key = str(start)[:4]
+    post("/market", {"market_id": f"P{key}", "sport": "TB", "market_type": "MATCH",
+                     "event_start_utc": "2099-01-01T00:00:00Z"})
+    leg_market = {"market_id": f"L{key}", "sport": "TB", "market_type": "MATCH"}
+    if start:
+        leg_market["event_start_utc"] = start
+    assert post("/market", leg_market).status_code == 200
+    ticket = {"ticket_id": f"T{key}", "market_id": f"P{key}", "operator_id": "bet365",
+              "selection": "MULTI", "stake": 10,
+              "legs": [{"ticket_leg_id": f"G{key}", "market_id": f"L{key}", "selection": "H", "odds": 2.0}]}
+    assert post("/ticket", ticket).status_code == 200
+    r = post("/lock", {"ticket_id": f"T{key}", "price_taken": 2.0})
+    assert r.status_code == (200 if ok else 400)
