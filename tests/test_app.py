@@ -81,7 +81,7 @@ def test_settle_locked_ticket(client):
 def test_operators_and_index_seeded():
     conn = db.connect()
     rows = dict(conn.execute("SELECT operator_id, commission_rate FROM operator_registry"))
-    assert len(rows) == 8 and rows["betfair_au"] == "0.05" and rows["bet365"] == "0.00"
+    assert len(rows) == 9 and rows["betfair_au"] == "0.05" and rows["bet365"] == "0.00"
     ok = {r[0] for r in conn.execute("SELECT operator_id FROM operator_registry WHERE health = 'OK'")}
     assert ok == {"palmerbet", "bet365"}
     # OK is never claimed without a link, terms and who checked it.

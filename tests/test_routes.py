@@ -35,7 +35,7 @@ def test_full_multi_flow(post):
     no_operator = {k: v for k, v in ticket.items() if k != "operator_id"}
     assert post("/ticket", no_operator).status_code == 400
     assert post("/ticket", {**ticket, "operator_id": "nobody"}).status_code == 400
-    r = post("/ticket", {**ticket, "operator_id": "palmerbet"})
+    r = post("/ticket", {**ticket, "operator_id": "betr"})
     assert r.status_code == 400 and "multis" in r.get_json()["error"]
     assert post("/ticket", ticket).status_code == 200  # rejected insert left nothing behind
     assert post("/lock", {"ticket_id": "RT", "price_taken": 5.0}).status_code == 200
