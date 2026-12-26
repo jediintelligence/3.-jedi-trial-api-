@@ -96,7 +96,7 @@ const screens = {
   async ledger() {
     const d = await api('/ledger');
     return [title('Ledger', true), chainBlock(d.chain),
-      row('Unconfirmed', String(d.unconfirmed_count)), row('Trial state', d.trial_state),
+      row('Unconfirmed', String(d.unconfirmed_count)),
       ...(d.rows.length ? d.rows.map(r => el('div', 'card', el('strong', '', r.selection), ' ',
         pill(r.outcome), ' ', pill(r.confirm_status), row('Price taken', price(r.price_taken)),
         row('CLV', none), row('Operator', r.operator_id))) : [note('No settled rows.')])];
@@ -138,7 +138,9 @@ const screens = {
     };
     const out = [title('Settings', true), el('div', 'field', glyph('you'), input), button];
     const trial = el('span', '', 'Needs a token');
-    out.push(el('h2', '', glyph('family'), ' Trial'), row('Trial state', trial));
+    out.push(el('h2', '', glyph('members'), ' Members'),
+      note('Private build. Racing-only scope. Nine-sport and commercial licensing in progress.'),
+      row('Trial state', trial));
     try {
       const [ops, version, ledger] = await Promise.all([api('/operators'), api('/version'), api('/ledger')]);
       trial.textContent = ledger.trial_state;
