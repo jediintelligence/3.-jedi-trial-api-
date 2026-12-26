@@ -11,7 +11,9 @@ function el(tag, cls, ...children) {
 }
 const title = (text, accent) => el('h1', accent ? 'accent' : '', text);
 const row = (label, value) => el('div', 'row', el('span', 'muted', label), el('span', '', value));
-const pill = word => el('span', 'pill', word);
+const TONES = {VERIFIED: 'pass', OK: 'pass', WIN: 'pass', CONFIRMED: 'pass', BROKEN: 'fail', DEAD: 'fail',
+  LOSS: 'fail', UNVERIFIED: 'warn', UNCONFIRMED: 'warn', UNSETTLED: 'warn', 'NOT RUN': 'warn', 'NOT RECORDED': 'warn'};
+const pill = word => el('span', 'pill ' + (TONES[word] || ''), word);
 const note = text => el('p', 'muted', text);
 const none = 'Not recorded';
 const when = iso => iso ? new Date(iso).toLocaleString('en-AU', {timeZone: 'Australia/Perth'}) + ' AWST' : none;
