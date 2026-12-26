@@ -1,14 +1,20 @@
 import hmac
 import os
+import sqlite3
 import threading
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 
-from flask import Flask, jsonify, request
+from flask import Flask, g, jsonify, request
+
+import db
+from engine import settle_ticket
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
+
+db.init_db()
 
 TOKEN_LIFETIME = timedelta(hours=24)
 CLOCK_SKEW = timedelta(minutes=5)
@@ -60,6 +66,7 @@ def require_token():
         return jsonify(error="unauthorised"), 401
     if _rate_limited(name):
         return jsonify(error="rate limit exceeded"), 429
+    g.token_name = name
 
 
 @app.after_request
@@ -73,14 +80,30 @@ def health():
     return jsonify(status="ok")
 
 
+REQUIRED = ("result_id", "ticket_id", "outcome", "official_source_url")
+OPTIONAL = ("void_reason", "supersedes")
+
+
 @app.post("/settle")
 def settle():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify(error="JSON object required"), 400
+    # entered_by comes from the token. confirmed_by is refused: one caller
+    # must not be able to claim the second person's confirmation.
+    unknown = sorted(set(payload) - set(REQUIRED) - set(OPTIONAL))
+    if unknown:
+        return jsonify(error="fields not accepted", fields=unknown), 400
+    bad = [k for k in REQUIRED if not isinstance(payload.get(k), str) or not payload[k]]
+    bad += [k for k in OPTIONAL if not isinstance(payload.get(k), (str, type(None)))]
+    if bad:
+        return jsonify(error="missing or invalid fields", fields=bad), 400
+
+    conn = db.connect()
     try:
-        from engine import settle_ticket
-    except ImportError:
-        return jsonify(error="engine not installed"), 503
-    # UNVERIFIED: argument shape to be matched to engine.py when it arrives.
-    return jsonify(result=settle_ticket(**payload))
+        result = settle_ticket(conn, entered_by=g.token_name, **payload)
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        return jsonify(error=str(exc)), 400
+    finally:
+        conn.close()
+    return jsonify(result)

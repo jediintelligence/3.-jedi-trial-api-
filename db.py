@@ -1,0 +1,42 @@
+"""Database setup around engine.py, which is committed unmodified."""
+import os
+import sqlite3
+
+import engine
+from operators import OPERATORS
+
+
+def connect():
+    conn = sqlite3.connect(os.getenv("JEDI_PHASE4_DB", engine.DB_PATH), timeout=10)
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def operator_id(name):
+    return name.lower().replace(" ", "_")
+
+
+def init_db():
+    conn = connect()
+    try:
+        engine.apply_migrations(conn)
+        with conn:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_trial_result_ticket_id ON trial_result(ticket_id)"
+            )
+            for op in OPERATORS:
+                oid = operator_id(op["name"])
+                conn.execute(
+                    "INSERT OR IGNORE INTO operator_registry "
+                    "(operator_id, health, commission_rate, supports_multis, preferred_singles) "
+                    "VALUES (?,?,?,?,?)",
+                    (oid, op["health"], f"{op['commission']:.2f}",
+                     op["supports_multis"], op["preferred_singles"]),
+                )
+                for market_type in op["market_types"]:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO operator_market_type VALUES (?,?)",
+                        (oid, market_type),
+                    )
+    finally:
+        conn.close()

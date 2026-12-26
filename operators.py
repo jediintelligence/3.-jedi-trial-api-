@@ -1,4 +1,4 @@
-"""Seed rows for operator_registry. Not yet loaded: waiting on engine.py's schema."""
+"""Seed rows for operator_registry. Loaded by db.init_db()."""
 
 
 def _op(name, commission=0.00, preferred_singles=0, supports_multis=0, futures=False):

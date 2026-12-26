@@ -3,6 +3,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import app as app_module
+import db
+import engine
 from app import app
 
 
@@ -55,7 +57,32 @@ def test_rate_limit_is_per_token(client):
     assert _post(client, "unit-two").status_code == 400
 
 
-def test_engine_present():
-    # Fails the Render build until engine.py is committed.
-    from engine import settle_ticket
-    assert callable(settle_ticket)
+def _settle(client, body):
+    return client.post("/settle", json=body, headers={"Authorization": "Bearer unit-one"})
+
+
+def test_settle_locked_ticket(client):
+    conn = db.connect()
+    with conn:
+        conn.execute("INSERT OR IGNORE INTO market (market_id, sport, market_type, event_start_utc) "
+                     "VALUES ('M1','TB','MATCH','2099-01-01T00:00:00Z')")
+        conn.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake) "
+                     "VALUES ('T1','M1','MATCH','H1',10.0)")
+    engine.lock_ticket(conn, "T1", 2.5)
+    conn.close()
+    body = {"result_id": "R1", "ticket_id": "T1", "outcome": "WIN",
+            "official_source_url": "https://racingwa.com.au/r1"}
+    r = _settle(client, body)
+    assert r.status_code == 200 and r.get_json()["confirm_status"] == "UNCONFIRMED"
+    assert _settle(client, body).status_code == 400
+    assert _settle(client, {**body, "confirmed_by": "someone"}).status_code == 400
+
+
+def test_operators_and_index_seeded():
+    conn = db.connect()
+    rows = dict(conn.execute("SELECT operator_id, commission_rate FROM operator_registry"))
+    assert len(rows) == 8 and rows["betfair_au"] == "0.05" and rows["bet365"] == "0.00"
+    assert conn.execute("SELECT COUNT(*) FROM operator_registry WHERE health != 'UNVERIFIED'").fetchone() == (0,)
+    assert conn.execute("SELECT COUNT(*) FROM operator_market_type").fetchone() == (11,)
+    assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_trial_result_ticket_id'").fetchone()
+    conn.close()
