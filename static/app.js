@@ -88,7 +88,7 @@ const screens = {
       'No engine quotes, so nothing can be recorded from this app.',
       'Closing price and CLV are not stored yet.',
       'Data resets on every deploy or sleep (free plan).',
-      'Staging gate has not passed.',
+      'Staging gate last passed 26 Dec 2026. The app does not recheck it.',
       'Icons and navigation glyphs are placeholders.'
     ].map(t => el('div', 'card', t))];
   },
