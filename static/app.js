@@ -70,7 +70,7 @@ const screens = {
         el('div', 'muted', 'Next meeting: ' + (data.next_meeting_utc ? when(data.next_meeting_utc) : 'none loaded'))));
     }
     data.cards.forEach((c, i) => {
-      const link = el('a', 'card', el('strong', '', c.selection),
+      const link = el('a', 'card', el('strong', '', c.selection), c.selection_source ? ' ' : null, c.selection_source ? pill(c.selection_source) : null,
         el('div', i ? 'price' : 'price gold', price(c.price_taken)),
         el('div', '', c.sport + ' ' + c.market_id),
         el('div', 'muted', c.lock_time_utc ? glyph('lock') : null, ' ', c.operator_id + ' · ' + (c.lock_time_utc ? 'Locked ' + when(c.lock_time_utc) : 'Not locked')));
@@ -87,7 +87,7 @@ const screens = {
     const c = d.card;
     return [title(c.selection),
       el('div', 'card', el('div', 'muted', 'Price taken'), el('div', 'price gold', price(c.price_taken)),
-        row('Closing price', none), row('Operator', c.operator_id), row('Market', c.market_id),
+        row('Closing price', none), row('Selection by', c.selection_source || 'Hand'), row('Operator', c.operator_id), row('Market', c.market_id),
         row('Locked', el('span', '', glyph('lock'), ' ', when(c.lock_time_utc)))),
       el('h2', '', glyph('evidence'), ' Independent agent reads'), note('Not recorded. There is no engine yet.'),
       el('h2', '', 'Fused probability'), note('Not recorded.'),
@@ -113,6 +113,7 @@ const screens = {
   async issues() {
     return [title('Known issues', true), ...[
       'Uncalibrated: no probability here has been tested against results.',
+      'No model is wired yet: fetched tickets pick the favourite and are marked FAVOURITE.',
       'Racing only. No racing odds feed is connected, and The Odds API list shows no horse or greyhound racing.',
       'No engine quotes, so nothing can be recorded from this app.',
       'Closing price and CLV are not stored yet.',

@@ -24,6 +24,11 @@ def init_db():
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_trial_result_ticket_id ON trial_result(ticket_id)"
             )
+            # Added outside engine.py. NULL means the ticket was entered by hand.
+            columns = [r[1] for r in conn.execute("PRAGMA table_info(trial_ticket)")]
+            if "selection_source" not in columns:
+                conn.execute("ALTER TABLE trial_ticket ADD COLUMN selection_source TEXT "
+                             "CHECK (selection_source IN ('MODEL','FAVOURITE'))")
             for op in OPERATORS:
                 oid = operator_id(op["name"])
                 conn.execute(

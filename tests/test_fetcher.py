@@ -45,6 +45,7 @@ def test_start_times_are_utc_and_started_or_eastern_markets_get_no_ticket(conn):
     assert dict(conn.execute("SELECT market_id, sport FROM market"))["1.2"] == "HRN"
     ids = [r[0] for r in conn.execute("SELECT ticket_id FROM trial_ticket ORDER BY 1")]
     assert ids == ["BF-1.1", "BF-1.2", "BF-1.3"]
+    assert {r[0] for r in conn.execute("SELECT selection_source FROM trial_ticket")} == {"FAVOURITE"}
     assert conn.execute("SELECT fused_price FROM quote WHERE ticket_id='BF-1.1'").fetchone() == (2.5,)
 
 

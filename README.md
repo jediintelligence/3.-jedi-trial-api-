@@ -40,5 +40,8 @@ Render secret files and set `CONSTITUTION_PATH` and `PLAYBOOK_PATH`.
 ## Quote fetcher
 `python fetcher.py` with `BETFAIR_APP_KEY` (delayed), `BETFAIR_USER`, `BETFAIR_PASS`.
 Missing or refused credentials print RED and exit 1. It writes to the local
-database only; the web server does not run it. The test fixture is hand-built,
+database. On Render the app also runs it in a background loop (scheduler.py),
+on the governor's schedule; the free plan stops that loop while asleep.
+`python fetcher.py --record tests/fixtures/betfair_recorded.json` saves real
+market replies (no key, password or session token) to replace the fixture. The test fixture is hand-built,
 not recorded. "Fused price" is the midpoint of best back and lay (one source).

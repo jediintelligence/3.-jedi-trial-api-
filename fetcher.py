@@ -30,6 +30,7 @@ WA_VENUES = {"ascot", "belmont", "pinjarra", "bunbury", "northam", "york", "gera
 
 STAKE = 1.0  # placeholder unit; no staking rule has been given
 OPERATOR = "betfair_au"
+MODEL = None  # no model yet. When wired: f(market, [(price, runner), ...]) -> (price, runner)
 
 
 class FetchError(Exception):
@@ -131,8 +132,15 @@ def fused_price(runner):
     return price if price > 1.0 else None
 
 
+def choose(market, priced):
+    """(price, selection, source). The favourite stands in until a model exists."""
+    if MODEL:
+        return (*MODEL(market, priced), "MODEL")
+    return (*min(priced), "FAVOURITE")
+
+
 def parse(payload, now):
-    """(markets, tickets). One ticket per open market, on the shortest fused price."""
+    """(markets, tickets). One ticket per open market."""
     books = {b["marketId"]: b for b in payload["books"]}
     markets, tickets = [], []
     for m in payload["catalogue"]:
@@ -148,11 +156,11 @@ def parse(payload, now):
         names = {r["selectionId"]: r["runnerName"] for r in m.get("runners", [])}
         priced = [(fused_price(r), names[r["selectionId"]]) for r in book["runners"]
                   if r.get("status") == "ACTIVE" and r["selectionId"] in names]
-        priced = sorted(p for p in priced if p[0])
+        priced = [p for p in priced if p[0]]
         if priced:
-            price, selection = priced[0]
+            price, selection, source = choose(m, priced)
             tickets.append({"ticket_id": f"BF-{market_id}", "market_id": market_id,
-                            "selection": selection, "fused_price": price})
+                            "selection": selection, "fused_price": price, "source": source})
     return markets, tickets
 
 
@@ -171,10 +179,11 @@ def store(conn, markets, tickets, now):
             # chain_seq is set only by lock_ticket, so a locked row is left alone.
             changed = conn.execute(
                 "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, "
-                "selection, stake) VALUES (?, ?, 'MATCH', ?, ?, ?) "
-                "ON CONFLICT(ticket_id) DO UPDATE SET selection = excluded.selection "
+                "selection, stake, selection_source) VALUES (?, ?, 'MATCH', ?, ?, ?, ?) "
+                "ON CONFLICT(ticket_id) DO UPDATE SET selection = excluded.selection, "
+                "selection_source = excluded.selection_source "
                 "WHERE trial_ticket.chain_seq IS NULL",
-                (t["ticket_id"], t["market_id"], OPERATOR, t["selection"], STAKE)).rowcount
+                (t["ticket_id"], t["market_id"], OPERATOR, t["selection"], STAKE, t["source"])).rowcount
             if changed:
                 written += 1
                 conn.execute("INSERT OR REPLACE INTO quote VALUES (?, ?, ?)",
@@ -210,11 +219,29 @@ def run(conn, client, now=None, now_epoch=None):
     return True, f"{len(markets)} WA markets, {written} tickets written"
 
 
-def main():
+def record(path, client, now=None):
+    """Save real market responses (never the login reply or any header) as a fixture."""
+    payload = collect(client, now or datetime.now(timezone.utc))
+    wa = {m["marketId"] for m in payload["catalogue"] if _is_wa(m)}
+    payload["catalogue"] = [m for m in payload["catalogue"] if m["marketId"] in wa]
+    with open(path, "w") as out:
+        json.dump(payload, out, indent=1)
+    return len(wa)
+
+
+def main(argv=()):
     missing = [name for name in ENV if not os.getenv(name)]
     if missing:
         print(f"RED   quote fetch (missing env: {', '.join(missing)})")
         return 1
+    if list(argv[:1]) == ["--record"]:
+        try:
+            count = record(argv[1], Betfair(*(os.environ[name] for name in ENV)))
+        except Exception as exc:
+            print(f"RED   record ({type(exc).__name__})")
+            return 1
+        print(f"PASS  recorded {count} WA markets to {argv[1]}")
+        return 0
     try:
         db.init_db()
         conn = db.connect()
@@ -229,4 +256,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

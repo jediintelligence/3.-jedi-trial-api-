@@ -35,7 +35,7 @@ def _read(query):
 
 CARD_SQL = """SELECT t.ticket_id, t.selection, t.price_taken, t.market_id, m.sport,
     t.market_type, t.operator_id, t.stake, t.lock_time_utc, t.event_start_utc,
-    t.lock_hash
+    t.lock_hash, t.selection_source
     FROM trial_ticket t JOIN market m ON m.market_id = t.market_id"""
 OPEN = """ WHERE NOT EXISTS (SELECT 1 FROM trial_result r
     WHERE r.ticket_id = t.ticket_id AND r.superseded_by IS NULL)"""
