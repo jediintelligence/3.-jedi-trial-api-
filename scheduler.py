@@ -1,18 +1,15 @@
-"""In-app background loop: one boot probe, then the quote fetcher.
+"""In-app background loop: the quote fetcher.
 
 The governor in engine.py decides when a fetch is actually due. Start this in
 one process only (gunicorn --workers 1).
 """
-import json
 import os
-import re
 import sys
 import threading
-import urllib.error
-import urllib.request
 
 import db
 import fetcher
+import probe
 
 TICK_SECONDS = 60
 _busy = threading.Lock()
@@ -21,41 +18,6 @@ _started = threading.Event()
 
 def log(message):
     print(f"[quotes] {message}", flush=True)
-
-
-def _requests():
-    """Reachability checks only: a placeholder app key and junk credentials."""
-    head = {"Accept": "application/json", "X-Application": "probe-placeholder"}
-    return {
-        "login": urllib.request.Request(
-            fetcher.LOGIN_URL, method="POST", headers=head,
-            data=b"username=probe-not-a-user&password=not-a-password"),
-        "listEventTypes": urllib.request.Request(
-            fetcher.API + "listEventTypes/", method="GET", headers=head),
-    }
-
-
-def probe(req, opener=urllib.request.urlopen):
-    """JSON with an answer in it is REACHABLE; a web page or no reply is BLOCKED."""
-    try:
-        with opener(req, timeout=30) as r:
-            status, body = r.status, r.read()
-    except urllib.error.HTTPError as exc:
-        status, body = exc.code, exc.read()
-    except Exception as exc:
-        return f"BLOCKED status=TRANSPORT body=NONE ({type(exc).__name__})"
-    try:
-        answer = json.loads(body)
-    except ValueError:
-        text = body[:4000].decode("utf-8", "replace")
-        kind = "HTML" if "<html" in text.lower() else "OTHER"
-        title = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
-        words = " ".join((title.group(1) if title else text).split())[:80]
-        cloudflare = " cloudflare" if "cloudflare" in text.lower() else ""
-        return f"BLOCKED status={status} body={kind}{cloudflare} says={words!r}"
-    found = json.dumps(answer)
-    codes = re.findall(r'"(?:error|errorCode|faultstring)": "([A-Za-z0-9_-]+)"', found)
-    return f"REACHABLE status={status} body=JSON error={','.join(codes) or 'none'}"
 
 
 class Scheduler:
@@ -95,8 +57,7 @@ class Scheduler:
 
 
 def _loop():
-    for name, req in _requests().items():
-        log(f"probe {name}: {probe(req)}")
+    probe.main()  # one-off run on Render; removed in the next commit
     scheduler, pause = Scheduler(), threading.Event()
     while True:
         scheduler.tick()

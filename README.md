@@ -45,3 +45,5 @@ on the governor's schedule; the free plan stops that loop while asleep.
 `python fetcher.py --record tests/fixtures/betfair_recorded.json` saves real
 market replies (no key, password or session token) to replace the fixture. The test fixture is hand-built,
 not recorded. "Fused price" is the midpoint of best back and lay (one source).
+
+`python3 probe.py` checks once whether Betfair answers this host. It does not run by itself.
