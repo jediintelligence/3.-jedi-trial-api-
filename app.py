@@ -12,11 +12,13 @@ from flask import Flask, g, jsonify, request
 
 import db
 import engine
+from views import PUBLIC_PATHS, views
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
 
 db.init_db()
+app.register_blueprint(views)
 
 TOKEN_LIFETIME = timedelta(hours=24)
 CLOCK_SKEW = timedelta(minutes=5)
@@ -61,7 +63,7 @@ def _rate_limited(name):
 
 @app.before_request
 def require_token():
-    if request.path == "/health":
+    if request.path in PUBLIC_PATHS:
         return None
     name = _token_name()
     if name is None:

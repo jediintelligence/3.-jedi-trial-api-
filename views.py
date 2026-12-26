@@ -1,0 +1,151 @@
+"""Read-only endpoints and the static app shell. Nothing here writes."""
+import hashlib
+import os
+from pathlib import Path
+
+from flask import Blueprint, jsonify, send_from_directory
+
+import db
+import engine
+
+STATIC = Path(__file__).parent / "static"
+SHELL_FILES = ("index.html", "app.css", "app.js", "sw.js", "manifest.json",
+               "icon-192.png", "icon-512.png")
+# Served without a token: none of these carries data.
+PUBLIC_PATHS = frozenset({"/", "/health"} | {f"/{name}" for name in SHELL_FILES})
+
+views = Blueprint("views", __name__)
+
+
+def _rows(conn, sql, args=()):
+    cur = conn.execute(sql, args)
+    names = [c[0] for c in cur.description]
+    return [dict(zip(names, row)) for row in cur.fetchall()]
+
+
+def _read(query):
+    conn = db.connect()
+    try:
+        return query(conn)
+    finally:
+        conn.close()
+
+
+CARD_SQL = """SELECT t.ticket_id, t.selection, t.price_taken, t.market_id, m.sport,
+    t.market_type, t.operator_id, t.stake, t.lock_time_utc, t.event_start_utc,
+    t.lock_hash
+    FROM trial_ticket t JOIN market m ON m.market_id = t.market_id"""
+OPEN = """ WHERE NOT EXISTS (SELECT 1 FROM trial_result r
+    WHERE r.ticket_id = t.ticket_id AND r.superseded_by IS NULL)"""
+
+
+def verify_chain(conn):
+    """Recompute every stored hash. status is EMPTY, VERIFIED or BROKEN."""
+    bad, previous = [], engine.GENESIS_HASH
+    locked = _rows(conn, "SELECT * FROM trial_ticket WHERE chain_seq IS NOT NULL ORDER BY chain_seq")
+    for seq, t in enumerate(locked, 1):
+        expected = engine.sha256(
+            f"{t['ticket_id']}|{t['selection']}|{t['market_id']}|{t['operator_id']}|"
+            f"{t['price_taken']:.2f}|{t['stake']:.2f}|{t['lock_time_utc']}|{previous}")
+        if t["chain_seq"] != seq or t["prev_hash"] != previous or t["lock_hash"] != expected:
+            bad.append(f"ticket {t['ticket_id']}")
+        previous = t["lock_hash"]
+    results = _rows(conn, """SELECT r.*, t.lock_hash FROM trial_result r
+        JOIN trial_ticket t ON t.ticket_id = r.ticket_id""")
+    for r in results:
+        # Multi settlements hash their legs differently; only singles are recomputed.
+        legs = conn.execute("SELECT 1 FROM ticket_leg WHERE ticket_id = ?", (r["ticket_id"],)).fetchone()
+        if not legs:
+            expected = engine.sha256(
+                f"{r['lock_hash']}|{r['outcome']}|{r['official_source_url']}|"
+                f"{r['entered_by']}|{r['entered_at_utc']}")
+            if r["settlement_hash"] != expected:
+                bad.append(f"result {r['result_id']}")
+        if r["confirm_status"] == "CONFIRMED":
+            expected = engine.sha256(
+                f"{r['settlement_hash']}|{r['confirmed_by']}|{r['confirmed_at_utc']}")
+            if r["confirm_hash"] != expected:
+                bad.append(f"confirmation {r['result_id']}")
+    status = "BROKEN" if bad else "VERIFIED" if locked else "EMPTY"
+    return {"status": status, "tickets_checked": len(locked),
+            "results_checked": len(results), "failures": bad,
+            "not_covered": "multi settlement hashes"}
+
+
+@views.get("/")
+def index():
+    return send_from_directory(STATIC, "index.html")
+
+
+@views.get("/<any(%s):name>" % ",".join(f'"{n}"' for n in SHELL_FILES))
+def shell_file(name):
+    response = send_from_directory(STATIC, name)
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@views.get("/cards")
+def cards():
+    def query(conn):
+        upcoming = conn.execute(
+            "SELECT MIN(event_start_utc) FROM market WHERE event_start_utc > ?",
+            (engine.now_utc(),)).fetchone()[0]
+        return {"cards": _rows(conn, CARD_SQL + OPEN + " ORDER BY t.event_start_utc"),
+                "next_meeting_utc": upcoming}
+    return jsonify(_read(query))
+
+
+@views.get("/cards/<ticket_id>")
+def card(ticket_id):
+    rows = _read(lambda c: _rows(c, CARD_SQL + " WHERE t.ticket_id = ?", (ticket_id,)))
+    if not rows:
+        return jsonify(error="no such card"), 404
+    # No engine yet: these are null rather than invented.
+    return jsonify(card=rows[0], agent_reads=None, fused_probability=None,
+                   gates=None, closing_price=None)
+
+
+@views.get("/ledger")
+def ledger():
+    def query(conn):
+        rows = _rows(conn, """SELECT r.result_id, r.ticket_id, t.selection, t.operator_id,
+            t.price_taken, r.outcome, r.confirm_status, r.entered_at_utc
+            FROM trial_result r JOIN trial_ticket t ON t.ticket_id = r.ticket_id
+            WHERE r.superseded_by IS NULL ORDER BY r.entered_at_utc DESC""")
+        for row in rows:
+            row["clv"] = None  # no closing price is stored yet
+        state, unconfirmed = conn.execute(
+            "SELECT state, unconfirmed_count FROM trial WHERE trial_id = 1").fetchone()
+        return {"rows": rows, "trial_state": state, "unconfirmed_count": unconfirmed,
+                "chain": verify_chain(conn)}
+    return jsonify(_read(query))
+
+
+def _secret_text(variable):
+    """Read a file kept out of this public repo, such as a Render secret file."""
+    try:
+        return Path(os.environ[variable]).read_text(encoding="utf-8")
+    except (KeyError, OSError, UnicodeDecodeError):
+        return None
+
+
+@views.get("/self-test")
+def self_test():
+    playbook = _secret_text("PLAYBOOK_PATH")
+    return jsonify(
+        constitution=_secret_text("CONSTITUTION_PATH"),
+        playbook_hash=hashlib.sha256(playbook.encode()).hexdigest() if playbook else None,
+        chain=_read(verify_chain),
+        gate={"status": "NOT RECORDED",
+              "note": "gate.py runs outside the server; no result is stored here"})
+
+
+@views.get("/operators")
+def operators():
+    return jsonify(operators=_read(lambda c: _rows(
+        c, "SELECT operator_id, health, supports_multis FROM operator_registry ORDER BY operator_id")))
+
+
+@views.get("/version")
+def version():
+    return jsonify(commit=os.getenv("RENDER_GIT_COMMIT", "local")[:7], mode="read-only shell")

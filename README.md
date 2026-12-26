@@ -32,3 +32,7 @@ both tokens, so that person must not use the second one.
 With the current seed, the multi commission path is unexercised in
 production: every operator that supports multis has 0 commission.
 It exists for exchanges that offer multis later.
+
+## Read-only shell
+Served at `/`. Constitution and playbook stay out of this public repo: add them as
+Render secret files and set `CONSTITUTION_PATH` and `PLAYBOOK_PATH`.
