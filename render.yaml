@@ -15,6 +15,8 @@ services:
     envVars:
       - key: ODDS_API_KEY
         sync: false
+      # Fallback only: code reads RENDER_EXTERNAL_URL (set by Render) first.
+      # Leave unset for the first deploy.
       - key: STAGING_BASE_URL
         sync: false
       - key: TEST_TOKEN_1

@@ -1,0 +1,14 @@
+# JEDI trial API (staging only)
+
+## Data does not persist
+This runs on Render's free plan, where the filesystem is ephemeral.
+The SQLite file resets on every deploy and on every sleep/wake,
+so seeded accounts and tokens stored in it are lost.
+Re-seed before running the staging gate. Do not use for production.
+
+## Base URL
+Read `RENDER_EXTERNAL_URL` (set automatically by Render) first,
+with `STAGING_BASE_URL` as the fallback.
+
+## Environment variables
+`ODDS_API_KEY`, `STAGING_BASE_URL`, `TEST_TOKEN_1`, `TEST_TOKEN_2`
