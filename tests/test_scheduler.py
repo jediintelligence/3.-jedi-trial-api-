@@ -16,15 +16,19 @@ class Reply(io.BytesIO):
 
 
 def test_probe_words():
-    ok = lambda req, timeout: Reply(b'{"status":"FAIL","error":"INPUT_VALIDATION_ERROR"}')
-    page = lambda req, timeout: Reply(b"<html>not available</html>")
+    req = scheduler._requests()["login"]
+    assert req.get_header("X-application") == "probe-placeholder"
 
-    def refused(req, timeout):
-        raise urllib.error.HTTPError(req.full_url, 403, "no", {}, io.BytesIO(b"denied"))
+    def refused(body):
+        def opener(r, timeout):
+            raise urllib.error.HTTPError(r.full_url, 403, "no", {}, io.BytesIO(body))
+        return opener
 
-    assert scheduler.probe(ok).startswith("REACHABLE status=200")
-    assert scheduler.probe(page).startswith("BLOCKED status=200")
-    assert scheduler.probe(refused).startswith("BLOCKED status=403")
+    ok = lambda r, timeout: Reply(b'{"status":"FAIL","error":"INVALID_APP_KEY"}')
+    assert scheduler.probe(req, ok) == "REACHABLE status=200 body=JSON error=INVALID_APP_KEY"
+    assert scheduler.probe(req, refused(b'{"faultstring":"DSC-0018"}')).startswith("REACHABLE status=403")
+    page = refused(b"<html><title>Attention Required! | Cloudflare</title></html>")
+    assert scheduler.probe(req, page).startswith("BLOCKED status=403 body=HTML cloudflare")
 
 
 def test_slow_run_does_not_stack():

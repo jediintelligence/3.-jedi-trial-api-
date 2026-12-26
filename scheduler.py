@@ -5,6 +5,7 @@ one process only (gunicorn --workers 1).
 """
 import json
 import os
+import re
 import sys
 import threading
 import urllib.error
@@ -22,26 +23,39 @@ def log(message):
     print(f"[quotes] {message}", flush=True)
 
 
-def probe(opener=urllib.request.urlopen):
-    """One request to the Betfair login host, with no credentials."""
-    req = urllib.request.Request(
-        fetcher.LOGIN_URL, data=b"", headers={"Accept": "application/json"})
-    status, body = "TRANSPORT", b""
+def _requests():
+    """Reachability checks only: a placeholder app key and junk credentials."""
+    head = {"Accept": "application/json", "X-Application": "probe-placeholder"}
+    return {
+        "login": urllib.request.Request(
+            fetcher.LOGIN_URL, method="POST", headers=head,
+            data=b"username=probe-not-a-user&password=not-a-password"),
+        "listEventTypes": urllib.request.Request(
+            fetcher.API + "listEventTypes/", method="GET", headers=head),
+    }
+
+
+def probe(req, opener=urllib.request.urlopen):
+    """JSON with an answer in it is REACHABLE; a web page or no reply is BLOCKED."""
     try:
         with opener(req, timeout=30) as r:
             status, body = r.status, r.read()
     except urllib.error.HTTPError as exc:
         status, body = exc.code, exc.read()
     except Exception as exc:
-        return f"BLOCKED status=TRANSPORT ({type(exc).__name__})"
+        return f"BLOCKED status=TRANSPORT body=NONE ({type(exc).__name__})"
     try:
         answer = json.loads(body)
-        error = str(answer.get("error", ""))
-    except (ValueError, AttributeError):
-        return f"BLOCKED status={status} (not an API answer)"
-    if status in (403, 451) or "RESTRICT" in error:
-        return f"BLOCKED status={status} {error}".rstrip()
-    return f"REACHABLE status={status} {error}".rstrip()
+    except ValueError:
+        text = body[:4000].decode("utf-8", "replace")
+        kind = "HTML" if "<html" in text.lower() else "OTHER"
+        title = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
+        words = " ".join((title.group(1) if title else text).split())[:80]
+        cloudflare = " cloudflare" if "cloudflare" in text.lower() else ""
+        return f"BLOCKED status={status} body={kind}{cloudflare} says={words!r}"
+    found = json.dumps(answer)
+    codes = re.findall(r'"(?:error|errorCode|faultstring)": "([A-Za-z0-9_-]+)"', found)
+    return f"REACHABLE status={status} body=JSON error={','.join(codes) or 'none'}"
 
 
 class Scheduler:
@@ -81,7 +95,8 @@ class Scheduler:
 
 
 def _loop():
-    log(f"probe: {probe()}")
+    for name, req in _requests().items():
+        log(f"probe {name}: {probe(req)}")
     scheduler, pause = Scheduler(), threading.Event()
     while True:
         scheduler.tick()
