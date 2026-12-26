@@ -5,6 +5,7 @@ import pytest
 import app as app_module
 import db
 import engine
+from operators import BY_ID
 from views import SHELL_FILES, verify_chain
 
 API = ["/cards", "/ledger", "/self-test", "/operators", "/version"]
@@ -53,3 +54,12 @@ def test_chain_detects_tampering(tmp_path, monkeypatch):
         conn.execute("UPDATE trial_ticket SET price_taken = 9.0")
     assert verify_chain(conn)["status"] == "BROKEN"
     conn.close()
+
+
+def test_unverified_operators_are_not_routable(client):
+    ops = client.get("/operators", headers={"Authorization": "Bearer unit-one"}).get_json()["operators"]
+    ops = [o for o in ops if o["operator_id"] in BY_ID]  # other tests add their own rows
+    assert len(ops) == 8
+    for o in ops:
+        assert o["routable"] == (o["health"] == "OK")
+        assert bool(o["deep_link_template"]) == o["routable"]

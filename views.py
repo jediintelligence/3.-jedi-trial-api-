@@ -5,6 +5,8 @@ from pathlib import Path
 
 from flask import Blueprint, jsonify, send_from_directory
 
+from operators import BY_ID
+
 import db
 import engine
 
@@ -142,8 +144,16 @@ def self_test():
 
 @views.get("/operators")
 def operators():
-    return jsonify(operators=_read(lambda c: _rows(
-        c, "SELECT operator_id, health, supports_multis FROM operator_registry ORDER BY operator_id")))
+    rows = _read(lambda c: _rows(
+        c, "SELECT operator_id, health, supports_multis, deep_link_template, terms_url, "
+           "verified_by, verified_at, health_checked_at FROM operator_registry ORDER BY operator_id"))
+    for r in rows:
+        extra = BY_ID.get(r["operator_id"], {})
+        r["sports"], r["note"] = extra.get("sports", []), extra.get("note", "")
+        r["routable"] = r["health"] == "OK"
+        if not r["routable"]:
+            r["deep_link_template"] = None
+    return jsonify(operators=rows)
 
 
 @views.get("/version")

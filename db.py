@@ -28,10 +28,13 @@ def init_db():
                 oid = operator_id(op["name"])
                 conn.execute(
                     "INSERT OR IGNORE INTO operator_registry "
-                    "(operator_id, health, commission_rate, supports_multis, preferred_singles) "
-                    "VALUES (?,?,?,?,?)",
+                    "(operator_id, health, commission_rate, supports_multis, preferred_singles, "
+                    "deep_link_template, terms_url, verified_by, verified_at, health_checked_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (oid, op["health"], f"{op['commission']:.2f}",
-                     op["supports_multis"], op["preferred_singles"]),
+                     op["supports_multis"], op["preferred_singles"],
+                     op["deep_link_template"], op["terms_url"], op["verified_by"],
+                     op["verified_at"], op["health_checked_at"]),
                 )
                 for market_type in op["market_types"]:
                     conn.execute(

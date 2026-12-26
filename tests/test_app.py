@@ -82,7 +82,11 @@ def test_operators_and_index_seeded():
     conn = db.connect()
     rows = dict(conn.execute("SELECT operator_id, commission_rate FROM operator_registry"))
     assert len(rows) == 8 and rows["betfair_au"] == "0.05" and rows["bet365"] == "0.00"
-    assert conn.execute("SELECT COUNT(*) FROM operator_registry WHERE health != 'UNVERIFIED'").fetchone() == (0,)
-    assert conn.execute("SELECT COUNT(*) FROM operator_market_type").fetchone() == (11,)
+    ok = {r[0] for r in conn.execute("SELECT operator_id FROM operator_registry WHERE health = 'OK'")}
+    assert ok == {"palmerbet", "bet365"}
+    # OK is never claimed without a link, terms and who checked it.
+    assert conn.execute("SELECT COUNT(*) FROM operator_registry WHERE health = 'OK' AND (deep_link_template IS NULL "
+                        "OR terms_url IS NULL OR verified_by IS NULL OR verified_at IS NULL)").fetchone() == (0,)
+    assert conn.execute("SELECT COUNT(*) FROM operator_market_type").fetchone() == (12,)
     assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_trial_result_ticket_id'").fetchone()
     conn.close()

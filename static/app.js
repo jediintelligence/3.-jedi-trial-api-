@@ -25,6 +25,22 @@ const TONES = {VERIFIED: 'pass', OK: 'pass', WIN: 'pass', CONFIRMED: 'pass', BRO
   LOSS: 'fail', UNVERIFIED: 'warn', UNCONFIRMED: 'warn', UNSETTLED: 'warn', 'NOT RUN': 'warn', 'NOT RECORDED': 'warn'};
 const pill = word => el('span', 'pill ' + (TONES[word] || ''), word);
 const note = text => el('p', 'muted', text);
+function external(href, label) {
+  const a = el('a', 'out', glyph('external'));
+  a.href = href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.setAttribute('aria-label', label);
+  return a;
+}
+// Every operator row carries the glyph; only a verified row links out.
+function operatorRow(o) {
+  const out = o.deep_link_template ? external(o.deep_link_template, 'Open ' + o.operator_id)
+    : el('span', 'out off', glyph('external'));
+  return el('div', 'card', el('div', 'row', el('span', '', o.operator_id), pill(o.health), out),
+    o.note ? el('div', 'muted', o.note) : null,
+    o.sports.length ? el('div', 'muted', o.sports.join(', ')) : null);
+}
 const none = 'Not recorded';
 const when = iso => iso ? new Date(iso).toLocaleString('en-AU', {timeZone: 'Australia/Perth'}) + ' AWST' : none;
 const price = n => n ? n.toFixed(2) : 'Not locked';
@@ -101,8 +117,10 @@ const screens = {
       'No engine quotes, so nothing can be recorded from this app.',
       'Closing price and CLV are not stored yet.',
       'Data resets on every deploy or sleep (free plan).',
+      'Only Palmerbet and bet365 are verified (26 Dec 2026), by one check that the app does not repeat.',
+      'App icons are placeholders: the icon zip is owed from Meta.',
       'Staging gate last passed 26 Dec 2026. The app does not recheck it.',
-      'Glyphs are Claude\'s drawings from written descriptions, not the design sheet. App icons are placeholders.'
+      'Glyphs are Claude\'s drawings from written descriptions, not the design sheet.'
     ].map(t => el('div', 'card', t))];
   },
   async settings() {
@@ -118,13 +136,21 @@ const screens = {
       if (window.caches) await caches.delete(DATA_CACHE);
       render();
     };
-    const out = [title('Settings', true), input, button];
+    const out = [title('Settings', true), el('div', 'field', glyph('you'), input), button];
+    const trial = el('span', '', 'Needs a token');
+    out.push(el('h2', '', glyph('family'), ' Trial'), row('Trial state', trial));
     try {
-      const [ops, version] = await Promise.all([api('/operators'), api('/version')]);
-      out.push(el('h2', '', glyph('health'), ' Operators'), ...ops.operators.map(o =>
-        el('div', 'row', el('span', '', o.operator_id), pill(o.health))),
+      const [ops, version, ledger] = await Promise.all([api('/operators'), api('/version'), api('/ledger')]);
+      trial.textContent = ledger.trial_state;
+      out.push(el('h2', '', glyph('health'), ' Operators'), ...ops.operators.map(operatorRow),
         row('Version', version.commit + ' · ' + version.mode));
     } catch (e) { out.push(note(e.message)); }
+    out.push(el('h2', '', glyph('safer'), ' Safer gambling'),
+      el('div', 'row', el('span', '', 'Gambling Help Online · 1800 858 858'),
+        external('https://www.gamblinghelponline.org.au/', 'Open Gambling Help Online')),
+      el('div', 'row', el('span', '', 'BetStop self-exclusion'),
+        external('https://www.betstop.gov.au/', 'Open BetStop')),
+      el('h2', '', glyph('feedback'), ' Feedback'), note('No feedback address set yet.'));
     return out;
   }
 };
