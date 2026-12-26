@@ -1,0 +1,76 @@
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+import db
+import engine
+import fetcher
+
+FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "betfair_delayed.json").read_text())
+NOW = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)
+EPOCH = NOW.timestamp()
+
+
+def fake_http(status=200):
+    def http(url, headers, data):
+        if url == fetcher.LOGIN_URL:
+            return 200, {"status": "SUCCESS", "token": "session-secret"}
+        if status != 200:
+            return status, None
+        return 200, FIXTURE["catalogue" if "Catalogue" in url else "books"]
+    return http
+
+
+def client(status=200):
+    return fetcher.Betfair("key", "user", "pass", http=fake_http(status))
+
+
+@pytest.fixture
+def conn(tmp_path, monkeypatch):
+    monkeypatch.setenv("JEDI_PHASE4_DB", str(tmp_path / "f.sqlite"))
+    db.init_db()
+    c = db.connect()
+    yield c
+    c.close()
+
+
+def test_start_times_are_utc_and_started_or_eastern_markets_get_no_ticket(conn):
+    ok, message = fetcher.run(conn, client(), now=NOW, now_epoch=EPOCH)
+    assert ok, message
+    starts = dict(conn.execute("SELECT market_id, event_start_utc FROM market"))
+    assert starts == {"1.1": "2026-12-26T10:30:00Z", "1.2": "2026-12-26T12:15:00Z",
+                      "1.3": "2026-12-26T11:00:00Z", "1.4": "2026-12-26T06:00:00Z"}
+    assert dict(conn.execute("SELECT market_id, sport FROM market"))["1.2"] == "HRN"
+    ids = [r[0] for r in conn.execute("SELECT ticket_id FROM trial_ticket ORDER BY 1")]
+    assert ids == ["BF-1.1", "BF-1.2", "BF-1.3"]
+    assert conn.execute("SELECT fused_price FROM quote WHERE ticket_id='BF-1.1'").fetchone() == (2.5,)
+
+
+def test_locked_rows_survive_a_second_run(conn, monkeypatch):
+    fetcher.run(conn, client(), now=NOW, now_epoch=EPOCH)
+    monkeypatch.setattr(engine, "now_utc", lambda: "2026-12-26T09:00:00Z")
+    engine.lock_ticket(conn, "BF-1.1", 2.5)
+    before = conn.execute("SELECT * FROM trial_ticket WHERE ticket_id='BF-1.1'").fetchone()
+    conn.execute("UPDATE trial_ticket SET selection='stale' WHERE ticket_id='BF-1.3'")
+    conn.commit()
+    ok, message = fetcher.run(conn, client(), now=NOW, now_epoch=EPOCH + 1801)
+    assert ok and "2 tickets" in message, message
+    assert conn.execute("SELECT * FROM trial_ticket WHERE ticket_id='BF-1.1'").fetchone() == before
+    assert conn.execute("SELECT selection FROM trial_ticket WHERE ticket_id='BF-1.3'").fetchone() == ("1.3 One",)
+
+
+@pytest.mark.parametrize("status,expected", [
+    (402, "CRITICAL:HTTP_402:MISSED"), (503, "RED:HTTP_503"), (0, "RED:HTTP_0"),
+    (403, "RED:TRANSPORT_ERROR:API_REFUSED")])
+def test_failures_write_nothing(conn, status, expected):
+    assert fetcher.run(conn, client(status), now=NOW, now_epoch=EPOCH) == (False, expected)
+    assert conn.execute("SELECT COUNT(*) FROM trial_ticket").fetchone() == (0,)
+
+
+def test_missing_credentials_are_red_without_a_request(monkeypatch, capsys):
+    for name in fetcher.ENV:
+        monkeypatch.delenv(name, raising=False)
+    assert fetcher.main() == 1
+    assert capsys.readouterr().out.startswith("RED ")

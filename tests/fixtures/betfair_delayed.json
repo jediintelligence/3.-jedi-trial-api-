@@ -1,0 +1,342 @@
+{
+ "_note": "Hand-built in the documented response shape. NOT recorded from Betfair: there is no key yet.",
+ "catalogue": [
+  {
+   "marketId": "1.1",
+   "marketName": "R5 1200m Mdn",
+   "marketStartTime": "2026-12-26T10:30:00.000Z",
+   "eventType": {
+    "id": "7"
+   },
+   "event": {
+    "venue": "Ascot",
+    "timezone": "Australia/Perth",
+    "countryCode": "AU"
+   },
+   "runners": [
+    {
+     "selectionId": 1,
+     "runnerName": "1.1 One"
+    },
+    {
+     "selectionId": 2,
+     "runnerName": "1.1 Two"
+    }
+   ]
+  },
+  {
+   "marketId": "1.2",
+   "marketName": "R2 2130m Pace",
+   "marketStartTime": "2026-12-26T20:15:00+08:00",
+   "eventType": {
+    "id": "7"
+   },
+   "event": {
+    "venue": "Gloucester Park",
+    "timezone": "Australia/Perth",
+    "countryCode": "AU"
+   },
+   "runners": [
+    {
+     "selectionId": 1,
+     "runnerName": "1.2 One"
+    },
+    {
+     "selectionId": 2,
+     "runnerName": "1.2 Two"
+    }
+   ]
+  },
+  {
+   "marketId": "1.3",
+   "marketName": "R1 530m Gr5",
+   "marketStartTime": "2026-12-26T11:00:00.000Z",
+   "eventType": {
+    "id": "4339"
+   },
+   "event": {
+    "venue": "Cannington",
+    "timezone": "Australia/Perth",
+    "countryCode": "AU"
+   },
+   "runners": [
+    {
+     "selectionId": 1,
+     "runnerName": "1.3 One"
+    },
+    {
+     "selectionId": 2,
+     "runnerName": "1.3 Two"
+    }
+   ]
+  },
+  {
+   "marketId": "1.4",
+   "marketName": "R1 1000m Hcp",
+   "marketStartTime": "2026-12-26T06:00:00.000Z",
+   "eventType": {
+    "id": "7"
+   },
+   "event": {
+    "venue": "Ascot",
+    "timezone": "Australia/Perth",
+    "countryCode": "AU"
+   },
+   "runners": [
+    {
+     "selectionId": 1,
+     "runnerName": "1.4 One"
+    },
+    {
+     "selectionId": 2,
+     "runnerName": "1.4 Two"
+    }
+   ]
+  },
+  {
+   "marketId": "1.5",
+   "marketName": "R6 1600m",
+   "marketStartTime": "2026-12-26T11:00:00.000Z",
+   "eventType": {
+    "id": "7"
+   },
+   "event": {
+    "venue": "Flemington",
+    "timezone": "Australia/Melbourne",
+    "countryCode": "AU"
+   },
+   "runners": [
+    {
+     "selectionId": 1,
+     "runnerName": "1.5 One"
+    },
+    {
+     "selectionId": 2,
+     "runnerName": "1.5 Two"
+    }
+   ]
+  }
+ ],
+ "books": [
+  {
+   "marketId": "1.1",
+   "status": "OPEN",
+   "inplay": false,
+   "isMarketDataDelayed": true,
+   "runners": [
+    {
+     "selectionId": 1,
+     "status": "ACTIVE",
+     "ex": {
+      "availableToBack": [
+       {
+        "price": 2.4,
+        "size": 10
+       }
+      ],
+      "availableToLay": [
+       {
+        "price": 2.6,
+        "size": 10
+       }
+      ]
+     }
+    },
+    {
+     "selectionId": 2,
+     "status": "ACTIVE",
+     "ex": {
+      "availableToBack": [
+       {
+        "price": 3.8,
+        "size": 10
+       }
+      ],
+      "availableToLay": [
+       {
+        "price": 4.0,
+        "size": 10
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "marketId": "1.2",
+   "status": "OPEN",
+   "inplay": false,
+   "isMarketDataDelayed": true,
+   "runners": [
+    {
+     "selectionId": 1,
+     "status": "ACTIVE",
+     "ex": {
+      "availableToBack": [
+       {
+        "price": 2.4,
+        "size": 10
+       }
+      ],
+      "availableToLay": [
+       {
+        "price": 2.6,
+        "size": 10
+       }
+      ]
+     }
+    },
+    {
+     "selectionId": 2,
+     "status": "ACTIVE",
+     "ex": {
+      "availableToBack": [
+       {
+        "price": 3.8,
+        "size": 10
+       }
+      ],
+      "availableToLay": [
+       {
+        "price": 4.0,
+        "size": 10
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "marketId": "1.3",
+   "status": "OPEN",
+   "inplay": false,
+   "isMarketDataDelayed": true,
+   "runners": [
+    {
+     "selectionId": 1,
+     "status": "ACTIVE",
+     "ex": {
+      "availableToBack": [
+       {
+        "price": 2.4,
+        "size": 10
+       }
+      ],
+      "availableToLay": [
+       {
+        "price": 2.6,
+        "size": 10
+       }
+      ]
+     }
+    },
+    {
+     "selectionId": 2,
+     "status": "ACTIVE",
+     "ex": {
+      "availableToBack": [
+       {
+        "price": 3.8,
+        "size": 10
+       }
+      ],
+      "availableToLay": [
+       {
+        "price": 4.0,
+        "size": 10
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "marketId": "1.4",
+   "status": "OPEN",
+   "inplay": false,
+   "isMarketDataDelayed": true,
+   "runners": [
+    {
+     "selectionId": 1,
+     "status": "ACTIVE",
+     "ex": {
+      "availableToBack": [
+       {
+        "price": 2.4,
+        "size": 10
+       }
+      ],
+      "availableToLay": [
+       {
+        "price": 2.6,
+        "size": 10
+       }
+      ]
+     }
+    },
+    {
+     "selectionId": 2,
+     "status": "ACTIVE",
+     "ex": {
+      "availableToBack": [
+       {
+        "price": 3.8,
+        "size": 10
+       }
+      ],
+      "availableToLay": [
+       {
+        "price": 4.0,
+        "size": 10
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "marketId": "1.5",
+   "status": "OPEN",
+   "inplay": false,
+   "isMarketDataDelayed": true,
+   "runners": [
+    {
+     "selectionId": 1,
+     "status": "ACTIVE",
+     "ex": {
+      "availableToBack": [
+       {
+        "price": 2.4,
+        "size": 10
+       }
+      ],
+      "availableToLay": [
+       {
+        "price": 2.6,
+        "size": 10
+       }
+      ]
+     }
+    },
+    {
+     "selectionId": 2,
+     "status": "ACTIVE",
+     "ex": {
+      "availableToBack": [
+       {
+        "price": 3.8,
+        "size": 10
+       }
+      ],
+      "availableToLay": [
+       {
+        "price": 4.0,
+        "size": 10
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

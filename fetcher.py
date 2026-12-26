@@ -1,0 +1,232 @@
+"""Betfair delayed-price fetcher for WA racing. Run: python fetcher.py
+
+Env: BETFAIR_APP_KEY (delayed key), BETFAIR_USER, BETFAIR_PASS.
+Makes unlocked tickets only; it never locks, settles or places a bet.
+Credentials and session tokens are never printed or stored.
+"""
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+import db
+import engine
+
+LOGIN_URL = "https://identitysso.betfair.com.au/api/login"  # Australia / NZ login
+API = "https://api.betfair.com/exchange/betting/rest/v1.0/"
+ENV = ("BETFAIR_APP_KEY", "BETFAIR_USER", "BETFAIR_PASS")
+SESSION_MAX_AGE = 4 * 3600
+UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"  # engine.py compares start times as strings
+
+HORSES, GREYHOUNDS = "7", "4339"
+WA_TIMEZONE = "Australia/Perth"
+WA_VENUES = {"ascot", "belmont", "pinjarra", "bunbury", "northam", "york", "geraldton",
+             "kalgoorlie", "albany", "narrogin", "gloucester park", "cannington", "mandurah"}
+
+STAKE = 1.0  # placeholder unit; no staking rule has been given
+OPERATOR = "betfair_au"
+
+
+class FetchError(Exception):
+    def __init__(self, code, status=None):
+        super().__init__(code)
+        self.status = status
+
+
+def _http(url, headers, data):
+    req = urllib.request.Request(url, data=data, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as exc:
+        try:
+            return exc.code, json.loads(exc.read())
+        except ValueError:
+            return exc.code, None
+    except ValueError:
+        raise FetchError("BAD_RESPONSE") from None
+    except Exception:
+        raise FetchError("TRANSPORT", 0) from None
+
+
+class Betfair:
+    def __init__(self, app_key, user, password, http=_http):
+        self._key, self._user, self._password, self._http = app_key, user, password, http
+        self._token, self._issued = None, 0.0
+
+    def _session(self):
+        if self._token and time.time() - self._issued < SESSION_MAX_AGE:
+            return self._token
+        status, body = self._http(
+            LOGIN_URL,
+            {"Accept": "application/json", "X-Application": self._key,
+             "Content-Type": "application/x-www-form-urlencoded"},
+            urllib.parse.urlencode({"username": self._user, "password": self._password}).encode())
+        if status != 200 or not isinstance(body, dict) or body.get("status") != "SUCCESS":
+            raise FetchError("LOGIN_FAILED", status)
+        self._token, self._issued = body["token"], time.time()
+        return self._token
+
+    def call(self, method, payload, retry=True):
+        status, body = self._http(
+            API + method + "/",
+            {"Accept": "application/json", "Content-Type": "application/json",
+             "X-Application": self._key, "X-Authentication": self._session()},
+            json.dumps(payload).encode())
+        if status == 200 and isinstance(body, list):
+            return body
+        if retry and re.search("INVALID_SESSION_INFORMATION|NO_SESSION", json.dumps(body)):
+            self._token = None
+            return self.call(method, payload, retry=False)
+        raise FetchError("API_REFUSED", status)
+
+
+def collect(client, now):
+    catalogue = client.call("listMarketCatalogue", {
+        "filter": {"eventTypeIds": [HORSES, GREYHOUNDS], "marketCountries": ["AU"],
+                   "marketTypeCodes": ["WIN"],
+                   "marketStartTime": {"from": now.strftime(UTC_FORMAT),
+                                       "to": (now + timedelta(hours=24)).strftime(UTC_FORMAT)}},
+        "marketProjection": ["EVENT", "EVENT_TYPE", "MARKET_START_TIME", "RUNNER_DESCRIPTION"],
+        "sort": "FIRST_TO_START", "maxResults": 1000})
+    ids = [m["marketId"] for m in catalogue if _is_wa(m)]
+    books = []
+    for i in range(0, len(ids), 40):  # Betfair's data limit for best offers
+        books += client.call("listMarketBook", {
+            "marketIds": ids[i:i + 40], "priceProjection": {"priceData": ["EX_BEST_OFFERS"]}})
+    return {"catalogue": catalogue, "books": books}
+
+
+def _is_wa(market):
+    event = market.get("event", {})
+    return (event.get("timezone") == WA_TIMEZONE
+            or str(event.get("venue", "")).lower() in WA_VENUES)
+
+
+def _utc(text):
+    moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if moment.tzinfo is None:
+        raise ValueError("start time without a timezone")
+    return moment.astimezone(timezone.utc)
+
+
+def _sport(market):
+    if market["eventType"]["id"] == GREYHOUNDS:
+        return "GRY"
+    return "HRN" if re.search(r"\b(pace|trot)\b", market["marketName"], re.I) else "TB"
+
+
+def fused_price(runner):
+    """Midpoint of best back and best lay. Betfair is the only source so far."""
+    ex = runner.get("ex", {})
+    back, lay = ex.get("availableToBack"), ex.get("availableToLay")
+    if not back or not lay:
+        return None
+    price = round((back[0]["price"] + lay[0]["price"]) / 2, 2)
+    return price if price > 1.0 else None
+
+
+def parse(payload, now):
+    """(markets, tickets). One ticket per open market, on the shortest fused price."""
+    books = {b["marketId"]: b for b in payload["books"]}
+    markets, tickets = [], []
+    for m in payload["catalogue"]:
+        if not _is_wa(m):
+            continue
+        start = _utc(m["marketStartTime"])
+        market_id = m["marketId"]
+        markets.append({"market_id": market_id, "sport": _sport(m),
+                        "event_start_utc": start.strftime(UTC_FORMAT)})
+        book = books.get(market_id)
+        if start <= now or not book or book.get("status") != "OPEN" or book.get("inplay"):
+            continue
+        names = {r["selectionId"]: r["runnerName"] for r in m.get("runners", [])}
+        priced = [(fused_price(r), names[r["selectionId"]]) for r in book["runners"]
+                  if r.get("status") == "ACTIVE" and r["selectionId"] in names]
+        priced = sorted(p for p in priced if p[0])
+        if priced:
+            price, selection = priced[0]
+            tickets.append({"ticket_id": f"BF-{market_id}", "market_id": market_id,
+                            "selection": selection, "fused_price": price})
+    return markets, tickets
+
+
+def store(conn, markets, tickets, now):
+    with conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS quote (ticket_id TEXT PRIMARY KEY, "
+                     "fused_price REAL NOT NULL, fetched_at_utc TEXT NOT NULL)")
+        for m in markets:
+            conn.execute(
+                "INSERT INTO market (market_id, sport, market_type, event_start_utc) "
+                "VALUES (:market_id, :sport, 'MATCH', :event_start_utc) "
+                "ON CONFLICT(market_id) DO UPDATE SET sport = excluded.sport, "
+                "event_start_utc = excluded.event_start_utc", m)
+        written = 0
+        for t in tickets:
+            # chain_seq is set only by lock_ticket, so a locked row is left alone.
+            changed = conn.execute(
+                "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, "
+                "selection, stake) VALUES (?, ?, 'MATCH', ?, ?, ?) "
+                "ON CONFLICT(ticket_id) DO UPDATE SET selection = excluded.selection "
+                "WHERE trial_ticket.chain_seq IS NULL",
+                (t["ticket_id"], t["market_id"], OPERATOR, t["selection"], STAKE)).rowcount
+            if changed:
+                written += 1
+                conn.execute("INSERT OR REPLACE INTO quote VALUES (?, ?, ?)",
+                             (t["ticket_id"], t["fused_price"], now.strftime(UTC_FORMAT)))
+    return written
+
+
+def run(conn, client, now=None, now_epoch=None):
+    """Return (ok, message). One governor cycle covers every Betfair request."""
+    now = now or datetime.now(timezone.utc)
+    got = {}
+
+    def fetch():
+        try:
+            got["payload"] = collect(client, now)
+        except FetchError as exc:
+            # engine.py treats other 4xx codes as success, so raise for those.
+            if exc.status is not None and (exc.status in (0, 402) or exc.status >= 500):
+                return exc.status
+            raise RuntimeError(str(exc)) from None
+        except Exception as exc:
+            raise RuntimeError(type(exc).__name__) from None
+        return 200
+
+    state = engine.check_governor_and_poll(conn, fetch, now_epoch=now_epoch)
+    if state != "OK":
+        return False, state
+    try:
+        markets, tickets = parse(got["payload"], now)
+        written = store(conn, markets, tickets, now)
+    except Exception as exc:
+        return False, f"STORE_FAILED:{type(exc).__name__}"
+    return True, f"{len(markets)} WA markets, {written} tickets written"
+
+
+def main():
+    missing = [name for name in ENV if not os.getenv(name)]
+    if missing:
+        print(f"RED   quote fetch (missing env: {', '.join(missing)})")
+        return 1
+    try:
+        db.init_db()
+        conn = db.connect()
+        try:
+            ok, message = run(conn, Betfair(*(os.environ[name] for name in ENV)))
+        finally:
+            conn.close()
+    except Exception as exc:
+        ok, message = False, type(exc).__name__  # messages could echo secrets
+    print(f"{'PASS' if ok else 'RED '}  quote fetch ({message})")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

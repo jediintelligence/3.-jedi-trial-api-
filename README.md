@@ -36,3 +36,9 @@ It exists for exchanges that offer multis later.
 ## Read-only shell
 Served at `/`. Constitution and playbook stay out of this public repo: add them as
 Render secret files and set `CONSTITUTION_PATH` and `PLAYBOOK_PATH`.
+
+## Quote fetcher
+`python fetcher.py` with `BETFAIR_APP_KEY` (delayed), `BETFAIR_USER`, `BETFAIR_PASS`.
+Missing or refused credentials print RED and exit 1. It writes to the local
+database only; the web server does not run it. The test fixture is hand-built,
+not recorded. "Fused price" is the midpoint of best back and lay (one source).
