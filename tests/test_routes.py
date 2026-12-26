@@ -96,3 +96,25 @@ def test_commission_comes_from_ticket_operator(post):
     r = post("/settle-multi", {"result_id": "CR", "ticket_id": "CT", "official_source_url": URL,
              "leg_outcomes": [{"ticket_leg_id": f"CL{i}", "outcome": "WIN"} for i in range(2)]})
     assert r.get_json()["return"] == 48.0
+
+
+def test_exchange_multi_pays_reduced_net_price(post):
+    conn = db.connect()
+    with conn:
+        conn.execute("UPDATE operator_registry SET supports_multis = 1 WHERE operator_id = 'betfair_au'")
+    try:
+        assert post("/market", {"market_id": "XM", "sport": "TB", "market_type": "MATCH"}).status_code == 200
+        legs = [{"ticket_leg_id": f"XL{i}", "market_id": "XM", "selection": "H", "odds": o}
+                for i, o in enumerate((2.5, 2.0))]
+        assert post("/ticket", {"ticket_id": "XT", "market_id": "XM", "operator_id": "betfair_au",
+                                "selection": "MULTI", "stake": 10, "legs": legs}).status_code == 200
+        assert post("/lock", {"ticket_id": "XT", "price_taken": 5.0}).status_code == 200
+        r = post("/settle-multi", {"result_id": "XR", "ticket_id": "XT", "official_source_url": URL,
+                 "leg_outcomes": [{"ticket_leg_id": f"XL{i}", "outcome": "WIN"} for i in range(2)]})
+        net_price = 1 + (2.5 * 2.0 - 1) * 0.95
+        assert r.status_code == 200
+        assert r.get_json()["return"] == pytest.approx(10 * net_price)
+    finally:
+        with conn:
+            conn.execute("UPDATE operator_registry SET supports_multis = 0 WHERE operator_id = 'betfair_au'")
+        conn.close()

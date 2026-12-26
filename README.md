@@ -27,3 +27,8 @@ both tokens, so that person must not use the second one.
 ## Router stage (not enforced here)
 - `preferred_singles` on an operator.
 - Router rule 3: the net multi must beat the best single by 3%.
+
+## Multi commission
+With the current seed, the multi commission path is unexercised in
+production: every operator that supports multis has 0 commission.
+It exists for exchanges that offer multis later.
