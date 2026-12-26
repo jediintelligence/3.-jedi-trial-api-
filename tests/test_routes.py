@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 import pytest
 
 import app as app_module
+import db
+import engine
 
 URL = "https://racingwa.com.au/r1"
 
@@ -29,11 +31,13 @@ def test_full_multi_flow(post):
     legs = [{"ticket_leg_id": f"RL{i}", "market_id": "RM", "selection": "H", "odds": o}
             for i, o in enumerate((2.5, 2.0))]
     ticket = {"ticket_id": "RT", "market_id": "RM", "selection": "MULTI", "stake": 10, "legs": legs,
-              "operator_id": "betfair_au"}
+              "operator_id": "sportsbet"}
     no_operator = {k: v for k, v in ticket.items() if k != "operator_id"}
     assert post("/ticket", no_operator).status_code == 400
     assert post("/ticket", {**ticket, "operator_id": "nobody"}).status_code == 400
-    assert post("/ticket", ticket).status_code == 200
+    r = post("/ticket", {**ticket, "operator_id": "palmerbet"})
+    assert r.status_code == 400 and "multis" in r.get_json()["error"]
+    assert post("/ticket", ticket).status_code == 200  # rejected insert left nothing behind
     assert post("/lock", {"ticket_id": "RT", "price_taken": 5.0}).status_code == 200
     single = {"result_id": "RS", "ticket_id": "RT", "outcome": "WIN", "official_source_url": URL}
     assert post("/settle", single).status_code == 400
@@ -42,7 +46,7 @@ def test_full_multi_flow(post):
     assert post("/settle-multi", {**body, "commission_rate": 0}).status_code == 400
     r = post("/settle-multi", body)
     assert r.status_code == 200
-    assert (r.get_json()["return"], r.get_json()["confirm_status"]) == (48.0, "UNCONFIRMED")  # Betfair AU 0.05
+    assert (r.get_json()["return"], r.get_json()["confirm_status"]) == (50.0, "UNCONFIRMED")
     assert post("/confirm", {"result_id": "RR"}).status_code == 400  # same token
     r = post("/confirm", {"result_id": "RR"}, "unit-two")
     assert r.status_code == 200 and r.get_json()["confirm_hash"]
@@ -72,3 +76,23 @@ def test_lock_checks_every_leg_start(post, start, ok):
     assert post("/ticket", ticket).status_code == 200
     r = post("/lock", {"ticket_id": f"T{key}", "price_taken": 2.0})
     assert r.status_code == (200 if ok else 400)
+
+
+def test_commission_comes_from_ticket_operator(post):
+    conn = db.connect()
+    with conn:
+        conn.execute("INSERT OR IGNORE INTO operator_registry (operator_id, health, commission_rate, "
+                     "supports_multis, preferred_singles) VALUES ('op_comm','UNVERIFIED','0.05',1,0)")
+    post("/market", {"market_id": "CM", "sport": "TB", "market_type": "MATCH"})
+    legs = [{"ticket_leg_id": f"CL{i}", "market_id": "CM", "selection": "H", "odds": o}
+            for i, o in enumerate((2.5, 2.0))]
+    post("/ticket", {"ticket_id": "CT", "market_id": "CM", "operator_id": "op_comm",
+                     "selection": "MULTI", "stake": 10, "legs": legs})
+    locked = post("/lock", {"ticket_id": "CT", "price_taken": 5.0}).get_json()
+    row = conn.execute("SELECT lock_time_utc FROM trial_ticket WHERE ticket_id='CT'").fetchone()
+    conn.close()
+    assert locked["lock_hash"] == engine.sha256(
+        f"CT|MULTI|CM|op_comm|5.00|10.00|{row[0]}|{locked['prev_hash']}")
+    r = post("/settle-multi", {"result_id": "CR", "ticket_id": "CT", "official_source_url": URL,
+             "leg_outcomes": [{"ticket_leg_id": f"CL{i}", "outcome": "WIN"} for i in range(2)]})
+    assert r.get_json()["return"] == 48.0

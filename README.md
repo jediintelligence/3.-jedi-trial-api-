@@ -23,3 +23,7 @@ so renew `TEST_TOKEN_2` after the gate.
 `/confirm` is only two-eyes if `TEST_TOKEN_2` sits on another person's
 device. Anyone who can read the Render environment variables can see
 both tokens, so that person must not use the second one.
+
+## Router stage (not enforced here)
+- `preferred_singles` on an operator.
+- Router rule 3: the net multi must beat the best single by 3%.

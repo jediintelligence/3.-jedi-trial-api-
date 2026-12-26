@@ -136,6 +136,14 @@ MIGRATION_001_STATEMENTS = [
         hard_stop INTEGER NOT NULL DEFAULT 0
     )""",
     "INSERT OR IGNORE INTO quote_governor (id) VALUES (1)",
+    """CREATE TRIGGER IF NOT EXISTS trg_leg_requires_multi_operator
+    BEFORE INSERT ON ticket_leg
+    WHEN (SELECT o.supports_multis FROM trial_ticket t
+          JOIN operator_registry o ON o.operator_id = t.operator_id
+          WHERE t.ticket_id = NEW.ticket_id) IS NOT 1
+    BEGIN
+        SELECT RAISE(ABORT, 'operator does not support multis');
+    END""",
     """CREATE TRIGGER IF NOT EXISTS trg_market_type_immutable_with_ticket
     BEFORE UPDATE OF market_type ON market
     WHEN OLD.market_type IS NOT NEW.market_type
@@ -233,12 +241,12 @@ def lock_ticket(conn: sqlite3.Connection, ticket_id: str, price_taken: float) ->
     cur.execute("BEGIN EXCLUSIVE")
     try:
         row = cur.execute(
-            "SELECT market_id, selection, stake, lock_time_utc FROM trial_ticket WHERE ticket_id = ?",
+            "SELECT market_id, selection, stake, lock_time_utc, operator_id FROM trial_ticket WHERE ticket_id = ?",
             (ticket_id,),
         ).fetchone()
         if not row:
             raise ValueError(f"Missing ticket {ticket_id}")
-        market_id, selection, stake, existing_lock_time = row
+        market_id, selection, stake, existing_lock_time, operator_id = row
         if existing_lock_time is not None:
             raise ValueError(f"Ticket {ticket_id} is already locked at {existing_lock_time}")
 
@@ -271,7 +279,7 @@ def lock_ticket(conn: sqlite3.Connection, ticket_id: str, price_taken: float) ->
         price_str = f"{price_taken:.2f}"
         stake_str = f"{stake:.2f}"
         lhash = sha256(
-            f"{ticket_id}|{selection}|{market_id}|{price_str}|{stake_str}|{lock_time}|{prev_hash}"
+            f"{ticket_id}|{selection}|{market_id}|{operator_id}|{price_str}|{stake_str}|{lock_time}|{prev_hash}"
         )
         cur.execute(
             """UPDATE trial_ticket
