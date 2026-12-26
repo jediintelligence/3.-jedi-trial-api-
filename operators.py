@@ -30,7 +30,7 @@ OPERATORS = [
     _op("Betfair AU", commission=0.05, preferred_singles=1,
         note="Site blocked the checker's location. Check from Australia."),
     _op("Palmerbet", health="OK", futures=True,
-        link="https://www.palmerbet.com/",
+        link="https://www.palmerbet.com/", supports_multis=1,
         terms="https://www.palmerbet.com/content/terms-conditions",
         sports=_RACING + ["American football", "Australian rules", "Basketball", "Boxing",
                           "Cricket", "Martial arts", "Rugby league", "Soccer", "Tennis"]),
@@ -50,5 +50,6 @@ OPERATORS = [
         note="Live site blocked the checker's location. Check from Australia."),
     _op("Ladbrokes", supports_multis=1, futures=True,
         note="Site blocked the checker's location. Check from Australia."),
+    _op("Betr", note="Added 26 Dec. Not checked yet."),
 ]
 BY_ID = {op["name"].lower().replace(" ", "_"): op for op in OPERATORS}

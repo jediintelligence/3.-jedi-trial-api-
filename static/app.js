@@ -117,7 +117,8 @@ const screens = {
       'No engine quotes, so nothing can be recorded from this app.',
       'Closing price and CLV are not stored yet.',
       'Data resets on every deploy or sleep (free plan).',
-      'Only Palmerbet and bet365 are verified (26 Dec 2026), by one check that the app does not repeat.',
+      'Operator "OK" means its pages loaded once (26 Dec 2026). It is not an account or bet test, and the app does not recheck it.',
+      'Routing screen owed: one operator row with the external-link glyph, shown only for routable OK rows, falling back to the operator home page when there is no deep link.',
       'App icons are placeholders: the icon zip is owed from Meta.',
       'Staging gate last passed 26 Dec 2026. The app does not recheck it.',
       'Glyphs are Claude\'s drawings from written descriptions, not the design sheet.'
@@ -152,7 +153,11 @@ const screens = {
         external('https://www.gamblinghelponline.org.au/', 'Open Gambling Help Online')),
       el('div', 'row', el('span', '', 'BetStop self-exclusion'),
         external('https://www.betstop.gov.au/', 'Open BetStop')),
-      el('h2', '', glyph('feedback'), ' Feedback'), note('No feedback address set yet.'));
+      el('h2', '', glyph('feedback'), ' Feedback'), (() => {
+        const a = el('a', 'card', 'Ironroseentertainment@outlook.com');
+        a.href = 'mailto:Ironroseentertainment@outlook.com';
+        return a;
+      })());
     return out;
   }
 };

@@ -87,6 +87,6 @@ def test_operators_and_index_seeded():
     # OK is never claimed without a link, terms and who checked it.
     assert conn.execute("SELECT COUNT(*) FROM operator_registry WHERE health = 'OK' AND (deep_link_template IS NULL "
                         "OR terms_url IS NULL OR verified_by IS NULL OR verified_at IS NULL)").fetchone() == (0,)
-    assert conn.execute("SELECT COUNT(*) FROM operator_market_type").fetchone() == (12,)
+    assert conn.execute("SELECT COUNT(*) FROM operator_market_type").fetchone() == (13,)
     assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_trial_result_ticket_id'").fetchone()
     conn.close()

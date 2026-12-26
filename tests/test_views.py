@@ -59,7 +59,8 @@ def test_chain_detects_tampering(tmp_path, monkeypatch):
 def test_unverified_operators_are_not_routable(client):
     ops = client.get("/operators", headers={"Authorization": "Bearer unit-one"}).get_json()["operators"]
     ops = [o for o in ops if o["operator_id"] in BY_ID]  # other tests add their own rows
-    assert len(ops) == 8
+    assert len(ops) == 9
+    assert [o for o in ops if o["operator_id"] == "betr"][0]["routable"] is False
     for o in ops:
         assert o["routable"] == (o["health"] == "OK")
         assert bool(o["deep_link_template"]) == o["routable"]
