@@ -9,6 +9,7 @@ import threading
 
 import db
 import fetcher
+import monitor
 
 TICK_SECONDS = 60
 _busy = threading.Lock()
@@ -22,6 +23,7 @@ def log(message):
 class Scheduler:
     def __init__(self):
         self.client, self.stopped, self.last = None, False, None
+        self.monitor = monitor.Monitor()
 
     def tick(self):
         """Run at most one fetch. A run still in progress is not stacked."""
@@ -36,7 +38,18 @@ class Scheduler:
         if message != self.last:
             log(message)
             self.last = message
+        self._watch(message)
         return message
+
+    def _watch(self, message):
+        try:
+            conn = db.connect()
+            try:
+                self.monitor.run(conn, message)
+            finally:
+                conn.close()
+        except Exception as exc:  # alerting must never stop the fetcher
+            log(f"MONITOR_FAILED {type(exc).__name__}")
 
     def _run(self):
         if self.stopped:
@@ -57,6 +70,8 @@ class Scheduler:
 
 def _loop():
     scheduler, pause = Scheduler(), threading.Event()
+    if os.getenv("ALERT_TEST"):
+        scheduler.monitor.test()
     while True:
         scheduler.tick()
         pause.wait(TICK_SECONDS)
