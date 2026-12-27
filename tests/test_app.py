@@ -94,6 +94,7 @@ def test_operators_and_index_seeded():
 
 def test_probe_needs_a_token(client, monkeypatch):
     import probe
+    monkeypatch.delenv("PROBE_ENABLED", raising=False)
     monkeypatch.delenv("RELAY_SECRET", raising=False)
     assert client.get("/probe", headers={"Authorization": "Bearer unit-one"}).status_code == 404
     monkeypatch.setenv("PROBE_ENABLED", "1")
