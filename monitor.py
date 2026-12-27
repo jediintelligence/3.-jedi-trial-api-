@@ -1,6 +1,7 @@
 """Alerts, sent to an ntfy topic and by email. Reads the database, never writes it.
 
 NTFY_TOPIC    the topic to publish to (anyone who knows it can read it)
+NTFY_TOKEN    an ntfy account token, if the server is refused without one
 RESEND_API_KEY  email goes through Resend's HTTPS API: Render's free plan blocks SMTP
 ALERT_EMAIL   who gets the email
 ALERT_TEST    set to anything to send one test alert when the service starts
@@ -15,6 +16,7 @@ EMAIL_TO = "Ironroseentertainment@outlook.com"
 OVERDUE_HOURS = 3   # a locked ticket with no result this long after the start
 PENDING_HOURS = 24  # the trial still PENDING this long after its first lock
 REPEAT_SECONDS = 6 * 3600  # an unchanged condition is not re-sent sooner
+RETRY_SECONDS = 30 * 60    # after both channels failed; no hammering a refusal
 
 
 def _post(url, data, headers):
@@ -27,8 +29,10 @@ def send_ntfy(title, body, priority, post=_post):
     topic = os.getenv("NTFY_TOPIC")
     if not topic:
         return "not configured"
-    return _outcome(lambda: post(f"https://ntfy.sh/{topic}", body.encode(),
-                                 {"Title": title, "Priority": priority}))
+    headers, token = {"Title": title, "Priority": priority}, os.getenv("NTFY_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return _outcome(lambda: post(f"https://ntfy.sh/{topic}", body.encode(), headers))
 
 
 def send_email(title, body, post=_post):
@@ -89,7 +93,7 @@ def check(conn, message, now):
 
 class Monitor:
     def __init__(self, post=_post):
-        self.post, self.sent = post, {}  # key: (value, when). Lost on restart.
+        self.post, self.sent = post, {}  # key: (value, not before). Lost on restart.
 
     def emit(self, key, priority, title, body):
         ntfy = send_ntfy(title, body, priority, self.post)
@@ -100,10 +104,10 @@ class Monitor:
     def run(self, conn, message, now=None, clock=time.time):
         for key, value, priority, title, body in check(conn, message, now or datetime.now(timezone.utc)):
             previous = self.sent.get(key)
-            if previous and previous[0] == value and clock() - previous[1] < REPEAT_SECONDS:
+            if previous and previous[0] == value and clock() < previous[1]:
                 continue
-            if any(r.startswith("sent") for r in self.emit(key, priority, title, body)):
-                self.sent[key] = (value, clock())
+            delivered = any(r.startswith("sent") for r in self.emit(key, priority, title, body))
+            self.sent[key] = (value, clock() + (REPEAT_SECONDS if delivered else RETRY_SECONDS))
 
     def test(self):
         return self.emit("test", "default", "Test alert",
