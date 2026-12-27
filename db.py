@@ -29,6 +29,11 @@ def init_db():
             if "selection_source" not in columns:
                 conn.execute("ALTER TABLE trial_ticket ADD COLUMN selection_source TEXT "
                              "CHECK (selection_source IN ('MODEL','FAVOURITE'))")
+            # Descriptive only: no hash or lock reads these.
+            columns = [r[1] for r in conn.execute("PRAGMA table_info(market)")]
+            for name in ("venue", "race_no", "market_name"):
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE market ADD COLUMN {name} TEXT")
             for op in OPERATORS:
                 oid = operator_id(op["name"])
                 conn.execute(

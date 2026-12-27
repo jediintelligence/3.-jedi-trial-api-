@@ -194,8 +194,12 @@ def parse(payload, now):
             continue
         start = _utc(m["marketStartTime"])
         market_id = m["marketId"]
+        name = m.get("marketName")
+        race = re.match(r"R(\d+)\b", name or "")
         markets.append({"market_id": market_id, "sport": _sport(m),
-                        "event_start_utc": start.strftime(UTC_FORMAT)})
+                        "event_start_utc": start.strftime(UTC_FORMAT),
+                        "venue": m.get("event", {}).get("venue"),
+                        "race_no": race.group(1) if race else None, "market_name": name})
         book = books.get(market_id)
         if start <= now or not book or book.get("status") != "OPEN" or book.get("inplay"):
             continue
@@ -216,10 +220,14 @@ def store(conn, markets, tickets, now):
                      "fused_price REAL NOT NULL, fetched_at_utc TEXT NOT NULL)")
         for m in markets:
             conn.execute(
-                "INSERT INTO market (market_id, sport, market_type, event_start_utc) "
-                "VALUES (:market_id, :sport, 'MATCH', :event_start_utc) "
+                "INSERT INTO market (market_id, sport, market_type, event_start_utc, "
+                "venue, race_no, market_name) VALUES (:market_id, :sport, 'MATCH', "
+                ":event_start_utc, :venue, :race_no, :market_name) "
                 "ON CONFLICT(market_id) DO UPDATE SET sport = excluded.sport, "
-                "event_start_utc = excluded.event_start_utc", m)
+                "event_start_utc = excluded.event_start_utc, "
+                "venue = COALESCE(excluded.venue, venue), "
+                "race_no = COALESCE(excluded.race_no, race_no), "
+                "market_name = COALESCE(excluded.market_name, market_name)", m)
         written = 0
         for t in tickets:
             # chain_seq is set only by lock_ticket, so a locked row is left alone.
@@ -265,6 +273,8 @@ def run(conn, client, now=None, now_epoch=None):
                 event = m.get("event", {})
                 print(f"[quotes] market venue={event.get('venue')} | name={m.get('marketName')} | "
                       f"start_utc={m['marketStartTime']} | tz={event.get('timezone')}", flush=True)
+        named = sum(1 for m in markets if m["venue"] and m["race_no"])
+        print(f"[quotes] venue and race stored for {named} of {len(markets)} markets", flush=True)
     except Exception as exc:
         return False, f"STORE_FAILED:{type(exc).__name__}"
     return True, f"{len(markets)} WA markets, {written} tickets written"

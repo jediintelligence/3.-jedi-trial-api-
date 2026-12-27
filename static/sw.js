@@ -1,7 +1,7 @@
 'use strict';
-const SHELL_CACHE = 'bt-shell-v11';
+const SHELL_CACHE = 'bt-shell-v12';
 const DATA_CACHE = 'bt-data';
-const SHELL = ['/', '/app.css', '/app.js', '/manifest.json', '/icon-192.png', '/icon-512.png', '/glove.jpg'];
+const SHELL = ['/', '/app.css', '/app.js', '/manifest.json', '/icon-192.png', '/icon-512.png', '/glove.webp', '/hero-today.webp', '/hero-card.webp', '/hero-ledger.webp', '/cinzel.woff2', '/cormorant.woff2'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(SHELL_CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -75,3 +75,17 @@ def test_missing_credentials_are_red_without_a_request(monkeypatch, capsys):
         monkeypatch.delenv(name, raising=False)
     assert fetcher.main() == 1
     assert capsys.readouterr().out.startswith("RED ")
+
+
+def test_store_keeps_venue_and_race(tmp_path, monkeypatch):
+    monkeypatch.setenv("JEDI_PHASE4_DB", str(tmp_path / "v.db"))
+    import db
+    db.init_db()
+    conn = db.connect()
+    market = {"market_id": "1.1", "sport": "TB", "event_start_utc": "2099-01-01T05:00:00Z",
+              "venue": "Bunbury", "race_no": "2", "market_name": "R2 1400m Mdn"}
+    now = datetime.now(timezone.utc)
+    fetcher.store(conn, [market], [], now)
+    fetcher.store(conn, [dict(market, venue=None, race_no=None, market_name=None)], [], now)
+    row = conn.execute("SELECT venue, race_no, market_name FROM market").fetchone()
+    assert tuple(row) == ("Bunbury", "2", "R2 1400m Mdn")

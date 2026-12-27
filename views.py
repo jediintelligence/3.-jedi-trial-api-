@@ -13,7 +13,8 @@ import probe
 
 STATIC = Path(__file__).parent / "static"
 SHELL_FILES = ("index.html", "app.css", "app.js", "sw.js", "manifest.json",
-               "icon-192.png", "icon-512.png", "glove.jpg")
+               "icon-192.png", "icon-512.png", "glove.webp", "hero-today.webp", "hero-card.webp",
+               "hero-ledger.webp", "cinzel.woff2", "cormorant.woff2")
 # Served without a token: none of these carries data.
 PUBLIC_PATHS = frozenset({"/", "/health"} | {f"/{name}" for name in SHELL_FILES})
 
@@ -37,7 +38,7 @@ def _read(query):
 CARD_SQL = """SELECT t.ticket_id, t.selection, t.price_taken, t.market_id, m.sport,
     t.market_type, t.operator_id, t.stake, t.lock_time_utc,
     COALESCE(t.event_start_utc, m.event_start_utc) AS event_start_utc,
-    t.lock_hash, t.selection_source
+    t.lock_hash, t.selection_source, m.venue, m.race_no, m.market_name
     FROM trial_ticket t JOIN market m ON m.market_id = t.market_id"""
 OPEN = """ WHERE NOT EXISTS (SELECT 1 FROM trial_result r
     WHERE r.ticket_id = t.ticket_id AND r.superseded_by IS NULL)"""
@@ -113,8 +114,11 @@ def card(ticket_id):
 def ledger():
     def query(conn):
         rows = _rows(conn, """SELECT r.result_id, r.ticket_id, t.selection, t.operator_id,
-            t.price_taken, r.outcome, r.confirm_status, r.entered_at_utc
+            t.price_taken, r.outcome, r.confirm_status, r.entered_at_utc,
+            m.venue, m.race_no, m.market_name,
+            COALESCE(t.event_start_utc, m.event_start_utc) AS event_start_utc
             FROM trial_result r JOIN trial_ticket t ON t.ticket_id = r.ticket_id
+            JOIN market m ON m.market_id = t.market_id
             WHERE r.superseded_by IS NULL ORDER BY r.entered_at_utc DESC""")
         for row in rows:
             row["clv"] = None  # no closing price is stored yet
