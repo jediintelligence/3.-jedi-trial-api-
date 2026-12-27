@@ -5,7 +5,8 @@ number and meaning below is a placeholder to be confirmed.
 """
 import os
 
-QUORUM = 4                    # voting agents on the pick; SKEPTIC must also be present
+SPORT_QUORUM = 2              # both of the sport's own agents on the pick
+SHARED_QUORUM = 2             # and this many of WEATHER, LATEMAIL, PRICE; SKEPTIC is mandatory
 SLOPE = (0.8, 1.2)            # calibration slope
 PSI_MAX = 0.20                # input drift
 BAND = (0.10, 0.75)           # fused win probability
@@ -20,7 +21,8 @@ def stub_allowed():
 
 GATES = (
     ("mode", lambda c: c["mode_ok"]),  # stub reads count only when explicitly allowed
-    ("quorum", lambda c: c["agents"] >= QUORUM and c["skeptic_p"] is not None),
+    ("quorum", lambda c: c["sport_agents"] >= SPORT_QUORUM and c["shared_agents"] >= SHARED_QUORUM
+     and c["skeptic_p"] is not None),
     ("slope", lambda c: SLOPE[0] <= c["slope"] <= SLOPE[1]),
     ("psi", lambda c: c["psi"] <= PSI_MAX),
     ("band", lambda c: BAND[0] <= c["p"] <= BAND[1]),
@@ -29,6 +31,10 @@ GATES = (
     ("skeptic", lambda c: c["skeptic_p"] is not None and c["p"] - c["skeptic_p"] <= SKEPTIC_MARGIN),
     ("coverage", lambda c: c["coverage"] >= COVERAGE),
 )
+
+
+# Checked alongside the nine; either one also blocks a pick.
+EXTRA_CHECKS = ("separation", "floor")
 
 
 def failed(context):

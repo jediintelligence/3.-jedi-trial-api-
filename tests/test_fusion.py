@@ -9,7 +9,7 @@ import fusion
 import hard_gates
 
 NOW = datetime(2099, 1, 1, tzinfo=timezone.utc)
-PASSING = {"mode_ok": True, "agents": 5, "slope": 1.0, "psi": 0.05, "p": 0.4, "age": 0,
+PASSING = {"mode_ok": True, "sport_agents": 2, "shared_agents": 3, "slope": 1.0, "psi": 0.05, "p": 0.4, "age": 0,
            "vetoed": False, "skeptic_p": 0.38, "coverage": 1.0}
 
 
@@ -20,7 +20,7 @@ def test_nine_gates_named_once():
 
 
 @pytest.mark.parametrize("name,change", [
-    ("mode", {"mode_ok": False}), ("quorum", {"agents": 3}), ("slope", {"slope": 1.3}),
+    ("mode", {"mode_ok": False}), ("quorum", {"sport_agents": 1}), ("quorum", {"shared_agents": 1}), ("slope", {"slope": 1.3}),
     ("slope", {"slope": 0.7}), ("psi", {"psi": 0.21}), ("band", {"p": 0.09, "skeptic_p": 0.09}),
     ("band", {"p": 0.8, "skeptic_p": 0.8}), ("fresh", {"age": 1801}), ("veto", {"vetoed": True}),
     ("skeptic", {"skeptic_p": 0.29}),
@@ -32,6 +32,13 @@ def test_each_gate_blocks_alone(name, change):
 
 def test_no_skeptic_fails_quorum_and_skeptic():
     assert hard_gates.failed({**PASSING, "skeptic_p": None}) == ["quorum", "skeptic"]
+
+
+def test_quorum_needs_both_sport_agents_and_two_shared():
+    assert hard_gates.failed({**PASSING, "shared_agents": 2}) == []
+    reads = Fixed().read("1.1", "TB", [1, 2, 3], NOW)
+    del reads.probs["TB_FORM"]  # four agents left, but only one of the sport's own
+    assert "quorum" in fusion.fuse("TB", {1: 3.0, 2: 2.0, 3: 5.0}, reads, NOW)["failed"]
 
 
 def test_ten_named_agents_and_five_vote_per_race():

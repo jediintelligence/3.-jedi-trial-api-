@@ -156,6 +156,7 @@ def self_test():
         playbook_hash=hashlib.sha256(playbook.encode()).hexdigest() if playbook else None,
         chain=_read(verify_chain),
         gates=[name for name, _ in hard_gates.GATES],
+        extra_checks=list(hard_gates.EXTRA_CHECKS),
         stub_mode=hard_gates.stub_allowed(),
         gate={"status": "NOT RECORDED",
               "note": "gate.py runs outside the server; no result is stored here"})

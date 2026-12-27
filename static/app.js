@@ -72,7 +72,8 @@ function openOperator(o) {
 }
 const SPORTS = {TB: 'Horse', HRN: 'Harness', GRY: 'Greyhound'};
 const GATE_LABELS = {mode: 'Mode', quorum: 'Quorum', slope: 'Slope', psi: 'PSI', band: 'Band', fresh: 'Fresh',
-  veto: 'Veto', skeptic: 'Skeptic', coverage: 'Coverage'};
+  veto: 'Veto', skeptic: 'Skeptic', coverage: 'Coverage',
+  separation: 'Separation', floor: 'Floor price'};
 const getCard = async id => (await api('/cards/' + encodeURIComponent(id))).card;
 const raceName = c => c.venue ? c.venue + (c.race_no ? ' \u2013 Race ' + c.race_no : '') : SPORTS[c.sport] || c.sport;
 const distance = c => (c.market_name || '').replace(/^R\d+\s+/, '');
@@ -274,10 +275,14 @@ const screens = {
     const failed = c && c.gates_failed !== null ? c.gates_failed.split(',') : null;
     const state = n => !failed ? 'NOT RUN' : d.stub_mode ? (failed.includes(n) ? 'FAIL' : 'PASS')
       : n === 'mode' ? 'FAIL' : 'NO REAL DATA';
-    const passed = failed && d.stub_mode ? d.gates.filter(n => !failed.includes(n)).length : null;
-    return [masthead('Evidence Gates', c ? raceName(c) + ' \u2022 ' + c.selection + (passed === null ? '' : ' \u2022 ' + passed + ' of 9 passed (STUB)') : 'Nine hard gates'),
-      box(...d.gates.map((n, i) => el('div', 'item', el('span', 'icon', el('span', 'value', String(i + 1))),
-        el('div', '', el('strong', '', GATE_LABELS[n] || n)), pill(state(n))))),
+    const all = [...d.gates, ...d.extra_checks];
+    const passed = failed && d.stub_mode ? all.filter(n => !failed.includes(n)).length : null;
+    const rows = (names, from) => box(...names.map((n, i) => el('div', 'item', el('span', 'icon', el('span', 'value', String(from + i))),
+      el('div', '', el('strong', '', GATE_LABELS[n] || n)), pill(state(n)))));
+    return [masthead('Evidence Gates', c ? raceName(c) + ' \u2022 ' + c.selection + (passed === null ? '' : ' \u2022 ' + passed + ' of ' + all.length + ' passed (STUB)') : 'Nine hard gates, plus separation and floor price'),
+      divider('Nine hard gates'), rows(d.gates, 1),
+      divider('Separation and floor'), rows(d.extra_checks, d.gates.length + 1),
+      el('p', 'muted small', 'Coverage needs a racecard source. The price feed cannot fill the feature sets.'),
       c ? button('Back to Card Detail', '#card/' + encodeURIComponent(id)) : null,
       chainBlock(d.chain),
       panel('evidence', 'Constitution', d.constitution ? el('pre', '', d.constitution) : el('p', 'muted', 'Not loaded on this server.'),

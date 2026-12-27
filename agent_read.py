@@ -13,7 +13,8 @@ SPORT_AGENTS = tuple(f"{sport}_{kind}" for sport in ("TB", "HRN", "GRY")
 SHARED_AGENTS = ("WEATHER", "LATEMAIL", "PRICE")
 SKEPTIC = "SKEPTIC"  # read separately, never pooled
 
-# PROVISIONAL: each sport's feature set has not been specified.
+# Accepted by the owner. They need a racecard source: the price feed cannot fill
+# any of them.
 FEATURES = {
     "TB": ("barrier", "weight", "jockey", "distance", "track_condition", "recent_form"),
     "HRN": ("draw", "driver", "gait", "distance", "mile_rate", "recent_form"),
