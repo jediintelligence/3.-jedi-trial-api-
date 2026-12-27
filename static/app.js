@@ -131,22 +131,60 @@ function raceTile(c) {
     el('strong', '', c.selection), grid('', stat('Locked', price(c.price_taken)), stat('Floor', none)));
 }
 
+// The owner's picture is the screen; only the changing figures are written on top.
+function place(node, [x0, y0, x1, y1], w, h) {
+  Object.assign(node.style, {left: 100 * x0 / w + '%', top: 100 * y0 / h + '%',
+    width: 100 * (x1 - x0) / w + '%', height: 100 * (y1 - y0) / h + '%'});
+}
+function piece(name, w, h, alt, ...parts) {
+  const node = el('div', 'piece ' + name, image('/' + name + '.webp', alt), ...parts.map(p => p.node ? p.node : p));
+  parts.forEach(p => {
+    if (!p.node) return;
+    place(p.node, p.box, w, h);
+    if (p.size) p.node.style.fontSize = 100 * p.size / w + 'cqw';
+  });
+  return node;
+}
+const text = (box, value, size, align) => ({box, size, node: el('span', 'ink-gold ' + (align || ''), value)});
+function spot(box, hash, label) {
+  const node = link('spot', hash);
+  node.setAttribute('aria-label', label);
+  return {box, node};
+}
+
 const screens = {
   async today() {
     const data = await api('/cards');
-    const date = new Date().toLocaleDateString('en-AU', {timeZone: 'Australia/Perth', weekday: 'long', day: 'numeric', month: 'long'});
-    const count = data.cards.length;
-    const hero = el('div', 'frame', image('/hero-today.webp', 'A racehorse and a greyhound'),
-      el('div', 'caption', chip('Racing'), chip(count + (count === 1 ? ' race' : ' races')), caps(date)));
-    if (!count) {
-      return [masthead(), hero, box(el('h2', '', 'No card yet'),
+    const n = data.cards.length;
+    const top = piece('t-top', 1106, 935, 'JEDI Sports Intelligence. Horse, greyhound, intelligence.',
+      spot([48, 30, 148, 112], '#ledger', 'Ledger'), spot([980, 30, 1085, 112], '#profile', 'Profile'),
+      text([86, 861, 224, 895], 'WA RACING', 23, 'left'),
+      text([410, 861, 525, 895], n + (n === 1 ? ' RACE' : ' RACES'), 23));
+    if (!n) {
+      return [top, el('section', 'card', el('h2', '', 'No card yet'),
         el('p', 'muted', 'Next meeting: ' + (data.next_meeting_utc ? when(data.next_meeting_utc) : 'none loaded')))];
     }
     const lead = data.cards.find(c => c.price_taken) ||
       data.cards.find(c => new Date(c.event_start_utc) > new Date()) || data.cards[0];
-    const rest = data.cards.filter(c => c !== lead);
-    return [masthead(), hero, divider('Price model'), leadCard(lead),
-      rest.length ? divider('Today\u2019s selections') : null, grid('', ...rest.map(raceTile))];
+    const money = v => v ? '$' + v.toFixed(2) : 'NOT LOCKED';
+    const model = piece('t-model', 1106, 395, 'Price model and confidence',
+      text([60, 165, 488, 235], money(lead.price_taken), lead.price_taken ? 66 : 40),
+      text([75, 303, 260, 343], '\u2014', 32),
+      el('div', 'ring-art'),
+      text([730, 140, 1040, 195], 'NOT RECORDED', 30),
+      el('div', 'bar-art'),
+      text([646, 308, 860, 352], 'NOT SET', 32, 'left'));
+    const tile = c => {
+      const t = piece('t-tile', 496, 308, raceName(c) + ', ' + c.selection,
+        text([20, 98, 476, 136], raceName(c).toUpperCase(), 27),
+        text([20, 188, 244, 238], money(c.price_taken), c.price_taken ? 34 : 26),
+        text([244, 188, 476, 238], '\u2014', 32),
+        text([28, 254, 468, 292], c.selection + ' \u2022 ' + new Date(c.event_start_utc)
+          .toLocaleTimeString('en-AU', {timeZone: 'Australia/Perth', hour: 'numeric', minute: '2-digit'}), 22));
+      return link('tile-link', '#card/' + encodeURIComponent(c.ticket_id), t);
+    };
+    return [top, model, piece('t-head', 1106, 95, 'Today\u2019s selections'),
+      el('div', 'tiles-art', ...data.cards.map(tile))];
   },
   async card(id) {
     if (!id) return screens.today();
@@ -321,7 +359,9 @@ async function render() {
   let content;
   try { content = await screens[screen](decodeURIComponent(rest.join('/'))); }
   catch (e) { content = [masthead('Unavailable'), el('p', 'muted center', e.message), button('Profile', '#profile')]; }
-  if (mine === latest) view.replaceChildren(...content.filter(Boolean));
+  if (mine !== latest) return;
+  document.body.classList.toggle('art', screen === 'today');
+  view.replaceChildren(...content.filter(Boolean));
 }
 
 const online = () => { document.getElementById('banner').hidden = navigator.onLine; };

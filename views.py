@@ -14,7 +14,8 @@ import probe
 STATIC = Path(__file__).parent / "static"
 SHELL_FILES = ("index.html", "app.css", "app.js", "sw.js", "manifest.json",
                "icon-192.png", "icon-512.png", "glove.webp", "hero-today.webp", "hero-card.webp",
-               "hero-ledger.webp", "cinzel.woff2", "cormorant.woff2")
+               "hero-ledger.webp", "cinzel.woff2", "cormorant.woff2",
+               "t-top.webp", "t-model.webp", "t-head.webp", "t-tile.webp", "t-nav.webp")
 # Served without a token: none of these carries data.
 PUBLIC_PATHS = frozenset({"/", "/health"} | {f"/{name}" for name in SHELL_FILES})
 
