@@ -1,7 +1,11 @@
+import urllib.error
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 import agent_read
 import fetcher
+import fusion
 import hard_gates
 import weather
 
@@ -19,13 +23,13 @@ def hourly(rain, wind):
 
 
 def conditions(rain, wind):
-    weather._cache.clear()
+    weather.reset()
     return weather.conditions("Bunbury", START, hourly(rain, wind))
 
 
 def reader(monkeypatch, sky):
     monkeypatch.delenv("JEDI_ALLOW_STUB", raising=False)
-    return agent_read.RacecardReader({"1": CARD}, {"1": "R1 1200m Mdn"}, {"1": PRICES}, {"1": sky})
+    return agent_read.RacecardReader({"1": CARD}, {"1": "R1 1200m Mdn"}, {"1": sky})
 
 
 def test_weather_estimate():
@@ -34,25 +38,58 @@ def test_weather_estimate():
     assert conditions(0, 30)["windy"] and weather.conditions("Nowhere", START) is None
 
 
-def test_price_and_weather_reads(monkeypatch):
+def test_weather_reads_and_the_market_is_not_an_agent(monkeypatch):
     calm = reader(monkeypatch, conditions(0, 10)).read("1", "TB", [1, 2, 3], START)
-    assert "WEATHER" not in calm.probs and abs(sum(calm.probs["PRICE"].values()) - 1) < 1e-9
+    assert set(calm.probs) == {"TB_STRUCTURE", "TB_FORM"}
     rough = reader(monkeypatch, conditions(1, 30)).read("1", "TB", [1, 2, 3], START)
-    assert rough.probs["WEATHER"][1] > rough.probs["WEATHER"][3]
+    assert rough.probs["WEATHER"][1] > rough.probs["WEATHER"][3] and "PRICE" not in rough.probs
     assert "track_condition" not in rough.features
-    assert agent_read.price_read({1: 2.5, 2: None, 3: 4.0}) is None
+
+
+def test_devig_needs_half_the_field_and_a_sane_book():
+    q, beta = fusion.devig({1: 2.0, 2: 2.0, 3: None, 4: None})
+    assert beta == 0.25 and q == {1: 0.5, 2: 0.5}
+    assert fusion.devig({1: 2.0, 2: None, 3: None}) == (None, 0.0)  # under half priced
+    assert fusion.devig({1: 4.0, 2: 4.0}) == (None, 0.0)  # book 0.5
+
+
+def test_price_and_floor_come_from_the_best_back(monkeypatch):
+    runners = [(1, "a", 2.6, 2.2), (2, "b", 3.0, 2.9), (3, "c", 4.0, 3.8)]
+    t = fetcher.choose("1", "TB", runners, reader(monkeypatch, None), START)
+    assert t["fused_price"] == 2.2
 
 
 def test_skeptic_argues_from_the_market():
-    implied, case = agent_read.skeptic_case(3, 0.5, PRICES)
+    implied, case = agent_read.skeptic_case(3, 0.5, PRICES, PRICES)
     assert 0.2 < implied < 0.3 and "2 of 2 rivals are shorter" in case
 
 
-def test_quorum_needs_weather_and_uncalibrated_passes_mode(monkeypatch):
-    calm = fetcher.choose("1", "TB", RUNNERS, reader(monkeypatch, conditions(0, 10)), START)
+def test_unmeasured_slope_and_psi_pass_until_calibration_exists(monkeypatch):
     rough = fetcher.choose("1", "TB", RUNNERS, reader(monkeypatch, conditions(0, 30)), START)
-    assert "quorum" in calm["failed"] and "quorum" not in rough["failed"]
-    assert "mode" not in rough["failed"] and {"slope", "psi"} <= set(rough["failed"])
-    assert rough["source"] == "FAVOURITE" and rough["checked"] and rough["case"]
+    assert not {"mode", "slope", "psi"} & set(rough["failed"])
+    assert "quorum" in rough["failed"] and rough["source"] == "FAVOURITE"  # one shared read of two
     monkeypatch.setattr(hard_gates, "CALIBRATION_EXISTS", True)
-    assert "mode" in fetcher.choose("1", "TB", RUNNERS, reader(monkeypatch, None), START)["failed"]
+    later = fetcher.choose("1", "TB", RUNNERS, reader(monkeypatch, None), START)
+    assert {"mode", "slope", "psi"} <= set(later["failed"])
+
+
+def test_429_backs_off_and_one_call_covers_a_meeting():
+    calls = []
+
+    def ok(url):
+        calls.append(url)
+        return hourly(0, 10)(url)
+
+    def busy(url):
+        calls.append(url)
+        raise urllib.error.HTTPError(url, 429, "busy", None, None)
+
+    weather.reset()
+    weather.conditions("Bunbury", START, ok)
+    weather.conditions("Bunbury", START + timedelta(hours=1), ok)
+    assert len(calls) == 1
+    with pytest.raises(urllib.error.HTTPError):
+        weather.conditions("Ascot", START, busy)
+    with pytest.raises(weather.Backoff):
+        weather.conditions("York", START, busy)
+    assert len(calls) == 2

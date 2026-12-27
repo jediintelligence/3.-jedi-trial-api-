@@ -6,6 +6,7 @@ request means no weather read; nothing else depends on it.
 """
 import json
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import timedelta
@@ -19,8 +20,18 @@ VENUES = {"ascot": (-31.92, 115.93), "belmont": (-31.95, 115.91), "pinjarra": (-
           "cannington": (-32.02, 115.94), "mandurah": (-32.54, 115.75)}
 SOFT_MM, HEAVY_MM = 2.0, 10.0  # UNFITTED: rain in the 24 hours before the start
 WINDY_KMH = 25.0               # UNFITTED
-CACHE_SECONDS = 30 * 60
-_cache = {}
+BACKOFF_FIRST, BACKOFF_MAX = 30 * 60, 6 * 3600  # seconds, doubling after each 429
+_cache = {}    # (venue, meeting date in Perth) -> hourly forecast: one call a meeting
+_backoff = {"until": 0.0, "wait": 0}
+
+
+class Backoff(Exception):
+    """Refused with 429 earlier; not calling again yet."""
+
+
+def reset():
+    _cache.clear()
+    _backoff.update(until=0.0, wait=0)
 
 
 def _get(url):
@@ -28,15 +39,23 @@ def _get(url):
         return json.loads(reply.read())
 
 
-def _forecast(venue, http):
-    held = _cache.get(venue)
-    if not held or time.time() - held[0] > CACHE_SECONDS:
+def _forecast(venue, day, http):
+    if (venue, day) not in _cache:
+        if time.time() < _backoff["until"]:
+            raise Backoff()
         lat, lon = VENUES[venue]
         query = urllib.parse.urlencode({
             "latitude": lat, "longitude": lon, "hourly": "precipitation,wind_speed_10m",
             "past_days": 1, "forecast_days": 3, "timezone": "UTC", "wind_speed_unit": "kmh"})
-        held = _cache[venue] = (time.time(), http(f"{URL}?{query}")["hourly"])
-    return held[1]
+        try:
+            _cache[(venue, day)] = http(f"{URL}?{query}")["hourly"]
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:  # the limit is on our address, so it covers every venue
+                _backoff["wait"] = min(BACKOFF_MAX, _backoff["wait"] * 2 or BACKOFF_FIRST)
+                _backoff["until"] = time.time() + _backoff["wait"]
+            raise
+        _backoff["wait"] = 0
+    return _cache[(venue, day)]
 
 
 def conditions(venue, start, http=None):
@@ -44,7 +63,8 @@ def conditions(venue, start, http=None):
     venue = str(venue or "").lower()
     if venue not in VENUES:
         return None
-    hourly = _forecast(venue, http or _get)
+    day = (start + timedelta(hours=8)).date()  # Perth
+    hourly = _forecast(venue, day, http or _get)
     stamp = "%Y-%m-%dT%H:00"
     at = hourly["time"].index(start.strftime(stamp))
     first = hourly["time"].index((start - timedelta(hours=23)).strftime(stamp))

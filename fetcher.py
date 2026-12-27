@@ -172,6 +172,13 @@ def _sport(market):
     return "HRN" if re.search(r"\b(pace|trot)\b", market["marketName"], re.I) else "TB"
 
 
+def best_back(runner):
+    """The price that can be taken now, or None."""
+    back = runner.get("ex", {}).get("availableToBack")
+    price = back[0]["price"] if back else None
+    return price if price and price > 1.0 else None
+
+
 def fused_price(runner):
     """Midpoint of best back and best lay. Betfair is the only source so far."""
     ex = runner.get("ex", {})
@@ -183,14 +190,16 @@ def fused_price(runner):
 
 
 def choose(market_id, sport, runners, reader, now):
-    """One ticket's fields from [(selection_id, name, price or None), ...] of
-    every active runner: the fused pick if it fires, else the favourite."""
-    priced = [(price, name) for _, name, price in runners if price]
+    """One ticket's fields from [(selection_id, name, midpoint, best back), ...] of
+    every active runner: the fused pick if it fires, else the favourite. Without
+    a best back the midpoint stands in for it (tests only)."""
+    taken = {r[0]: r[3] if len(r) > 3 else r[2] for r in runners}
+    priced = [(taken[r[0]], r[1]) for r in runners if taken[r[0]]]
     if not priced:
         return None
-    prices = {sid: price for sid, _, price in runners}
-    result = fusion.fuse(sport, prices, reader.read(market_id, sport, list(prices), now), now)
-    names = {sid: name for sid, name, _ in runners}
+    prices = {r[0]: r[2] for r in runners}
+    result = fusion.fuse(sport, prices, reader.read(market_id, sport, list(prices), now), now, taken)
+    names = {r[0]: r[1] for r in runners}
     checked = {"checked": names[result["selection_id"]] if result else None,
                "case": result["case"] if result else None}
     if result and result["fired"]:
@@ -205,11 +214,9 @@ def choose(market_id, sport, runners, reader, now):
 
 
 def reader_for(payload, cards, conditions):
-    """The reader for this cycle, with the quotes the PRICE agent reads."""
+    """The reader for this cycle."""
     names = {m["marketId"]: m.get("marketName") for m in payload["catalogue"]}
-    quotes = {b["marketId"]: {r["selectionId"]: fused_price(r) for r in b["runners"]
-                              if r.get("status") == "ACTIVE"} for b in payload["books"]}
-    return agent_read.reader_for(cards, names, quotes, conditions)
+    return agent_read.reader_for(cards, names, conditions)
 
 
 def forecasts(catalogue):
@@ -219,7 +226,7 @@ def forecasts(catalogue):
         if not _is_wa(m):
             continue
         venue = m.get("event", {}).get("venue")
-        if venue in refused:  # one try per venue per cycle
+        if venue in refused or "429" in "".join(refused.values()):  # no retry this cycle
             continue
         try:
             found = weather.conditions(venue, _utc(m["marketStartTime"]))
@@ -254,7 +261,7 @@ def parse(payload, now, reader=None, cards=None):
         if start <= now or not book or book.get("status") != "OPEN" or book.get("inplay"):
             continue
         names = {r["selectionId"]: r["runnerName"] for r in m.get("runners", [])}
-        runners = [(r["selectionId"], names[r["selectionId"]], fused_price(r))
+        runners = [(r["selectionId"], names[r["selectionId"]], fused_price(r), best_back(r))
                    for r in book["runners"]
                    if r.get("status") == "ACTIVE" and r["selectionId"] in names]
         ticket = choose(market_id, markets[-1]["sport"], runners, reader, now)
@@ -268,10 +275,11 @@ def report_agents(payload, reader, markets):
     if isinstance(reader, agent_read.StubReader):
         return
     for b in payload["books"]:
-        prices = [fused_price(r) for r in b["runners"] if r.get("status") == "ACTIVE"]
-        total = sum(1 / p for p in prices if p)
-        print(f"[price] {b['marketId']}: {sum(1 for p in prices if not p)} of {len(prices)} runners "
-              f"unpriced, book {total:.3f} (needs {fusion.OVERROUND[0]:.2f} to {fusion.OVERROUND[1]:.2f})",
+        live = [r for r in b["runners"] if r.get("status") == "ACTIVE"]
+        mids = {r["selectionId"]: fused_price(r) for r in live}
+        total = sum(1 / p for p in mids.values() if p)
+        print(f"[price] {b['marketId']}: {sum(1 for p in mids.values() if p)} of {len(mids)} priced, "
+              f"midpoint book {total:.3f}, de-vig {'used' if fusion.devig(mids)[0] else 'not used'}",
               flush=True)
     active = {b["marketId"]: [r["selectionId"] for r in b["runners"] if r.get("status") == "ACTIVE"]
               for b in payload["books"]}
@@ -279,7 +287,7 @@ def report_agents(payload, reader, markets):
     for m in markets:
         probs = reader.read(m["market_id"], m["sport"], active.get(m["market_id"], []), None).probs
         total, counts = by_sport.setdefault(
-            m["sport"], [0, dict.fromkeys((*agent_read.agents_for(m["sport"]), agent_read.SKEPTIC), 0)])
+            m["sport"], [0, dict.fromkeys(agent_read.agents_for(m["sport"]), 0)])
         by_sport[m["sport"]][0] = total + 1
         for agent in probs:
             counts[agent] += 1

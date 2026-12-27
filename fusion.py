@@ -5,6 +5,7 @@ import agent_read
 import hard_gates
 
 OVERROUND = (1.00, 1.30)
+MIN_PRICED = 0.5       # share of runners with a midpoint before the book is tested
 BETA = 0.25            # weight on the market when its book is usable
 KELLY_FRACTION = 0.25  # PROVISIONAL staking: quarter Kelly,
 MAX_STAKE = 1.0        # PROVISIONAL: never above this percent of bank
@@ -15,11 +16,13 @@ def separation_needed(field_size):
 
 
 def devig(prices):
-    """(q, beta). prices: {selection_id: price or None} for every active runner."""
-    if prices and all(prices.values()):
-        book = sum(1 / p for p in prices.values())
+    """(q, beta). prices: {selection_id: midpoint or None} for every active runner.
+    The overround is tested on the priced runners, once enough of them are."""
+    priced = {s: p for s, p in prices.items() if p}
+    if priced and len(priced) >= MIN_PRICED * len(prices):
+        book = sum(1 / p for p in priced.values())
         if OVERROUND[0] <= book <= OVERROUND[1]:
-            return {s: (1 / p) / book for s, p in prices.items()}, BETA
+            return {s: (1 / p) / book for s, p in priced.items()}, BETA
     return None, 0.0
 
 
@@ -34,26 +37,29 @@ def pool(reads, q, beta):
     for s in {s for agent in reads.values() for s in agent}:
         logits = [_logit(agent[s]) for agent in reads.values() if s in agent]
         z = sum(logits) / len(logits)
-        if q:
+        if q and s in q:
             z = beta * _logit(q[s]) + (1 - beta) * z
         out[s] = 1 / (1 + math.exp(-z))
     total = sum(out.values())
     return {s: p / total for s, p in out.items()} if total else {}
 
 
-def fuse(sport, prices, reads, now):
+def fuse(sport, prices, reads, now, taken=None):
     """None only if no agent read any priced runner. Otherwise a dict whose
-    "fired" says whether the gates, separation and floor price all passed."""
+    "fired" says whether the gates, separation and floor price all passed.
+    prices are midpoints, for de-vigging; taken is what can be had (best back),
+    for the price, floor and stake."""
+    taken = prices if taken is None else taken
     q, beta = devig(prices)
     seen = {a: {s: p for s, p in r.items() if s in prices} for a, r in reads.probs.items()}
     fused = pool(seen, q, beta)
-    ranked = sorted((s for s in fused if prices.get(s)), key=lambda s: (-fused[s], str(s)))
+    ranked = sorted((s for s in fused if taken.get(s)), key=lambda s: (-fused[s], str(s)))
     if not ranked:
         return None
     pick = ranked[0]
-    p, price = fused[pick], prices[pick]
+    p, price = fused[pick], taken[pick]
     wanted = agent_read.FEATURES.get(sport, ())
-    skeptic_p, case = (reads.skeptic_rule(pick, p, prices) if reads.skeptic_rule
+    skeptic_p, case = (reads.skeptic_rule(pick, p, prices, taken) if reads.skeptic_rule
                        else (reads.skeptic.get(pick), None))
     failed = hard_gates.failed({
         "mode_ok": (hard_gates.stub_allowed() if reads.stub

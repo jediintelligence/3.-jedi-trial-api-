@@ -46,7 +46,7 @@ def test_start_times_are_utc_and_started_or_eastern_markets_get_no_ticket(conn):
     ids = [r[0] for r in conn.execute("SELECT ticket_id FROM trial_ticket ORDER BY 1")]
     assert ids == ["BF-1.1", "BF-1.2", "BF-1.3"]
     assert {r[0] for r in conn.execute("SELECT selection_source FROM trial_ticket")} == {"FAVOURITE"}
-    assert conn.execute("SELECT fused_price FROM quote WHERE ticket_id='BF-1.1'").fetchone() == (2.5,)
+    assert conn.execute("SELECT fused_price FROM quote WHERE ticket_id='BF-1.1'").fetchone() == (2.4,)  # the best back, not the midpoint
 
 
 def test_locked_rows_survive_a_second_run(conn, monkeypatch):

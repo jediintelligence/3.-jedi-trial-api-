@@ -14,5 +14,5 @@ def no_live_weather(monkeypatch):
     def refuse(url):
         raise OSError("no network in tests")
 
-    weather._cache.clear()
+    weather.reset()
     monkeypatch.setattr(weather, "_get", refuse)

@@ -41,11 +41,11 @@ def test_quorum_needs_both_sport_agents_and_two_shared():
     assert "quorum" in fusion.fuse("TB", {1: 3.0, 2: 2.0, 3: 5.0}, reads, NOW)["failed"]
 
 
-def test_ten_named_agents_and_five_vote_per_race():
+def test_named_agents_and_four_vote_per_race():
     assert len(agent_read.SPORT_AGENTS) == 6
     for sport in ("TB", "HRN", "GRY"):
         reads = agent_read.StubReader().read("1.1", sport, [1, 2], NOW)
-        assert tuple(reads.probs) == agent_read.agents_for(sport) and len(reads.probs) == 5
+        assert tuple(reads.probs) == agent_read.agents_for(sport) and len(reads.probs) == 4
 
 
 def test_devig_only_on_complete_books_in_range():
