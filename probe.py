@@ -41,6 +41,12 @@ def _relay_login():
     return urllib.request.Request(url, method="POST", headers=head, data=direct.data)
 
 
+def relay_env():
+    """Names of variables that look like the relay secret. Never a value."""
+    return {repr(name): "empty" if not value else "set" if len(value) >= 32 else "shorter than 32"
+            for name, value in os.environ.items() if "RELAY" in name.upper()}
+
+
 def all_requests():
     found = _requests()
     if os.getenv("RELAY_SECRET"):

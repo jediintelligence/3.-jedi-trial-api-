@@ -167,4 +167,5 @@ def probe_betfair():
     """Token-authed (app.before_request). Off unless PROBE_ENABLED=1."""
     if os.getenv("PROBE_ENABLED") != "1":
         return jsonify(error="not found"), 404
-    return jsonify(results={name: probe.check(req) for name, req in probe.all_requests().items()})
+    return jsonify(results={name: probe.check(req) for name, req in probe.all_requests().items()},
+                   relay_env=probe.relay_env())

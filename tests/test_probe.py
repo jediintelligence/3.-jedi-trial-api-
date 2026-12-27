@@ -36,3 +36,11 @@ def test_relay_checks_appear_once_the_secret_is_set(monkeypatch):
     assert found["relay_login"].full_url.endswith("/betfair-relay/api/login")
     assert found["relay_login"].data == found["login"].data
     assert "relay_listEventTypes" in found
+
+
+def test_relay_env_shows_names_and_never_values(monkeypatch):
+    monkeypatch.delenv("RELAY_SECRET", raising=False)
+    monkeypatch.setenv("RELAY_SECRET ", "q" * 40)
+    seen = probe.relay_env()
+    assert seen["'RELAY_SECRET '"] == "set"
+    assert "q" * 40 not in str(seen)
