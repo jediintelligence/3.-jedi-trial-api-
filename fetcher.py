@@ -19,6 +19,7 @@ import db
 import engine
 import fusion
 import hard_gates
+import racecard
 
 LOGIN_URL = "https://identitysso.betfair.com.au/api/login"  # Australia / NZ login
 API = "https://api.betfair.com/exchange/betting/rest/v1.0/"
@@ -273,6 +274,13 @@ def run(conn, client, now=None, now_epoch=None):
     def fetch():
         try:
             got["payload"] = collect(client, now)
+            got["cards"] = {}
+            try:  # a missing racecard never costs the markets or the prices
+                got["cards"] = racecard.fetch(client, [m["marketId"] for m in got["payload"]["catalogue"]
+                                                       if _is_wa(m)])
+            except Exception as exc:
+                print(f"[racecard] RACECARD_FETCH_FAILED ({exc if isinstance(exc, FetchError) else type(exc).__name__})",
+                      flush=True)
         except FetchError as exc:
             # engine.py treats other 4xx codes as success, so raise for those.
             if exc.status is not None and (exc.status in (0, 402) or exc.status >= 500):
@@ -288,6 +296,10 @@ def run(conn, client, now=None, now_epoch=None):
     try:
         markets, tickets = parse(got["payload"], now)
         written = store(conn, markets, tickets, now)
+        try:
+            racecard.store(conn, markets, got["cards"])
+        except Exception as exc:
+            print(f"[racecard] RACECARD_PARSE_FAILED ({type(exc).__name__})", flush=True)
         for m in got["payload"]["catalogue"]:
             if _is_wa(m):  # public market data only, to check the venue filter
                 event = m.get("event", {})

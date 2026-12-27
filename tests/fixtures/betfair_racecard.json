@@ -1,0 +1,14 @@
+{
+ "_note": "Hand-built from Betfair's documented RUNNER_METADATA field names. NOT a recorded response.",
+ "catalogue": [
+  {"marketId": "1.1", "runners": [
+   {"selectionId": 1, "runnerName": "1. One", "metadata": {"CLOTH_NUMBER": "1", "STALL_DRAW": "4", "WEIGHT_VALUE": "58.5", "WEIGHT_UNITS": "kg", "JOCKEY_NAME": "A Rider", "FORM": "1x32"}},
+   {"selectionId": 2, "runnerName": "2. Two", "metadata": {"CLOTH_NUMBER": "2", "STALL_DRAW": "", "JOCKEY_NAME": null}}
+  ]},
+  {"marketId": "1.3", "runners": [
+   {"selectionId": 1, "runnerName": "1. Fast Dog", "metadata": {}},
+   {"selectionId": 2, "runnerName": "9. Reserve Dog", "metadata": {}}
+  ]},
+  {"marketId": "1.2", "runners": [{"selectionId": 1, "runnerName": "Changed Shape"}]}
+ ]
+}

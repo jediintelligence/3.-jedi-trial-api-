@@ -49,6 +49,14 @@ def init_db():
             for name in ("venue", "race_no", "market_name"):
                 if name not in columns:
                     conn.execute(f"ALTER TABLE market ADD COLUMN {name} TEXT")
+            for name, kind in (("distance_m", "INTEGER"), ("race_class", "TEXT")):
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE market ADD COLUMN {name} {kind}")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS runner (market_id TEXT NOT NULL REFERENCES market, "
+                "selection_id INTEGER NOT NULL, saddlecloth INTEGER, name TEXT NOT NULL, "
+                "barrier INTEGER, weight REAL, weight_units TEXT, jockey TEXT, form TEXT, "
+                "PRIMARY KEY (market_id, selection_id))")
             for op in OPERATORS:
                 oid = operator_id(op["name"])
                 conn.execute(
