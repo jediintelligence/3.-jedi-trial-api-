@@ -28,3 +28,11 @@ def test_probe_words():
     assert probe.check(req, refused(b'{"faultstring":"DSC-0018"}')).startswith("REACHABLE status=403")
     page = refused(b"<html><title>Attention Required! | Cloudflare</title></html>")
     assert probe.check(req, page).startswith("BLOCKED status=403 body=HTML cloudflare")
+
+
+def test_relay_checks_appear_once_the_secret_is_set(monkeypatch):
+    monkeypatch.setenv("RELAY_SECRET", "s" * 32)
+    found = probe.all_requests()
+    assert found["relay_login"].full_url.endswith("/betfair-relay/api/login")
+    assert found["relay_login"].data == found["login"].data
+    assert "relay_listEventTypes" in found

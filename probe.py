@@ -34,10 +34,18 @@ def _relay_request():
     return urllib.request.Request(url, method="GET", headers=head)
 
 
+def _relay_login():
+    """The same junk login, sent through the relay."""
+    direct = _requests()["login"]
+    url, head = fetcher.relayed(fetcher.LOGIN_URL, direct.headers)
+    return urllib.request.Request(url, method="POST", headers=head, data=direct.data)
+
+
 def all_requests():
     found = _requests()
     if os.getenv("RELAY_SECRET"):
         found["relay_listEventTypes"] = _relay_request()
+        found["relay_login"] = _relay_login()
     return found
 
 
