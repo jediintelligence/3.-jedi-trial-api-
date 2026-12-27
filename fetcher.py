@@ -14,8 +14,10 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+import agent_read
 import db
 import engine
+import fusion
 
 LOGIN_URL = "https://identitysso.betfair.com.au/api/login"  # Australia / NZ login
 API = "https://api.betfair.com/exchange/betting/rest/v1.0/"
@@ -32,9 +34,8 @@ WA_TIMEZONE = "Australia/Perth"
 WA_VENUES = {"ascot", "belmont", "pinjarra", "bunbury", "northam", "york", "geraldton",
              "kalgoorlie", "albany", "narrogin", "gloucester park", "cannington", "mandurah"}
 
-STAKE = 1.0  # placeholder unit; no staking rule has been given
+STAKE = 1.0  # placeholder for a FAVOURITE ticket, which has no staking rule
 OPERATOR = "betfair_au"
-MODEL = None  # no model yet. When wired: f(market, [(price, runner), ...]) -> (price, runner)
 
 
 class FetchError(Exception):
@@ -178,15 +179,28 @@ def fused_price(runner):
     return price if price > 1.0 else None
 
 
-def choose(market, priced):
-    """(price, selection, source). The favourite stands in until a model exists."""
-    if MODEL:
-        return (*MODEL(market, priced), "MODEL")
-    return (*min(priced), "FAVOURITE")
+def choose(market_id, sport, runners, reader, now):
+    """One ticket's fields from [(selection_id, name, price or None), ...] of
+    every active runner: the fused pick if it fires, else the favourite."""
+    priced = [(price, name) for _, name, price in runners if price]
+    if not priced:
+        return None
+    prices = {sid: price for sid, _, price in runners}
+    result = fusion.fuse(sport, prices, reader.read(market_id, sport, list(prices), now), now)
+    if result and result["fired"]:
+        names = {sid: name for sid, name, _ in runners}
+        return {"selection": names[result["selection_id"]], "fused_price": result["price"],
+                "source": "FUSION", "confidence": result["confidence"],
+                "floor_price": result["floor_price"], "stake": result["stake"], "failed": []}
+    price, selection = min(priced)
+    return {"selection": selection, "fused_price": price, "source": "FAVOURITE",
+            "confidence": None, "floor_price": None, "stake": STAKE,
+            "failed": result["failed"] if result else ["no reads"]}
 
 
-def parse(payload, now):
+def parse(payload, now, reader=None):
     """(markets, tickets). One ticket per open market."""
+    reader = reader or agent_read.StubReader()
     books = {b["marketId"]: b for b in payload["books"]}
     markets, tickets = [], []
     for m in payload["catalogue"]:
@@ -204,13 +218,12 @@ def parse(payload, now):
         if start <= now or not book or book.get("status") != "OPEN" or book.get("inplay"):
             continue
         names = {r["selectionId"]: r["runnerName"] for r in m.get("runners", [])}
-        priced = [(fused_price(r), names[r["selectionId"]]) for r in book["runners"]
-                  if r.get("status") == "ACTIVE" and r["selectionId"] in names]
-        priced = [p for p in priced if p[0]]
-        if priced:
-            price, selection, source = choose(m, priced)
-            tickets.append({"ticket_id": f"BF-{market_id}", "market_id": market_id,
-                            "selection": selection, "fused_price": price, "source": source})
+        runners = [(r["selectionId"], names[r["selectionId"]], fused_price(r))
+                   for r in book["runners"]
+                   if r.get("status") == "ACTIVE" and r["selectionId"] in names]
+        ticket = choose(market_id, markets[-1]["sport"], runners, reader, now)
+        if ticket:
+            tickets.append({"ticket_id": f"BF-{market_id}", "market_id": market_id, **ticket})
     return markets, tickets
 
 
@@ -233,11 +246,14 @@ def store(conn, markets, tickets, now):
             # chain_seq is set only by lock_ticket, so a locked row is left alone.
             changed = conn.execute(
                 "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, "
-                "selection, stake, selection_source) VALUES (?, ?, 'MATCH', ?, ?, ?, ?) "
+                "selection, stake, selection_source, confidence, floor_price) "
+                "VALUES (?, ?, 'MATCH', ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(ticket_id) DO UPDATE SET selection = excluded.selection, "
-                "selection_source = excluded.selection_source "
+                "selection_source = excluded.selection_source, stake = excluded.stake, "
+                "confidence = excluded.confidence, floor_price = excluded.floor_price "
                 "WHERE trial_ticket.chain_seq IS NULL",
-                (t["ticket_id"], t["market_id"], OPERATOR, t["selection"], STAKE, t["source"])).rowcount
+                (t["ticket_id"], t["market_id"], OPERATOR, t["selection"], t.get("stake", STAKE),
+                 t["source"], t.get("confidence"), t.get("floor_price"))).rowcount
             if changed:
                 written += 1
                 conn.execute("INSERT OR REPLACE INTO quote VALUES (?, ?, ?)",
@@ -274,6 +290,13 @@ def run(conn, client, now=None, now_epoch=None):
                 print(f"[quotes] market venue={event.get('venue')} | name={m.get('marketName')} | "
                       f"start_utc={m['marketStartTime']} | tz={event.get('timezone')}", flush=True)
         named = sum(1 for m in markets if m["venue"] and m["race_no"])
+        fired = sum(1 for t in tickets if t["source"] == "FUSION")
+        stopped = {}
+        for t in tickets:
+            for gate_name in t["failed"]:
+                stopped[gate_name] = stopped.get(gate_name, 0) + 1
+        print(f"[quotes] STUB reads: {fired} FUSION, {len(tickets) - fired} FAVOURITE; "
+              f"stopped by {stopped}", flush=True)
         print(f"[quotes] venue and race stored for {named} of {len(markets)} markets", flush=True)
     except Exception as exc:
         return False, f"STORE_FAILED:{type(exc).__name__}"

@@ -28,7 +28,21 @@ def init_db():
             columns = [r[1] for r in conn.execute("PRAGMA table_info(trial_ticket)")]
             if "selection_source" not in columns:
                 conn.execute("ALTER TABLE trial_ticket ADD COLUMN selection_source TEXT "
-                             "CHECK (selection_source IN ('MODEL','FAVOURITE'))")
+                             "CHECK (selection_source IN ('MODEL','FAVOURITE','FUSION'))")
+            else:
+                sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'trial_ticket'").fetchone()[0]
+                if "'FUSION'" not in sql:  # widen the older check, keeping the values
+                    for statement in (
+                            "ALTER TABLE trial_ticket RENAME COLUMN selection_source TO old_source",
+                            "ALTER TABLE trial_ticket ADD COLUMN selection_source TEXT "
+                            "CHECK (selection_source IN ('MODEL','FAVOURITE','FUSION'))",
+                            "UPDATE trial_ticket SET selection_source = old_source "
+                            "WHERE old_source IS NOT NULL",
+                            "ALTER TABLE trial_ticket DROP COLUMN old_source"):
+                        conn.execute(statement)
+            for name in ("confidence", "floor_price"):
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE trial_ticket ADD COLUMN {name} REAL")
             # Descriptive only: no hash or lock reads these.
             columns = [r[1] for r in conn.execute("PRAGMA table_info(market)")]
             for name in ("venue", "race_no", "market_name"):

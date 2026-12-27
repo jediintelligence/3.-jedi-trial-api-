@@ -1,0 +1,117 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import agent_read
+import db
+import fetcher
+import fusion
+import hard_gates
+
+NOW = datetime(2099, 1, 1, tzinfo=timezone.utc)
+PASSING = {"mode_ok": True, "agents": 3, "slope": 1.0, "psi": 0.05, "p": 0.4, "age": 0,
+           "vetoed": False, "skeptic_p": 0.38, "sport": "TB", "coverage": 1.0}
+
+
+def test_nine_gates_named_once():
+    assert [n for n, _ in hard_gates.GATES] == [
+        "mode", "quorum", "slope", "psi", "band", "fresh", "veto", "skeptic", "coverage"]
+    assert hard_gates.failed(PASSING) == []
+
+
+@pytest.mark.parametrize("name,change", [
+    ("mode", {"mode_ok": False}), ("quorum", {"agents": 2}), ("slope", {"slope": 1.3}),
+    ("slope", {"slope": 0.7}), ("psi", {"psi": 0.21}), ("band", {"p": 0.09, "skeptic_p": 0.09}),
+    ("band", {"p": 0.8, "skeptic_p": 0.8}), ("fresh", {"age": 1801}), ("veto", {"vetoed": True}),
+    ("skeptic", {"skeptic_p": 0.29}), ("skeptic", {"skeptic_p": None}),
+    ("coverage", {"coverage": 0.89}), ("coverage", {"sport": "AFL"}),
+])
+def test_each_gate_blocks_alone(name, change):
+    assert hard_gates.failed({**PASSING, **change}) == [name]
+
+
+def test_devig_only_on_complete_books_in_range():
+    q, beta = fusion.devig({1: 1.9, 2: 1.9})
+    assert q == {1: 0.5, 2: 0.5} and beta == fusion.BETA
+    assert fusion.devig({1: 2.0, 2: None}) == (None, 0.0)
+    assert fusion.devig({1: 2.5, 2: 2.5}) == (None, 0.0)   # overround 0.80
+    assert fusion.devig({1: 1.4, 2: 1.4}) == (None, 0.0)   # overround 1.43
+
+
+def test_pool_shrinks_toward_market():
+    reads = {"a": {1: 0.8, 2: 0.2}}
+    assert fusion.pool(reads, None, 0.0)[1] == pytest.approx(0.8)
+    assert 0.5 < fusion.pool(reads, {1: 0.5, 2: 0.5}, 0.5)[1] < 0.8
+
+
+@pytest.mark.parametrize("size,need", [(2, 1.25), (3, 1.25), (4, 1.40), (9, 1.40), (10, 1.55)])
+def test_separation_by_field_size(size, need):
+    assert fusion.separation_needed(size) == need
+
+
+class Fixed:
+    """Every agent rates runner 1 at `top`."""
+
+    def __init__(self, top=0.6, stub=False):
+        self.top, self.stub = top, stub
+
+    def read(self, market_id, sport, ids, now):
+        spread = {s: self.top if s == 1 else (1 - self.top) / (len(ids) - 1) for s in ids}
+        return agent_read.Reads({a: spread for a in agent_read.AGENTS}, spread, set(),
+                                1.0, 0.05, now, self.stub)
+
+
+RUNNERS = [(1, "Outsider", 3.0), (2, "Favourite", 2.0), (3, "Third", 5.0)]
+
+
+def test_fusion_fires_and_fills_the_ticket():
+    t = fetcher.choose("1.1", "TB", RUNNERS, Fixed(), NOW)
+    assert (t["source"], t["selection"]) == ("FUSION", "Outsider")
+    assert 0.4 < t["confidence"] < 0.6 and t["floor_price"] <= t["fused_price"] == 3.0
+    assert 0 < t["stake"] <= fusion.MAX_STAKE
+
+
+@pytest.mark.parametrize("reader,reason", [(Fixed(stub=True), "mode"), (Fixed(top=0.34), "separation")])
+def test_falls_back_to_favourite(monkeypatch, reader, reason):
+    monkeypatch.delenv("JEDI_ALLOW_STUB", raising=False)
+    t = fetcher.choose("1.1", "TB", RUNNERS, reader, NOW)
+    assert (t["source"], t["selection"], t["confidence"], t["floor_price"]) == (
+        "FAVOURITE", "Favourite", None, None)
+    assert reason in t["failed"]
+
+
+def test_stale_reads_fall_back():
+    reads = Fixed().read("1.1", "TB", [1, 2, 3], NOW - timedelta(hours=1))
+    result = fusion.fuse("TB", {1: 3.0, 2: 2.0, 3: 5.0}, reads, NOW)
+    assert result["failed"] == ["fresh"] and not result["fired"]
+
+
+def test_stub_is_repeatable_and_ignores_price():
+    a = agent_read.StubReader().read("1.1", "TB", [1, 2, 3], NOW)
+    assert a == agent_read.StubReader().read("1.1", "TB", [1, 2, 3], NOW) and a.stub
+
+
+def test_stored_fusion_ticket_then_fallback(tmp_path, monkeypatch):
+    monkeypatch.setenv("JEDI_PHASE4_DB", str(tmp_path / "f.db"))
+    db.init_db()
+    conn = db.connect()
+    market = {"market_id": "1.1", "sport": "TB", "event_start_utc": "2099-01-01T05:00:00Z",
+              "venue": "Ascot", "race_no": "1", "market_name": "R1"}
+    base = {"ticket_id": "BF-1.1", "market_id": "1.1"}
+    query = "SELECT selection_source, confidence, floor_price, stake FROM trial_ticket"
+    fetcher.store(conn, [market], [{**base, **fetcher.choose("1.1", "TB", RUNNERS, Fixed(), NOW)}], NOW)
+    assert conn.execute(query).fetchone()[0] == "FUSION"
+    fetcher.store(conn, [market], [{**base, **fetcher.choose("1.1", "TB", RUNNERS, Fixed(top=0.34), NOW)}], NOW)
+    assert conn.execute(query).fetchone() == ("FAVOURITE", None, None, 1.0)
+
+
+def test_old_database_is_widened(tmp_path, monkeypatch):
+    monkeypatch.setenv("JEDI_PHASE4_DB", str(tmp_path / "old.db"))
+    conn = db.connect()
+    db.engine.apply_migrations(conn)
+    with conn:
+        conn.execute("ALTER TABLE trial_ticket ADD COLUMN selection_source TEXT "
+                     "CHECK (selection_source IN ('MODEL','FAVOURITE'))")
+    db.init_db()
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'trial_ticket'").fetchone()[0]
+    assert "'FUSION'" in sql and "old_source" not in sql

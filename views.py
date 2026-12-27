@@ -39,7 +39,8 @@ def _read(query):
 CARD_SQL = """SELECT t.ticket_id, t.selection, t.price_taken, t.market_id, m.sport,
     t.market_type, t.operator_id, t.stake, t.lock_time_utc,
     COALESCE(t.event_start_utc, m.event_start_utc) AS event_start_utc,
-    t.lock_hash, t.selection_source, m.venue, m.race_no, m.market_name
+    t.lock_hash, t.selection_source, m.venue, m.race_no, m.market_name,
+    t.confidence, t.floor_price
     FROM trial_ticket t JOIN market m ON m.market_id = t.market_id"""
 OPEN = """ WHERE NOT EXISTS (SELECT 1 FROM trial_result r
     WHERE r.ticket_id = t.ticket_id AND r.superseded_by IS NULL)"""
@@ -106,8 +107,8 @@ def card(ticket_id):
     rows = _read(lambda c: _rows(c, CARD_SQL + " WHERE t.ticket_id = ?", (ticket_id,)))
     if not rows:
         return jsonify(error="no such card"), 404
-    # No engine yet: these are null rather than invented.
-    return jsonify(card=rows[0], agent_reads=None, fused_probability=None,
+    # fused_probability is null for a FAVOURITE; reads and gates are not stored.
+    return jsonify(card=rows[0], agent_reads=None, fused_probability=rows[0]["confidence"],
                    gates=None, closing_price=None)
 
 
