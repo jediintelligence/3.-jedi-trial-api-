@@ -1,4 +1,8 @@
-"""Database setup around engine.py, which is committed unmodified."""
+"""Database setup around engine.py, which is committed unmodified.
+
+With DATABASE_URL set the app uses Postgres. Without it, SQLite: for local
+tests only, since Render's disk is wiped on every deploy.
+"""
 import os
 import sqlite3
 
@@ -6,7 +10,19 @@ import engine
 from operators import OPERATORS
 
 
+TABLES = ("operator_registry", "operator_market_type", "settlement_authority", "market",
+          "trial_ticket", "ticket_leg", "trial_result", "trial_result_leg", "trial",
+          "quote_governor", "runner", "quote", "schema_migrations")
+
+
+def backend():
+    return "postgres" if os.getenv("DATABASE_URL") else "sqlite"
+
+
 def connect():
+    if backend() == "postgres":
+        import pg
+        return pg.Connection(os.environ["DATABASE_URL"])
     conn = sqlite3.connect(os.getenv("JEDI_PHASE4_DB", engine.DB_PATH), timeout=10)
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -19,6 +35,12 @@ def operator_id(name):
 def init_db():
     conn = connect()
     try:
+        if backend() == "postgres":
+            conn.migrate()
+            with conn:
+                seed_operators(conn)
+            report(conn)
+            return
         engine.apply_migrations(conn)
         with conn:
             conn.execute(
@@ -60,22 +82,40 @@ def init_db():
                 "PRIMARY KEY (market_id, selection_id))")
             if "form_record" not in [r[1] for r in conn.execute("PRAGMA table_info(runner)")]:
                 conn.execute("ALTER TABLE runner ADD COLUMN form_record TEXT")
-            for op in OPERATORS:
-                oid = operator_id(op["name"])
-                conn.execute(
-                    "INSERT OR IGNORE INTO operator_registry "
-                    "(operator_id, health, commission_rate, supports_multis, preferred_singles, "
-                    "deep_link_template, terms_url, verified_by, verified_at, health_checked_at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
-                    (oid, op["health"], f"{op['commission']:.2f}",
-                     op["supports_multis"], op["preferred_singles"],
-                     op["deep_link_template"], op["terms_url"], op["verified_by"],
-                     op["verified_at"], op["health_checked_at"]),
-                )
-                for market_type in op["market_types"]:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO operator_market_type VALUES (?,?)",
-                        (oid, market_type),
-                    )
+            seed_operators(conn)
+            # The quote table is otherwise made by the first fetch.
+            conn.execute("CREATE TABLE IF NOT EXISTS quote (ticket_id TEXT PRIMARY KEY, "
+                         "fused_price REAL NOT NULL, fetched_at_utc TEXT NOT NULL)")
+        report(conn)
     finally:
         conn.close()
+
+
+def seed_operators(conn):
+    for op in OPERATORS:
+        oid = operator_id(op["name"])
+        conn.execute(
+            "INSERT OR IGNORE INTO operator_registry "
+            "(operator_id, health, commission_rate, supports_multis, preferred_singles, "
+            "deep_link_template, terms_url, verified_by, verified_at, health_checked_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (oid, op["health"], f"{op['commission']:.2f}",
+             op["supports_multis"], op["preferred_singles"],
+             op["deep_link_template"], op["terms_url"], op["verified_by"],
+             op["verified_at"], op["health_checked_at"]),
+        )
+        for market_type in op["market_types"]:
+            conn.execute(
+                "INSERT OR IGNORE INTO operator_market_type VALUES (?,?)",
+                (oid, market_type),
+            )
+
+
+def row_counts(conn):
+    return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in TABLES}
+
+
+def report(conn):
+    counts = ", ".join(f"{t} {n}" for t, n in row_counts(conn).items())
+    note = "" if backend() == "postgres" else " (DATABASE_URL not set: data is lost on every deploy)"
+    print(f"[db] backend={backend()}{note}; rows: {counts}", flush=True)

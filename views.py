@@ -161,6 +161,7 @@ def self_test():
         gates=[name for name, _ in hard_gates.GATES],
         extra_checks=list(hard_gates.EXTRA_CHECKS),
         stub_mode=hard_gates.stub_allowed(),
+        database=db.backend(),
         gate={"status": "NOT RECORDED",
               "note": "gate.py runs outside the server; no result is stored here"})
 

@@ -1,7 +1,7 @@
-"""Alerts, sent to an ntfy topic and by email. Reads the database, never writes it.
+"""Alerts, sent to a Telegram bot and by email. Reads the database, never writes it.
 
-NTFY_TOPIC    the topic to publish to (anyone who knows it can read it)
-NTFY_TOKEN    an ntfy account token, if the server is refused without one
+BOT_TOKEN     the Telegram bot's token
+CHAT_ID       the chat the bot writes to
 RESEND_API_KEY  email goes through Resend's HTTPS API: Render's free plan blocks SMTP
 ALERT_EMAIL   who gets the email
 ALERT_TEST    set to anything to send one test alert when the service starts
@@ -16,6 +16,7 @@ EMAIL_TO = "Ironroseentertainment@outlook.com"
 OVERDUE_HOURS = 3   # a locked ticket with no result this long after the start
 PENDING_HOURS = 24  # the trial still PENDING this long after its first lock
 REPEAT_SECONDS = 6 * 3600  # an unchanged condition is not re-sent sooner
+RETRY_PAUSE_SECONDS = 3
 RETRY_SECONDS = 30 * 60    # after both channels failed; no hammering a refusal
 
 
@@ -25,14 +26,22 @@ def _post(url, data, headers):
         return reply.status
 
 
-def send_ntfy(title, body, priority, post=_post):
-    topic = os.getenv("NTFY_TOPIC")
-    if not topic:
+def send_telegram(title, body, post=_post, pause=time.sleep):
+    """One retry after a short backoff. The token is in the URL, so no URL or error text is logged."""
+    token, chat = os.getenv("BOT_TOKEN"), os.getenv("CHAT_ID")
+    if not token or not chat:
         return "not configured"
-    headers, token = {"Title": title, "Priority": priority}, os.getenv("NTFY_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return _outcome(lambda: post(f"https://ntfy.sh/{topic}", body.encode(), headers))
+    data = json.dumps({"chat_id": chat, "text": f"{title}\n{body}"}).encode()
+
+    def call():
+        return post(f"https://api.telegram.org/bot{token}/sendMessage", data,
+                    {"Content-Type": "application/json"})
+
+    result = _outcome(call)
+    if result.startswith("FAILED"):
+        pause(RETRY_PAUSE_SECONDS)
+        result = _outcome(call)
+    return result
 
 
 def send_email(title, body, post=_post):
@@ -96,10 +105,10 @@ class Monitor:
         self.post, self.sent = post, {}  # key: (value, not before). Lost on restart.
 
     def emit(self, key, priority, title, body):
-        ntfy = send_ntfy(title, body, priority, self.post)
+        telegram = send_telegram(title, body, self.post)
         email = send_email(f"Bet Truth: {title}", body, self.post)
-        print(f"[alert] {key}: ntfy {ntfy}; email {email}", flush=True)
-        return ntfy, email
+        print(f"[alert] {key}: telegram {telegram}; email {email}", flush=True)
+        return telegram, email
 
     def run(self, conn, message, now=None, clock=time.time):
         for key, value, priority, title, body in check(conn, message, now or datetime.now(timezone.utc)):

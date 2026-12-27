@@ -8,7 +8,8 @@ NOW = datetime(2026, 12, 28, tzinfo=timezone.utc)
 
 def test_each_condition_alerts_on_both_channels_once(tmp_path, monkeypatch):
     monkeypatch.setenv("JEDI_PHASE4_DB", str(tmp_path / "m.sqlite"))
-    monkeypatch.setenv("NTFY_TOPIC", "t")
+    monkeypatch.setenv("BOT_TOKEN", "b")
+    monkeypatch.setenv("CHAT_ID", "1")
     monkeypatch.setenv("RESEND_API_KEY", "k")
     db.init_db()
     conn = db.connect()
@@ -25,12 +26,16 @@ def test_each_condition_alerts_on_both_channels_once(tmp_path, monkeypatch):
 
 
 def test_unconfigured_and_failing_channels_say_so(monkeypatch):
-    monkeypatch.delenv("NTFY_TOPIC", raising=False)
-    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    for name in ("BOT_TOKEN", "CHAT_ID", "RESEND_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
     assert monitor.Monitor().test() == ("not configured", "not configured")
-    monkeypatch.setenv("NTFY_TOPIC", "t")
+    monkeypatch.setenv("BOT_TOKEN", "secret")
+    monkeypatch.setenv("CHAT_ID", "1")
+    calls, pauses = [], []
 
-    def refuse(*args):
-        raise OSError("t")
+    def refuse(url, *args):
+        calls.append(url)
+        raise OSError(url)
 
-    assert monitor.send_ntfy("a", "b", "default", refuse) == "FAILED OSError"
+    assert monitor.send_telegram("a", "b", refuse, pauses.append) == "FAILED OSError"
+    assert len(calls) == 2 and pauses == [monitor.RETRY_PAUSE_SECONDS]  # one retry, no token in the result

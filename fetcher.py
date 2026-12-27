@@ -325,9 +325,9 @@ def store(conn, markets, tickets, now):
                 ":event_start_utc, :venue, :race_no, :market_name) "
                 "ON CONFLICT(market_id) DO UPDATE SET sport = excluded.sport, "
                 "event_start_utc = excluded.event_start_utc, "
-                "venue = COALESCE(excluded.venue, venue), "
-                "race_no = COALESCE(excluded.race_no, race_no), "
-                "market_name = COALESCE(excluded.market_name, market_name)", m)
+                "venue = COALESCE(excluded.venue, market.venue), "
+                "race_no = COALESCE(excluded.race_no, market.race_no), "
+                "market_name = COALESCE(excluded.market_name, market.market_name)", m)
         written = 0
         for t in tickets:
             # chain_seq is set only by lock_ticket, so a locked row is left alone.

@@ -15,6 +15,9 @@ def separation_needed(field_size):
     return 1.25 if field_size <= 3 else 1.40 if field_size <= 9 else 1.55
 
 
+PAPER_STAKE = 1.0  # the flat paper stake
+
+
 def devig(prices):
     """(q, beta). prices: {selection_id: fair price or None} for every active runner,
     where 1/price is the average of the back and lay probabilities. Once enough
@@ -78,10 +81,16 @@ def fuse(sport, prices, reads, now, taken=None):
     floor = math.ceil(100 / p) / 100  # break-even price for this probability
     kelly = (p * price - 1) / (price - 1)
     stake = round(min(MAX_STAKE, max(0.0, kelly) * KELLY_FRACTION * 100), 2)
-    if price < floor or stake <= 0:
+    below_floor = price < floor or stake <= 0
+    if below_floor and hard_gates.CALIBRATION_EXISTS:
         failed.append("floor")
+    elif stake <= 0:  # uncalibrated: a flat paper stake, never a Kelly one
+        stake = PAPER_STAKE
     degraded = sum(pick in seen.get(a, {}) for a in agent_read.SHARED_AGENTS) < hard_gates.SHARED_QUORUM
-    return {"flags": ["DEGRADED"] if degraded else [],
+    flags = ["DEGRADED"] if degraded else []
+    if below_floor and not hard_gates.CALIBRATION_EXISTS:
+        flags.append("BELOW_FLOOR")
+    return {"flags": flags,
             "ratios": {s: fused[s] * len(prices) for s in fused},
             "selection_id": pick, "price": price, "confidence": round(p, 4),
             "floor_price": floor, "stake": stake, "failed": failed, "fired": not failed, "stub": reads.stub,

@@ -72,9 +72,9 @@ def test_skeptic_argues_from_the_market():
 def test_unmeasured_slope_and_psi_pass_until_calibration_exists(monkeypatch):
     rough = fetcher.choose("1", "TB", RUNNERS, reader(monkeypatch, conditions(0, 30)), START)
     assert not {"mode", "slope", "psi"} & set(rough["failed"])
-    assert "quorum" not in rough["failed"] and rough["flags"] == []  # weather is the one shared read
+    assert "quorum" not in rough["failed"] and "DEGRADED" not in rough["flags"]  # weather is the one shared read
     calm = fetcher.choose("1", "TB", RUNNERS, reader(monkeypatch, None), START)
-    assert "quorum" not in calm["failed"] and calm["flags"] == ["DEGRADED"]
+    assert "quorum" not in calm["failed"] and "DEGRADED" in calm["flags"]
     monkeypatch.setattr(hard_gates, "CALIBRATION_EXISTS", True)
     later = fetcher.choose("1", "TB", RUNNERS, reader(monkeypatch, None), START)
     assert {"mode", "slope", "psi"} <= set(later["failed"])

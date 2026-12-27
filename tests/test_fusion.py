@@ -102,6 +102,16 @@ def test_falls_back_to_favourite(monkeypatch, reader, reason):
     assert reason in t["failed"]
 
 
+def test_floor_passes_flagged_until_calibration_exists(monkeypatch):
+    short = [(1, "Outsider", 3.0, 1.5), (2, "Favourite", 2.0, 2.0), (3, "Third", 5.0, 5.0)]
+    t = fetcher.choose("1.1", "TB", short, Fixed(), NOW)
+    assert t["source"] == "FUSION" and "BELOW_FLOOR" in t["flags"]
+    assert t["fused_price"] < t["floor_price"] and t["stake"] == fusion.PAPER_STAKE
+    monkeypatch.setattr(hard_gates, "CALIBRATION_EXISTS", True)
+    monkeypatch.setattr(Fixed, "calibrated", True, raising=False)
+    assert "floor" in fetcher.choose("1.1", "TB", short, Fixed(), NOW)["failed"]
+
+
 def test_stale_reads_fall_back():
     reads = Fixed().read("1.1", "TB", [1, 2, 3], NOW - timedelta(hours=1))
     result = fusion.fuse("TB", {1: 3.0, 2: 2.0, 3: 5.0}, reads, NOW)
