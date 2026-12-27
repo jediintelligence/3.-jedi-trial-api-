@@ -214,15 +214,18 @@ def reader_for(payload, cards, conditions):
 
 def forecasts(catalogue):
     """{market_id: conditions} for WA markets. A failed venue is logged and skipped."""
-    out = {}
+    out, refused = {}, {}
     for m in catalogue:
         if not _is_wa(m):
             continue
         venue = m.get("event", {}).get("venue")
+        if venue in refused:  # one try per venue per cycle
+            continue
         try:
             found = weather.conditions(venue, _utc(m["marketStartTime"]))
         except Exception as exc:
-            print(f"[weather] WEATHER_FETCH_FAILED venue={venue} ({type(exc).__name__})", flush=True)
+            refused[venue] = f"{type(exc).__name__} {getattr(exc, 'code', '')}".strip()
+            print(f"[weather] WEATHER_FETCH_FAILED venue={venue} ({refused[venue]})", flush=True)
             continue
         if found:
             out[m["marketId"]] = found
@@ -261,9 +264,15 @@ def parse(payload, now, reader=None, cards=None):
 
 
 def report_agents(payload, reader, markets):
-    """Log how many markets each agent could read."""
+    """Log how many markets each agent could read, and why a book is incomplete."""
     if isinstance(reader, agent_read.StubReader):
         return
+    for b in payload["books"]:
+        prices = [fused_price(r) for r in b["runners"] if r.get("status") == "ACTIVE"]
+        total = sum(1 / p for p in prices if p)
+        print(f"[price] {b['marketId']}: {sum(1 for p in prices if not p)} of {len(prices)} runners "
+              f"unpriced, book {total:.3f} (needs {fusion.OVERROUND[0]:.2f} to {fusion.OVERROUND[1]:.2f})",
+              flush=True)
     active = {b["marketId"]: [r["selectionId"] for r in b["runners"] if r.get("status") == "ACTIVE"]
               for b in payload["books"]}
     by_sport = {}
