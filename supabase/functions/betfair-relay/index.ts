@@ -24,7 +24,14 @@ async function same(a: string, b: string) {
 
 Deno.serve(async (req: Request) => {
   const secret = Deno.env.get("RELAY_SECRET") ?? "";
-  if (secret.length < 32) return refuse(503, "RELAY_SECRET not set or shorter than 32");
+  if (secret.length < 32) {
+    // Names and whether empty, never values.
+    const seen = Object.entries(Deno.env.toObject())
+      .filter(([name]) => name.toUpperCase().includes("RELAY"))
+      .map(([name, value]) => [JSON.stringify(name), value ? "shorter than 32" : "empty"]);
+    return Response.json({ relay_error: "RELAY_SECRET not set or shorter than 32",
+                           seen: Object.fromEntries(seen) }, { status: 503 });
+  }
   if (!(await same(req.headers.get("x-relay-secret") ?? "", secret))) return refuse(401, "bad secret");
   const path = new URL(req.url).pathname.split("/betfair-relay")[1] ?? "";
   const route = ROUTES[path];
