@@ -260,6 +260,11 @@ def run(conn, client, now=None, now_epoch=None):
     try:
         markets, tickets = parse(got["payload"], now)
         written = store(conn, markets, tickets, now)
+        for m in got["payload"]["catalogue"]:
+            if _is_wa(m):  # public market data only, to check the venue filter
+                event = m.get("event", {})
+                print(f"[quotes] market venue={event.get('venue')} | name={m.get('marketName')} | "
+                      f"start_utc={m['marketStartTime']} | tz={event.get('timezone')}", flush=True)
     except Exception as exc:
         return False, f"STORE_FAILED:{type(exc).__name__}"
     return True, f"{len(markets)} WA markets, {written} tickets written"
