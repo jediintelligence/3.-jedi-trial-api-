@@ -89,12 +89,12 @@ def test_racecard_agents_read_only_what_they_have(monkeypatch):
     assert other.probs["TB_STRUCTURE"] == reads.probs["TB_STRUCTURE"]
 
 
-def test_unfitted_reads_never_fire(monkeypatch):
+def test_unmeasured_gates_keep_uncalibrated_reads_from_firing(monkeypatch):
     monkeypatch.delenv("JEDI_ALLOW_STUB", raising=False)
     reader = agent_read.reader_for({"1": card([1, 5, 9], ["111", "555", "999"])}, {"1": "R1 1200m Mdn"})
     ticket = fetcher.choose("1", "TB", [(1, "a", 2.5), (2, "b", 3.0), (3, "c", 4.0)], reader,
                             datetime.now(timezone.utc))
-    assert ticket["source"] == "FAVOURITE" and {"mode", "quorum", "slope", "psi", "skeptic"} <= set(ticket["failed"])
+    assert ticket["source"] == "FAVOURITE" and {"quorum", "slope", "psi"} <= set(ticket["failed"])
 
 
 def test_switch_brings_back_the_stub(monkeypatch):

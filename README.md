@@ -59,4 +59,5 @@ skips the relay. `/probe` answers only when `PROBE_ENABLED=1`.
 
 - Racing WA (RWWA) written consent, before any automated collection from their
   sites. Not requested or granted yet; no scraper exists.
+- A paid Open-Meteo plan. The free weather service is for non-commercial use only.
 - Betfair commercial approval. Betfair app keys are for personal betting only.

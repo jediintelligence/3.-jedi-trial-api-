@@ -1,0 +1,57 @@
+"""Forecast rain and wind for a WA venue, from Open-Meteo (no key).
+
+The free service is for non-commercial use only (CC BY 4.0). The track condition
+here is an ESTIMATE from rainfall, not the official track rating. A failed
+request means no weather read; nothing else depends on it.
+"""
+import json
+import time
+import urllib.parse
+import urllib.request
+from datetime import timedelta
+
+URL = "https://api.open-meteo.com/v1/forecast"
+# Approximate latitude and longitude of each track or its town.
+VENUES = {"ascot": (-31.92, 115.93), "belmont": (-31.95, 115.91), "pinjarra": (-32.63, 115.87),
+          "bunbury": (-33.35, 115.66), "northam": (-31.66, 116.67), "york": (-31.89, 116.77),
+          "geraldton": (-28.79, 114.63), "kalgoorlie": (-30.76, 121.47), "albany": (-34.99, 117.86),
+          "narrogin": (-32.94, 117.18), "gloucester park": (-31.96, 115.88),
+          "cannington": (-32.02, 115.94), "mandurah": (-32.54, 115.75)}
+SOFT_MM, HEAVY_MM = 2.0, 10.0  # UNFITTED: rain in the 24 hours before the start
+WINDY_KMH = 25.0               # UNFITTED
+CACHE_SECONDS = 30 * 60
+_cache = {}
+
+
+def _get(url):
+    with urllib.request.urlopen(url, timeout=10) as reply:
+        return json.loads(reply.read())
+
+
+def _forecast(venue, http):
+    held = _cache.get(venue)
+    if not held or time.time() - held[0] > CACHE_SECONDS:
+        lat, lon = VENUES[venue]
+        query = urllib.parse.urlencode({
+            "latitude": lat, "longitude": lon, "hourly": "precipitation,wind_speed_10m",
+            "past_days": 1, "forecast_days": 3, "timezone": "UTC", "wind_speed_unit": "kmh"})
+        held = _cache[venue] = (time.time(), http(f"{URL}?{query}")["hourly"])
+    return held[1]
+
+
+def conditions(venue, start, http=None):
+    """{"rain_mm", "wind_kmh", "track", "wet", "windy"} at the start, or None."""
+    venue = str(venue or "").lower()
+    if venue not in VENUES:
+        return None
+    hourly = _forecast(venue, http or _get)
+    stamp = "%Y-%m-%dT%H:00"
+    at = hourly["time"].index(start.strftime(stamp))
+    first = hourly["time"].index((start - timedelta(hours=23)).strftime(stamp))
+    rain = sum(v or 0 for v in hourly["precipitation"][first:at + 1])
+    wind = hourly["wind_speed_10m"][at]
+    if wind is None:
+        return None
+    track = "HEAVY" if rain > HEAVY_MM else "SOFT" if rain >= SOFT_MM else "GOOD"
+    return {"rain_mm": round(rain, 1), "wind_kmh": wind, "track": track,
+            "wet": rain >= SOFT_MM, "windy": wind >= WINDY_KMH}

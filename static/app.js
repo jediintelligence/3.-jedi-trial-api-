@@ -50,6 +50,7 @@ const token = () => { try { return localStorage.getItem('token') || ''; } catch 
 async function api(path) {
   const res = await fetch(path, {headers: {Authorization: 'Bearer ' + token()}});
   document.getElementById('stub').hidden = res.headers.get('X-JEDI-Stub') !== '1';
+  document.getElementById('uncal').hidden = res.headers.get('X-JEDI-Uncalibrated') !== '1';
   if (res.status === 401) throw new Error('Token missing, wrong or expired. Add one in Profile.');
   if (!res.ok) throw new Error('Request failed (' + res.status + ')');
   return res.json();
@@ -271,18 +272,19 @@ const screens = {
   },
   async gates(id) {
     const [d, c] = await Promise.all([api('/self-test'), id ? getCard(id) : null]);
-    // Results exist only for a card. Stub results are shown only in stub mode, under the badge.
-    const failed = c && c.gates_failed !== null ? c.gates_failed.split(',') : null;
-    const state = n => !failed ? 'NOT RUN' : d.stub_mode ? (failed.includes(n) ? 'FAIL' : 'PASS')
-      : n === 'mode' ? 'FAIL' : 'NO REAL DATA';
+    // Results exist only for a card. Outside stub mode, slope, PSI and veto have nothing behind them yet.
+    const failed = c && c.gates_failed !== null && c.gates_failed !== 'no reads' ? c.gates_failed.split(',') : null;
+    const state = n => !failed ? 'NOT RUN' : !d.stub_mode && ['slope', 'psi', 'veto'].includes(n) ? 'NO REAL DATA'
+      : failed.includes(n) ? 'FAIL' : 'PASS';
     const all = [...d.gates, ...d.extra_checks];
-    const passed = failed && d.stub_mode ? all.filter(n => !failed.includes(n)).length : null;
+    const passed = failed ? all.filter(n => state(n) === 'PASS').length : null;
     const rows = (names, from) => box(...names.map((n, i) => el('div', 'item', el('span', 'icon', el('span', 'value', String(from + i))),
       el('div', '', el('strong', '', GATE_LABELS[n] || n)), pill(state(n)))));
-    return [masthead('Evidence Gates', c ? raceName(c) + ' \u2022 ' + c.selection + (passed === null ? '' : ' \u2022 ' + passed + ' of ' + all.length + ' passed (STUB)') : 'Nine hard gates, plus separation and floor price'),
+    return [masthead('Evidence Gates', c ? raceName(c) + ' \u2022 ' + (passed === null ? c.selection : 'checked on ' + (c.gates_pick || c.selection) + ' \u2022 ' + passed + ' of ' + all.length + ' passed (' + (d.stub_mode ? 'STUB' : 'UNCALIBRATED') + ')') : 'Nine hard gates, plus separation and floor price'),
       divider('Nine hard gates'), rows(d.gates, 1),
       divider('Separation and floor'), rows(d.extra_checks, d.gates.length + 1),
-      el('p', 'muted small', 'Coverage is not yet measured from real racecard data.'),
+      el('p', 'muted small', 'Coverage is measured from racecard fields only. Track condition and late mail are absent.'),
+      el('p', 'muted small', 'Weather data by Open-Meteo.com (CC BY 4.0).'),
       c ? button('Back to Card Detail', '#card/' + encodeURIComponent(id)) : null,
       chainBlock(d.chain),
       panel('evidence', 'Constitution', d.constitution ? el('pre', '', d.constitution) : el('p', 'muted', 'Not loaded on this server.'),

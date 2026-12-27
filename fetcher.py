@@ -20,6 +20,7 @@ import engine
 import fusion
 import hard_gates
 import racecard
+import weather
 
 LOGIN_URL = "https://identitysso.betfair.com.au/api/login"  # Australia / NZ login
 API = "https://api.betfair.com/exchange/betting/rest/v1.0/"
@@ -189,22 +190,50 @@ def choose(market_id, sport, runners, reader, now):
         return None
     prices = {sid: price for sid, _, price in runners}
     result = fusion.fuse(sport, prices, reader.read(market_id, sport, list(prices), now), now)
+    names = {sid: name for sid, name, _ in runners}
+    checked = {"checked": names[result["selection_id"]] if result else None,
+               "case": result["case"] if result else None}
     if result and result["fired"]:
-        names = {sid: name for sid, name, _ in runners}
-        return {"selection": names[result["selection_id"]], "fused_price": result["price"],
+        return {**checked, "selection": names[result["selection_id"]], "fused_price": result["price"],
                 "source": "FUSION", "confidence": result["confidence"],
                 "floor_price": result["floor_price"], "stake": result["stake"], "failed": [],
                 "stub": int(result["stub"])}
     price, selection = min(priced)
-    return {"selection": selection, "fused_price": price, "source": "FAVOURITE",
+    return {**checked, "selection": selection, "fused_price": price, "source": "FAVOURITE",
             "confidence": None, "floor_price": None, "stake": STAKE,
             "failed": result["failed"] if result else ["no reads"], "stub": 0}
 
 
+def reader_for(payload, cards, conditions):
+    """The reader for this cycle, with the quotes the PRICE agent reads."""
+    names = {m["marketId"]: m.get("marketName") for m in payload["catalogue"]}
+    quotes = {b["marketId"]: {r["selectionId"]: fused_price(r) for r in b["runners"]
+                              if r.get("status") == "ACTIVE"} for b in payload["books"]}
+    return agent_read.reader_for(cards, names, quotes, conditions)
+
+
+def forecasts(catalogue):
+    """{market_id: conditions} for WA markets. A failed venue is logged and skipped."""
+    out = {}
+    for m in catalogue:
+        if not _is_wa(m):
+            continue
+        venue = m.get("event", {}).get("venue")
+        try:
+            found = weather.conditions(venue, _utc(m["marketStartTime"]))
+        except Exception as exc:
+            print(f"[weather] WEATHER_FETCH_FAILED venue={venue} ({type(exc).__name__})", flush=True)
+            continue
+        if found:
+            out[m["marketId"]] = found
+            print(f"[weather] {venue} {m.get('marketName')}: rain {found['rain_mm']} mm, "
+                  f"wind {found['wind_kmh']} km/h, estimated {found['track']}", flush=True)
+    return out
+
+
 def parse(payload, now, reader=None, cards=None):
     """(markets, tickets). One ticket per open market."""
-    reader = reader or agent_read.reader_for(
-        cards or {}, {m["marketId"]: m.get("marketName") for m in payload["catalogue"]})
+    reader = reader or reader_for(payload, cards or {}, {})
     books = {b["marketId"]: b for b in payload["books"]}
     markets, tickets = [], []
     for m in payload["catalogue"]:
@@ -231,10 +260,10 @@ def parse(payload, now, reader=None, cards=None):
     return markets, tickets
 
 
-def report_agents(payload, cards, markets):
-    """Log how many markets each agent could read from the racecard."""
-    reader = agent_read.RacecardReader(
-        cards, {m["marketId"]: m.get("marketName") for m in payload["catalogue"]})
+def report_agents(payload, reader, markets):
+    """Log how many markets each agent could read."""
+    if isinstance(reader, agent_read.StubReader):
+        return
     active = {b["marketId"]: [r["selectionId"] for r in b["runners"] if r.get("status") == "ACTIVE"]
               for b in payload["books"]}
     by_sport = {}
@@ -268,16 +297,17 @@ def store(conn, markets, tickets, now):
             # chain_seq is set only by lock_ticket, so a locked row is left alone.
             changed = conn.execute(
                 "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, "
-                "selection, stake, selection_source, confidence, floor_price, stub, gates_failed) "
-                "VALUES (?, ?, 'MATCH', ?, ?, ?, ?, ?, ?, ?, ?) "
+                "selection, stake, selection_source, confidence, floor_price, stub, gates_failed, gates_pick) "
+                "VALUES (?, ?, 'MATCH', ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(ticket_id) DO UPDATE SET selection = excluded.selection, "
                 "selection_source = excluded.selection_source, stake = excluded.stake, "
                 "confidence = excluded.confidence, floor_price = excluded.floor_price, "
-                "stub = excluded.stub, gates_failed = excluded.gates_failed "
+                "stub = excluded.stub, gates_failed = excluded.gates_failed, "
+                "gates_pick = excluded.gates_pick "
                 "WHERE trial_ticket.chain_seq IS NULL",
                 (t["ticket_id"], t["market_id"], OPERATOR, t["selection"], t.get("stake", STAKE),
                  t["source"], t.get("confidence"), t.get("floor_price"), t.get("stub", 0),
-                 ",".join(t["failed"]) if "failed" in t else None)).rowcount
+                 ",".join(t["failed"]) if "failed" in t else None, t.get("checked"))).rowcount
             if changed:
                 written += 1
                 conn.execute("INSERT OR REPLACE INTO quote VALUES (?, ?, ?)",
@@ -313,8 +343,12 @@ def run(conn, client, now=None, now_epoch=None):
     if state != "OK":
         return False, state
     try:
-        markets, tickets = parse(got["payload"], now, cards=got["cards"])
-        report_agents(got["payload"], got["cards"], markets)
+        reader = reader_for(got["payload"], got["cards"], forecasts(got["payload"]["catalogue"]))
+        markets, tickets = parse(got["payload"], now, reader)
+        report_agents(got["payload"], reader, markets)
+        for t in tickets:
+            if t.get("case"):
+                print(f"[skeptic] {t['market_id']} {t['checked']}: {t['case']}", flush=True)
         written = store(conn, markets, tickets, now)
         try:
             racecard.store(conn, markets, got["cards"])
@@ -332,7 +366,7 @@ def run(conn, client, now=None, now_epoch=None):
             for gate_name in t["failed"]:
                 stopped[gate_name] = stopped.get(gate_name, 0) + 1
         only_mode = sum(1 for t in tickets if t["failed"] == ["mode"])
-        print(f"[quotes] {'STUB' if hard_gates.stub_allowed() else 'racecard (unfitted)'} reads: "
+        print(f"[quotes] {'STUB' if hard_gates.stub_allowed() else 'UNCALIBRATED'} reads: "
               f"{fired} FUSION, {len(tickets) - fired} FAVOURITE; stopped by {stopped}; "
               f"stopped by mode alone {only_mode}", flush=True)
         print(f"[quotes] venue and race stored for {named} of {len(markets)} markets", flush=True)

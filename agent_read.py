@@ -1,9 +1,9 @@
 """Independent per-agent win probabilities.
 
 RacecardReader reads Betfair's racecard. Its rules are UNFITTED: chosen by hand,
-never tested against results, so its reads are not calibrated and cannot fire a
-pick. No agent sees a price or another agent's answer. An agent without the
-fields it needs gives no read. StubReader (behind JEDI_ALLOW_STUB) makes
+never tested against results, so its reads are UNCALIBRATED. No agent sees
+another agent's answer, and only PRICE and SKEPTIC see a price. An agent without
+the data it needs gives no read. StubReader (behind JEDI_ALLOW_STUB) makes
 repeatable meaningless numbers, for comparison only.
 """
 import hashlib
@@ -41,6 +41,7 @@ class Reads(NamedTuple):
     as_of: object    # aware datetime the reads were made
     stub: bool
     calibrated: bool = False  # slope and psi are measured and the rules are tested
+    skeptic_rule: object = None  # f(pick, claimed p, prices) -> (p, case), used instead of skeptic
 
 
 class AgentReader(Protocol):
@@ -111,9 +112,8 @@ def _recent_form(row):
     return row["form_record"] and row["form_record"]["recent_average"]
 
 
-# Each agent's rule: the only fields it looks at. An agent with no rule cannot
-# read: the racecard carries no weather or track, no late mail and no price, and
-# SKEPTIC has not been given a rule.
+# Each racecard agent's rule: the only fields it looks at. LATEMAIL has none:
+# there is no late-mail source.
 RULES = {
     "TB_STRUCTURE": (_barrier, _weight),
     "TB_FORM": (_recent_form,),
@@ -127,9 +127,40 @@ SOURCE = {"barrier": "barrier", "draw": "barrier", "box": "barrier", "weight": "
           "jockey": "jockey", "driver": "jockey", "recent_form": "form_record"}
 
 
+def price_read(prices):
+    """PRICE: the market's de-vigged probabilities, only on a complete book."""
+    import fusion  # here, because fusion imports this module
+    return fusion.devig(prices)[0]
+
+
+def weather_read(sport, rows, conditions):
+    """WEATHER: a wet track favours less weight (thoroughbreds), strong wind an
+    inside draw. UNFITTED. Calm and dry separates nobody, so it gives no read."""
+    if not conditions:
+        return None
+    scorers = []
+    if conditions["wet"] and sport == "TB":
+        scorers.append(_weight)
+    if conditions["windy"]:
+        scorers.append(_barrier)
+    return _probabilities(rows, scorers) if scorers else None
+
+
+def skeptic_case(pick, claimed, prices):
+    """SKEPTIC: the case against the pick, from its price against the field."""
+    price = prices[pick]
+    book = price_read(prices)
+    implied = book[pick] if book else 1 / price
+    shorter = sum(1 for p in prices.values() if p and p < price)
+    return implied, (f"claim {claimed:.0%}, market {implied:.0%} at {price:.2f}; "
+                     f"{shorter} of {len(prices) - 1} rivals are shorter"
+                     + ("" if book else " (incomplete book)"))
+
+
 class RacecardReader:
-    def __init__(self, details, names=None):
+    def __init__(self, details, names=None, quotes=None, weather=None):
         self._details, self._names = details, names or {}
+        self._quotes, self._weather = quotes or {}, weather or {}
 
     def read(self, market_id, sport, selection_ids, now):
         try:
@@ -137,18 +168,28 @@ class RacecardReader:
                     if r["selection_id"] in selection_ids]
         except Exception:
             rows = []  # racecard.store logs the parse failure
+        if len(rows) != len(selection_ids):
+            rows = []
         probs, features = {}, set()
-        if rows and len(rows) == len(selection_ids):
+        if rows:
             for agent in agents_for(sport):
                 read = _probabilities(rows, RULES[agent]) if agent in RULES else None
                 if read:
                     probs[agent] = read
+            weather = weather_read(sport, rows, self._weather.get(market_id))
+            if weather:
+                probs["WEATHER"] = weather
             features = {f for f, field in SOURCE.items()
                         if f in FEATURES.get(sport, ()) and any(r[field] is not None for r in rows)}
             if racecard.race(self._names.get(market_id))[1]:
                 features.add("distance")
-        return Reads(probs, {}, set(), features, None, None, now, stub=False)
+        quotes = self._quotes.get(market_id, {})
+        book = price_read({s: quotes.get(s) for s in selection_ids})
+        if book:
+            probs["PRICE"] = book
+        return Reads(probs, {}, set(), features, None, None, now, stub=False,
+                     skeptic_rule=skeptic_case)
 
 
-def reader_for(details, names=None):
-    return StubReader() if hard_gates.stub_allowed() else RacecardReader(details, names)
+def reader_for(details, names=None, quotes=None, weather=None):
+    return StubReader() if hard_gates.stub_allowed() else RacecardReader(details, names, quotes, weather)

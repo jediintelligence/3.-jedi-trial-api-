@@ -53,15 +53,18 @@ def fuse(sport, prices, reads, now):
     pick = ranked[0]
     p, price = fused[pick], prices[pick]
     wanted = agent_read.FEATURES.get(sport, ())
+    skeptic_p, case = (reads.skeptic_rule(pick, p, prices) if reads.skeptic_rule
+                       else (reads.skeptic.get(pick), None))
     failed = hard_gates.failed({
-        "mode_ok": hard_gates.stub_allowed() if reads.stub else reads.calibrated,
+        "mode_ok": (hard_gates.stub_allowed() if reads.stub
+                    else reads.calibrated or not hard_gates.CALIBRATION_EXISTS),
         "sport_agents": sum(pick in seen.get(a, {}) for a in agent_read.agents_for(sport)
                             if a not in agent_read.SHARED_AGENTS),
         "shared_agents": sum(pick in seen.get(a, {}) for a in agent_read.SHARED_AGENTS),
         "slope": reads.slope, "psi": reads.psi, "p": p,
         "age": (now - reads.as_of).total_seconds(),
         "vetoed": pick in reads.vetoed,
-        "skeptic_p": reads.skeptic.get(pick),
+        "skeptic_p": skeptic_p,
         "coverage": len(reads.features & set(wanted)) / len(wanted) if wanted else 0.0,
     })
     if p / (1 / len(prices)) < separation_needed(len(prices)):
@@ -72,4 +75,5 @@ def fuse(sport, prices, reads, now):
     if price < floor or stake <= 0:
         failed.append("floor")
     return {"selection_id": pick, "price": price, "confidence": round(p, 4),
-            "floor_price": floor, "stake": stake, "failed": failed, "fired": not failed, "stub": reads.stub}
+            "floor_price": floor, "stake": stake, "failed": failed, "fired": not failed, "stub": reads.stub,
+            "case": case}

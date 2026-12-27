@@ -41,7 +41,7 @@ CARD_SQL = """SELECT t.ticket_id, t.selection, t.price_taken, t.market_id, m.spo
     t.market_type, t.operator_id, t.stake, t.lock_time_utc,
     COALESCE(t.event_start_utc, m.event_start_utc) AS event_start_utc,
     t.lock_hash, t.selection_source, m.venue, m.race_no, m.market_name,
-    t.confidence, t.floor_price, t.stub, t.gates_failed
+    t.confidence, t.floor_price, t.stub, t.gates_failed, t.gates_pick
     FROM trial_ticket t JOIN market m ON m.market_id = t.market_id"""
 OPEN = """ WHERE NOT EXISTS (SELECT 1 FROM trial_result r
     WHERE r.ticket_id = t.ticket_id AND r.superseded_by IS NULL)"""
@@ -85,6 +85,8 @@ def stub_header(response):
     """Tells the app to show its STUB badge."""
     if request.path != "/health" and hard_gates.stub_allowed():
         response.headers["X-JEDI-Stub"] = "1"
+    elif request.path != "/health" and not hard_gates.CALIBRATION_EXISTS:
+        response.headers["X-JEDI-Uncalibrated"] = "1"
     return response
 
 

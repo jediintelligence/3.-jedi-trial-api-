@@ -13,6 +13,7 @@ BAND = (0.10, 0.75)           # fused win probability
 FRESH_SECONDS = 30 * 60       # age of the agent reads
 SKEPTIC_MARGIN = 0.10         # how far below fused the skeptic may sit
 COVERAGE = 0.5                # share of the sport's own feature set with data
+CALIBRATION_EXISTS = False    # until it does, UNCALIBRATED reads pass mode, flagged
 
 
 def stub_allowed():
@@ -20,7 +21,7 @@ def stub_allowed():
     return os.getenv("JEDI_ALLOW_STUB") == "1"
 
 GATES = (
-    ("mode", lambda c: c["mode_ok"]),  # calibrated reads, or stubs explicitly allowed
+    ("mode", lambda c: c["mode_ok"]),  # uncalibrated reads fail only once calibration exists
     ("quorum", lambda c: c["sport_agents"] >= SPORT_QUORUM and c["shared_agents"] >= SHARED_QUORUM
      and c["skeptic_p"] is not None),
     ("slope", lambda c: c["slope"] is not None and SLOPE[0] <= c["slope"] <= SLOPE[1]),
