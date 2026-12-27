@@ -22,7 +22,7 @@ function glyph(name) {
 const title = text => el('h1', '', text);
 const row = (label, value) => el('div', 'row', el('span', 'muted', label), el('span', '', value));
 const TONES = {VERIFIED: 'pass', OK: 'pass', WIN: 'pass', CONFIRMED: 'pass', BROKEN: 'fail', DEAD: 'fail',
-  LOSS: 'fail', UNVERIFIED: 'warn', UNCONFIRMED: 'warn', UNSETTLED: 'warn', 'NOT RUN': 'warn', PASS: 'pass', FAIL: 'fail', 'NO REAL DATA': 'warn', UNCALIBRATED: 'warn', 'NOT RECORDED': 'warn'};
+  LOSS: 'fail', UNVERIFIED: 'warn', UNCONFIRMED: 'warn', UNSETTLED: 'warn', 'NOT RUN': 'warn', PASS: 'pass', FAIL: 'fail', 'NO REAL DATA': 'warn', UNCALIBRATED: 'warn', DEGRADED: 'warn', 'NOT RECORDED': 'warn'};
 const pill = word => el('span', 'pill ' + (TONES[word] || ''), word);
 const note = text => el('p', 'muted', text);
 function external(href, label) {
@@ -275,9 +275,10 @@ const screens = {
     // Results exist only for a card. Outside stub mode, slope, PSI and veto have nothing behind them yet.
     const failed = c && c.gates_failed !== null && c.gates_failed !== 'no reads' ? c.gates_failed.split(',') : null;
     const state = n => !failed ? 'NOT RUN' : !d.stub_mode && n === 'veto' ? 'NO REAL DATA'
-      : failed.includes(n) ? 'FAIL' : !d.stub_mode && ['mode', 'slope', 'psi'].includes(n) ? 'UNCALIBRATED' : 'PASS';
+      : failed.includes(n) ? 'FAIL' : n === 'quorum' && (c.gates_flags || '').includes('DEGRADED') ? 'DEGRADED'
+      : !d.stub_mode && ['mode', 'slope', 'psi'].includes(n) ? 'UNCALIBRATED' : 'PASS';
     const all = [...d.gates, ...d.extra_checks];
-    const passed = failed ? all.filter(n => ['PASS', 'UNCALIBRATED'].includes(state(n))).length : null;
+    const passed = failed ? all.filter(n => ['PASS', 'UNCALIBRATED', 'DEGRADED'].includes(state(n))).length : null;
     const rows = (names, from) => box(...names.map((n, i) => el('div', 'item', el('span', 'icon', el('span', 'value', String(from + i))),
       el('div', '', el('strong', '', GATE_LABELS[n] || n)), pill(state(n)))));
     return [masthead('Evidence Gates', c ? raceName(c) + ' \u2022 ' + (passed === null ? c.selection : 'checked on ' + (c.gates_pick || c.selection) + ' \u2022 ' + passed + ' of ' + all.length + ' passed (' + (d.stub_mode ? 'STUB' : 'UNCALIBRATED') + ')') : 'Nine hard gates, plus separation and floor price'),

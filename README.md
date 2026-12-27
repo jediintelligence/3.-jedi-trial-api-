@@ -44,7 +44,7 @@ database. On Render the app also runs it in a background loop (scheduler.py),
 on the governor's schedule; the free plan stops that loop while asleep.
 `python fetcher.py --record tests/fixtures/betfair_recorded.json` saves real
 market replies (no key, password or session token) to replace the fixture. The test fixture is hand-built,
-not recorded. "Fused price" is the midpoint of best back and lay (one source).
+not recorded. The fair price is the average of the best back and best lay probabilities (one source).
 
 `python3 probe.py` checks once whether Betfair answers this host. It does not run by itself.
 `GET /probe` (token required) runs the same check on the server.

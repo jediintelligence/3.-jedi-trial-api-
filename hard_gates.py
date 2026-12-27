@@ -6,7 +6,8 @@ number and meaning below is a placeholder to be confirmed.
 import os
 
 SPORT_QUORUM = 2              # both of the sport's own agents on the pick
-SHARED_QUORUM = 2             # and this many of WEATHER, LATEMAIL; SKEPTIC is mandatory
+SHARED_QUORUM = 1             # one of WEATHER, LATEMAIL; with neither, passes flagged DEGRADED
+                              # SKEPTIC is mandatory
 SLOPE = (0.8, 1.2)            # calibration slope
 PSI_MAX = 0.20                # input drift
 BAND = (0.10, 0.75)           # fused win probability
@@ -22,8 +23,7 @@ def stub_allowed():
 
 GATES = (
     ("mode", lambda c: c["mode_ok"]),  # uncalibrated reads fail only once calibration exists
-    ("quorum", lambda c: c["sport_agents"] >= SPORT_QUORUM and c["shared_agents"] >= SHARED_QUORUM
-     and c["skeptic_p"] is not None),
+    ("quorum", lambda c: c["sport_agents"] >= SPORT_QUORUM and c["skeptic_p"] is not None),
     # Unmeasured slope and psi pass only while no calibration exists; the app flags it.
     ("slope", lambda c: not CALIBRATION_EXISTS if c["slope"] is None else SLOPE[0] <= c["slope"] <= SLOPE[1]),
     ("psi", lambda c: not CALIBRATION_EXISTS if c["psi"] is None else c["psi"] <= PSI_MAX),

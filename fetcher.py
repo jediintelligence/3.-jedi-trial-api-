@@ -180,19 +180,20 @@ def best_back(runner):
 
 
 def fused_price(runner):
-    """Midpoint of best back and best lay. Betfair is the only source so far."""
+    """The fair price from best back and best lay: one over the average of their
+    two implied probabilities. Betfair is the only source so far."""
     ex = runner.get("ex", {})
     back, lay = ex.get("availableToBack"), ex.get("availableToLay")
-    if not back or not lay:
+    if not back or not lay or not back[0]["price"] or not lay[0]["price"]:
         return None
-    price = round((back[0]["price"] + lay[0]["price"]) / 2, 2)
+    price = 2 / (1 / back[0]["price"] + 1 / lay[0]["price"])
     return price if price > 1.0 else None
 
 
 def choose(market_id, sport, runners, reader, now):
-    """One ticket's fields from [(selection_id, name, midpoint, best back), ...] of
+    """One ticket's fields from [(selection_id, name, fair price, best back), ...] of
     every active runner: the fused pick if it fires, else the favourite. Without
-    a best back the midpoint stands in for it (tests only)."""
+    a best back the fair price stands in for it (tests only)."""
     taken = {r[0]: r[3] if len(r) > 3 else r[2] for r in runners}
     priced = [(taken[r[0]], r[1]) for r in runners if taken[r[0]]]
     if not priced:
@@ -201,6 +202,8 @@ def choose(market_id, sport, runners, reader, now):
     result = fusion.fuse(sport, prices, reader.read(market_id, sport, list(prices), now), now, taken)
     names = {r[0]: r[1] for r in runners}
     checked = {"checked": names[result["selection_id"]] if result else None,
+               "flags": result["flags"] if result else [],
+               "ratios": result["ratios"] if result else {}, "field": len(prices),
                "case": result["case"] if result else None}
     if result and result["fired"]:
         return {**checked, "selection": names[result["selection_id"]], "fused_price": result["price"],
@@ -226,7 +229,7 @@ def forecasts(catalogue):
         if not _is_wa(m):
             continue
         venue = m.get("event", {}).get("venue")
-        if venue in refused or "429" in "".join(refused.values()):  # no retry this cycle
+        if venue in refused:  # one try per venue per cycle
             continue
         try:
             found = weather.conditions(venue, _utc(m["marketStartTime"]))
@@ -278,8 +281,11 @@ def report_agents(payload, reader, markets):
         live = [r for r in b["runners"] if r.get("status") == "ACTIVE"]
         mids = {r["selectionId"]: fused_price(r) for r in live}
         total = sum(1 / p for p in mids.values() if p)
+        if total > fusion.OVERROUND_WARN and all(mids.values()):
+            print(f"[price] WARN {b['marketId']}: full book {total:.3f} above "
+                  f"{fusion.OVERROUND_WARN}", flush=True)
         print(f"[price] {b['marketId']}: {sum(1 for p in mids.values() if p)} of {len(mids)} priced, "
-              f"midpoint book {total:.3f}, de-vig {'used' if fusion.devig(mids)[0] else 'not used'}",
+              f"averaged book {total:.3f}, de-vig {'used' if fusion.devig(mids)[0] else 'not used'}",
               flush=True)
     active = {b["marketId"]: [r["selectionId"] for r in b["runners"] if r.get("status") == "ACTIVE"]
               for b in payload["books"]}
@@ -293,6 +299,19 @@ def report_agents(payload, reader, markets):
             counts[agent] += 1
     for sport, (total, counts) in by_sport.items():
         print(f"[agents] {sport}, {total} markets, reads per agent: {counts}", flush=True)
+
+
+def report_separation(tickets):
+    """Log every read runner's fused probability against an even share of the field."""
+    everyone = []
+    for t in tickets:
+        ratios = sorted(t["ratios"].values(), reverse=True)
+        everyone += ratios
+        print(f"[separation] {t['market_id']} n={t['field']} needs {fusion.separation_needed(t['field'])} "
+              f"read={len(ratios)}: {' '.join(f'{r:.2f}' for r in ratios)}", flush=True)
+    passing = ", ".join(f"{sum(r >= x for r in everyone)} at {x:.2f}" for x in (1.25, 1.40, 1.55))
+    print(f"[separation] {len(everyone)} of {sum(t['field'] for t in tickets)} runners read in "
+          f"{len(tickets)} markets; pass: {passing}", flush=True)
 
 
 def store(conn, markets, tickets, now):
@@ -314,17 +333,17 @@ def store(conn, markets, tickets, now):
             # chain_seq is set only by lock_ticket, so a locked row is left alone.
             changed = conn.execute(
                 "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, "
-                "selection, stake, selection_source, confidence, floor_price, stub, gates_failed, gates_pick) "
-                "VALUES (?, ?, 'MATCH', ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "selection, stake, selection_source, confidence, floor_price, stub, gates_failed, gates_pick, gates_flags) "
+                "VALUES (?, ?, 'MATCH', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(ticket_id) DO UPDATE SET selection = excluded.selection, "
                 "selection_source = excluded.selection_source, stake = excluded.stake, "
                 "confidence = excluded.confidence, floor_price = excluded.floor_price, "
                 "stub = excluded.stub, gates_failed = excluded.gates_failed, "
-                "gates_pick = excluded.gates_pick "
+                "gates_pick = excluded.gates_pick, gates_flags = excluded.gates_flags "
                 "WHERE trial_ticket.chain_seq IS NULL",
                 (t["ticket_id"], t["market_id"], OPERATOR, t["selection"], t.get("stake", STAKE),
                  t["source"], t.get("confidence"), t.get("floor_price"), t.get("stub", 0),
-                 ",".join(t["failed"]) if "failed" in t else None, t.get("checked"))).rowcount
+                 ",".join(t["failed"]) if "failed" in t else None, t.get("checked"), ",".join(t.get("flags") or []))).rowcount
             if changed:
                 written += 1
                 conn.execute("INSERT OR REPLACE INTO quote VALUES (?, ?, ?)",
@@ -363,6 +382,7 @@ def run(conn, client, now=None, now_epoch=None):
         reader = reader_for(got["payload"], got["cards"], forecasts(got["payload"]["catalogue"]))
         markets, tickets = parse(got["payload"], now, reader)
         report_agents(got["payload"], reader, markets)
+        report_separation(tickets)
         for t in tickets:
             if t.get("case"):
                 print(f"[skeptic] {t['market_id']} {t['checked']}: {t['case']}", flush=True)

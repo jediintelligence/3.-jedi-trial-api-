@@ -20,7 +20,7 @@ def test_nine_gates_named_once():
 
 
 @pytest.mark.parametrize("name,change", [
-    ("mode", {"mode_ok": False}), ("quorum", {"sport_agents": 1}), ("quorum", {"shared_agents": 1}), ("slope", {"slope": 1.3}),
+    ("mode", {"mode_ok": False}), ("quorum", {"sport_agents": 1}), ("slope", {"slope": 1.3}),
     ("slope", {"slope": 0.7}), ("psi", {"psi": 0.21}), ("band", {"p": 0.09, "skeptic_p": 0.09}),
     ("band", {"p": 0.8, "skeptic_p": 0.8}), ("fresh", {"age": 1801}), ("veto", {"vetoed": True}),
     ("skeptic", {"skeptic_p": 0.29}),
@@ -28,6 +28,10 @@ def test_nine_gates_named_once():
 ])
 def test_each_gate_blocks_alone(name, change):
     assert hard_gates.failed({**PASSING, **change}) == [name]
+
+
+def test_no_shared_read_passes_quorum():
+    assert hard_gates.failed({**PASSING, "shared_agents": 0}) == []
 
 
 def test_no_skeptic_fails_quorum_and_skeptic():
@@ -48,12 +52,11 @@ def test_named_agents_and_four_vote_per_race():
         assert tuple(reads.probs) == agent_read.agents_for(sport) and len(reads.probs) == 4
 
 
-def test_devig_only_on_complete_books_in_range():
+def test_devig_takes_any_overround_once_half_the_field_is_priced():
     q, beta = fusion.devig({1: 1.9, 2: 1.9})
-    assert q == {1: 0.5, 2: 0.5} and beta == fusion.BETA
-    assert fusion.devig({1: 2.0, 2: None}) == (None, 0.0)
-    assert fusion.devig({1: 2.5, 2: 2.5}) == (None, 0.0)   # overround 0.80
-    assert fusion.devig({1: 1.4, 2: 1.4}) == (None, 0.0)   # overround 1.43
+    assert beta == 0.25 and q == {1: 0.5, 2: 0.5}
+    assert fusion.devig({1: 2.5, 2: 2.5})[0] == {1: 0.5, 2: 0.5}   # overround 0.80
+    assert fusion.devig({1: 2.0, 2: None, 3: None}) == (None, 0.0)
 
 
 def test_pool_shrinks_toward_market():

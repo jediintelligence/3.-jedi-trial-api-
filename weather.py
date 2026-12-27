@@ -59,12 +59,22 @@ def _forecast(venue, day, http):
 
 
 def conditions(venue, start, http=None):
-    """{"rain_mm", "wind_kmh", "track", "wet", "windy"} at the start, or None."""
+    """{"rain_mm", "wind_kmh", "track", "wet", "windy"} at the start, or None.
+    A refused (429) call is None, and nothing is asked again until the backoff ends."""
     venue = str(venue or "").lower()
     if venue not in VENUES:
         return None
     day = (start + timedelta(hours=8)).date()  # Perth
-    hourly = _forecast(venue, day, http or _get)
+    try:
+        hourly = _forecast(venue, day, http or _get)
+    except Backoff:
+        return None  # still refused: a neutral no-read, not a failure
+    except urllib.error.HTTPError as exc:
+        if exc.code != 429:
+            raise
+        print(f"[weather] no read venue={venue}: refused, next call in "
+              f"{_backoff['wait'] // 60} min or later", flush=True)
+        return None
     stamp = "%Y-%m-%dT%H:00"
     at = hourly["time"].index(start.strftime(stamp))
     first = hourly["time"].index((start - timedelta(hours=23)).strftime(stamp))

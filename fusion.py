@@ -4,8 +4,8 @@ import math
 import agent_read
 import hard_gates
 
-OVERROUND = (1.00, 1.30)
-MIN_PRICED = 0.5       # share of runners with a midpoint before the book is tested
+OVERROUND_WARN = 1.30  # a full book above this is logged, never refused
+MIN_PRICED = 0.5       # share of runners priced before the market is used
 BETA = 0.25            # weight on the market when its book is usable
 KELLY_FRACTION = 0.25  # PROVISIONAL staking: quarter Kelly,
 MAX_STAKE = 1.0        # PROVISIONAL: never above this percent of bank
@@ -16,13 +16,13 @@ def separation_needed(field_size):
 
 
 def devig(prices):
-    """(q, beta). prices: {selection_id: midpoint or None} for every active runner.
-    The overround is tested on the priced runners, once enough of them are."""
+    """(q, beta). prices: {selection_id: fair price or None} for every active runner,
+    where 1/price is the average of the back and lay probabilities. Once enough
+    runners are priced they are normalised to 1, whatever they summed to."""
     priced = {s: p for s, p in prices.items() if p}
     if priced and len(priced) >= MIN_PRICED * len(prices):
         book = sum(1 / p for p in priced.values())
-        if OVERROUND[0] <= book <= OVERROUND[1]:
-            return {s: (1 / p) / book for s, p in priced.items()}, BETA
+        return {s: (1 / p) / book for s, p in priced.items()}, BETA
     return None, 0.0
 
 
@@ -47,7 +47,7 @@ def pool(reads, q, beta):
 def fuse(sport, prices, reads, now, taken=None):
     """None only if no agent read any priced runner. Otherwise a dict whose
     "fired" says whether the gates, separation and floor price all passed.
-    prices are midpoints, for de-vigging; taken is what can be had (best back),
+    prices are fair prices, for de-vigging; taken is what can be had (best back),
     for the price, floor and stake."""
     taken = prices if taken is None else taken
     q, beta = devig(prices)
@@ -80,6 +80,9 @@ def fuse(sport, prices, reads, now, taken=None):
     stake = round(min(MAX_STAKE, max(0.0, kelly) * KELLY_FRACTION * 100), 2)
     if price < floor or stake <= 0:
         failed.append("floor")
-    return {"selection_id": pick, "price": price, "confidence": round(p, 4),
+    degraded = sum(pick in seen.get(a, {}) for a in agent_read.SHARED_AGENTS) < hard_gates.SHARED_QUORUM
+    return {"flags": ["DEGRADED"] if degraded else [],
+            "ratios": {s: fused[s] * len(prices) for s in fused},
+            "selection_id": pick, "price": price, "confidence": round(p, 4),
             "floor_price": floor, "stake": stake, "failed": failed, "fired": not failed, "stub": reads.stub,
             "case": case}

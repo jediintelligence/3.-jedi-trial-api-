@@ -1,7 +1,6 @@
 import urllib.error
 from datetime import datetime, timedelta, timezone
 
-import pytest
 
 import agent_read
 import fetcher
@@ -46,11 +45,17 @@ def test_weather_reads_and_the_market_is_not_an_agent(monkeypatch):
     assert "track_condition" not in rough.features
 
 
-def test_devig_needs_half_the_field_and_a_sane_book():
+def test_devig_needs_half_the_field_and_normalises_any_book():
     q, beta = fusion.devig({1: 2.0, 2: 2.0, 3: None, 4: None})
     assert beta == 0.25 and q == {1: 0.5, 2: 0.5}
     assert fusion.devig({1: 2.0, 2: None, 3: None}) == (None, 0.0)  # under half priced
-    assert fusion.devig({1: 4.0, 2: 4.0}) == (None, 0.0)  # book 0.5
+    for book in ({1: 4.0, 2: 4.0}, {1: 1.4, 2: 1.4}):  # 0.50 and 1.43
+        assert fusion.devig(book)[0] == {1: 0.5, 2: 0.5}
+
+
+def test_fair_price_averages_the_two_probabilities():
+    runner = {"ex": {"availableToBack": [{"price": 2.0}], "availableToLay": [{"price": 10.0}]}}
+    assert round(1 / fetcher.fused_price(runner), 3) == 0.3  # (0.5 + 0.1) / 2
 
 
 def test_price_and_floor_come_from_the_best_back(monkeypatch):
@@ -67,7 +72,9 @@ def test_skeptic_argues_from_the_market():
 def test_unmeasured_slope_and_psi_pass_until_calibration_exists(monkeypatch):
     rough = fetcher.choose("1", "TB", RUNNERS, reader(monkeypatch, conditions(0, 30)), START)
     assert not {"mode", "slope", "psi"} & set(rough["failed"])
-    assert "quorum" in rough["failed"] and rough["source"] == "FAVOURITE"  # one shared read of two
+    assert "quorum" not in rough["failed"] and rough["flags"] == []  # weather is the one shared read
+    calm = fetcher.choose("1", "TB", RUNNERS, reader(monkeypatch, None), START)
+    assert "quorum" not in calm["failed"] and calm["flags"] == ["DEGRADED"]
     monkeypatch.setattr(hard_gates, "CALIBRATION_EXISTS", True)
     later = fetcher.choose("1", "TB", RUNNERS, reader(monkeypatch, None), START)
     assert {"mode", "slope", "psi"} <= set(later["failed"])
@@ -88,8 +95,6 @@ def test_429_backs_off_and_one_call_covers_a_meeting():
     weather.conditions("Bunbury", START, ok)
     weather.conditions("Bunbury", START + timedelta(hours=1), ok)
     assert len(calls) == 1
-    with pytest.raises(urllib.error.HTTPError):
-        weather.conditions("Ascot", START, busy)
-    with pytest.raises(weather.Backoff):
-        weather.conditions("York", START, busy)
+    assert weather.conditions("Ascot", START, busy) is None
+    assert weather.conditions("York", START, busy) is None  # not asked again
     assert len(calls) == 2
