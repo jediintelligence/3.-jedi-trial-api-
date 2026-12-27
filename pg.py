@@ -97,11 +97,14 @@ class Cursor:
 class Connection:
     isolation_level = ""  # engine.py sets this; transactions are handled here
 
-    def __init__(self, url):
+    def __init__(self, target):
+        """target is a connection string, or a dict of psycopg connect arguments."""
+        url, parts = ("", target) if isinstance(target, dict) else (target, {})
         try:
-            self.raw = psycopg.connect(url, autocommit=True, connect_timeout=10)
+            self.raw = psycopg.connect(url, autocommit=True, connect_timeout=10, **parts)
         except psycopg.Error as exc:  # the text could echo the connection string
-            raise RuntimeError(f"Postgres connect failed ({type(exc).__name__})") from None
+            hint = ": wrong database password" if "password authentication failed" in str(exc) else ""
+            raise RuntimeError(f"Postgres connect failed ({type(exc).__name__}){hint}") from None
         self.raw.execute(f"SET search_path TO {schema()}")
         self.raw.execute("SET lock_timeout = '15s'")  # a stuck writer fails loudly
 

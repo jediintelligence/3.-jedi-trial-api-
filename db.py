@@ -15,14 +15,30 @@ TABLES = ("operator_registry", "operator_market_type", "settlement_authority", "
           "quote_governor", "runner", "quote", "schema_migrations")
 
 
+def postgres_target():
+    """Where Postgres is, or None for SQLite.
+
+    With DB_HOST set, the password is its own variable (DB_PASSWORD), so nobody
+    has to build a connection string by hand. DATABASE_URL is then ignored.
+    """
+    if os.getenv("DB_HOST"):
+        password = os.getenv("DB_PASSWORD", "").strip()
+        if not password:
+            return None
+        return {"host": os.environ["DB_HOST"], "port": int(os.getenv("DB_PORT") or 5432),
+                "user": os.getenv("DB_USER") or "postgres", "password": password,
+                "dbname": os.getenv("DB_NAME") or "postgres", "sslmode": os.getenv("DB_SSLMODE") or "require"}
+    return os.getenv("DATABASE_URL") or None
+
+
 def backend():
-    return "postgres" if os.getenv("DATABASE_URL") else "sqlite"
+    return "postgres" if postgres_target() else "sqlite"
 
 
 def connect():
     if backend() == "postgres":
         import pg
-        return pg.Connection(os.environ["DATABASE_URL"])
+        return pg.Connection(postgres_target())
     conn = sqlite3.connect(os.getenv("JEDI_PHASE4_DB", engine.DB_PATH), timeout=10)
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -117,5 +133,5 @@ def row_counts(conn):
 
 def report(conn):
     counts = ", ".join(f"{t} {n}" for t, n in row_counts(conn).items())
-    note = "" if backend() == "postgres" else " (DATABASE_URL not set: data is lost on every deploy)"
+    note = "" if backend() == "postgres" else " (no database password or URL set: data is lost on every deploy)"
     print(f"[db] backend={backend()}{note}; rows: {counts}", flush=True)
