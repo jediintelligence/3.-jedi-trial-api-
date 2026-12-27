@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0a0a0b">
+<meta name="theme-color" content="#050505">
 <meta name="color-scheme" content="dark">
 <title>Bet Truth</title>
 <link rel="manifest" href="/manifest.json">
@@ -12,7 +12,7 @@
 </head>
 <body>
 <!-- Glyphs drawn by Claude after the design screens; not exported artwork. -->
-<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg">
 <symbol id="g-today" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="13" rx="2"/><path d="M7 2v4M13 2v4M3 8h14M7 12.5h0M10 12.5h0M13 12.5h0"/></symbol>
 <symbol id="g-card" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M3 8h14M6 12h5"/></symbol>
 <symbol id="g-ledger" viewBox="0 0 20 20"><rect x="6" y="2" width="8" height="16" rx="1.5"/><path d="M8 6h4M8 10h4M8 14h4"/></symbol>
@@ -33,10 +33,9 @@
 <symbol id="g-hound" viewBox="0 0 40 32"><path d="M3 13l11-4 5-6 1 5c6 2 8 6 14 6l4-3M14 9l-1 6 6 5-4 9M20 20l10-1 4 10M30 19l4-5"/></symbol>
 <symbol id="g-profile" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="8" r="2.5"/><path d="M5 15.5c1-2.2 2.8-3 5-3s4 .8 5 3"/></symbol>
 </svg>
-<div id="banner" role="status" hidden><svg class="glyph" aria-hidden="true"><use href="#g-offline"/></svg> Offline. Showing saved data. Recording disabled. <button type="button" id="retry">Try again</button></div>
-<div id="stub" role="status" hidden>STUB &mdash; made-up test data. Not real picks.</div>
-<div id="uncal" role="status" hidden>UNCALIBRATED &mdash; agent rules not yet tested against results.</div>
-<main id="view"></main>
+<div id="stub" class="alert" role="status" hidden>STUB &mdash; made-up test data. Not real picks.</div>
+<div id="uncal" class="alert" role="status" hidden>UNCALIBRATED &mdash; agent rules not yet tested against results.</div>
+<main id="view" class="screen"></main>
 <nav aria-label="Main">
 <a href="#today"><svg class="glyph" aria-hidden="true"><use href="#g-today"/></svg><span>Today</span></a>
 <a href="#ledger"><svg class="glyph" aria-hidden="true"><use href="#g-ladder"/></svg><span>Ledger</span></a>
