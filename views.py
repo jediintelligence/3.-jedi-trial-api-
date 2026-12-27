@@ -13,7 +13,7 @@ import probe
 
 STATIC = Path(__file__).parent / "static"
 SHELL_FILES = ("index.html", "app.css", "app.js", "sw.js", "manifest.json",
-               "icon-192.png", "icon-512.png")
+               "icon-192.png", "icon-512.png", "glove.jpg")
 # Served without a token: none of these carries data.
 PUBLIC_PATHS = frozenset({"/", "/health"} | {f"/{name}" for name in SHELL_FILES})
 
@@ -35,7 +35,8 @@ def _read(query):
 
 
 CARD_SQL = """SELECT t.ticket_id, t.selection, t.price_taken, t.market_id, m.sport,
-    t.market_type, t.operator_id, t.stake, t.lock_time_utc, t.event_start_utc,
+    t.market_type, t.operator_id, t.stake, t.lock_time_utc,
+    COALESCE(t.event_start_utc, m.event_start_utc) AS event_start_utc,
     t.lock_hash, t.selection_source
     FROM trial_ticket t JOIN market m ON m.market_id = t.market_id"""
 OPEN = """ WHERE NOT EXISTS (SELECT 1 FROM trial_result r
@@ -93,7 +94,7 @@ def cards():
         upcoming = conn.execute(
             "SELECT MIN(event_start_utc) FROM market WHERE event_start_utc > ?",
             (engine.now_utc(),)).fetchone()[0]
-        return {"cards": _rows(conn, CARD_SQL + OPEN + " ORDER BY t.event_start_utc"),
+        return {"cards": _rows(conn, CARD_SQL + OPEN + " ORDER BY COALESCE(t.event_start_utc, m.event_start_utc)"),
                 "next_meeting_utc": upcoming}
     return jsonify(_read(query))
 

@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<!-- Glyphs drawn by Claude from written descriptions; not the design sheet. -->
+<!-- Glyphs drawn by Claude after the design screens; not exported artwork. -->
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
 <symbol id="g-today" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="13" rx="2"/><path d="M7 2v4M13 2v4M3 8h14M7 12.5h0M10 12.5h0M13 12.5h0"/></symbol>
 <symbol id="g-card" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M3 8h14M6 12h5"/></symbol>
@@ -28,16 +28,17 @@
 <symbol id="g-offline" viewBox="0 0 20 20"><path d="M3 8a10 10 0 0 1 14 0M6 11.5a6 6 0 0 1 8 0M4.5 17l11-14"/></symbol>
 <symbol id="g-feedback" viewBox="0 0 20 20"><path d="M3 4h14v10H9l-4 3.5V14H3zM7 9h6"/></symbol>
 <symbol id="g-external" viewBox="0 0 20 20"><path d="M9 5H4v11h11v-5M12 3h5v5M17 3l-7.5 7.5"/></symbol>
+<symbol id="g-ladder" viewBox="0 0 20 20"><path d="M6 2v16M14 2v16M6 5h8M6 10h8M6 15h8"/></symbol>
+<symbol id="g-profile" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="8" r="2.5"/><path d="M5 15.5c1-2.2 2.8-3 5-3s4 .8 5 3"/></symbol>
 </svg>
-<div id="banner" role="status" hidden><svg class="glyph" aria-hidden="true"><use href="#g-offline"/></svg> Offline. Showing saved data. Recording disabled.</div>
+<div id="banner" role="status" hidden><svg class="glyph" aria-hidden="true"><use href="#g-offline"/></svg> Offline. Showing saved data. Recording disabled. <button type="button" id="retry">Try again</button></div>
 <main id="view"></main>
 <nav aria-label="Main">
-<a href="#today" aria-label="Today"><svg class="glyph" aria-hidden="true"><use href="#g-today"/></svg><span>Today</span></a>
-<a href="#card" aria-label="Card"><svg class="glyph" aria-hidden="true"><use href="#g-card"/></svg></a>
-<a href="#ledger" aria-label="Ledger"><svg class="glyph" aria-hidden="true"><use href="#g-ledger"/></svg><span>Ledger</span></a>
-<a href="#issues" aria-label="Known issues"><svg class="glyph" aria-hidden="true"><use href="#g-issues"/></svg></a>
-<a href="#settings" aria-label="Settings"><svg class="glyph" aria-hidden="true"><use href="#g-settings"/></svg></a>
-<a href="#self-test" aria-label="Self-test"><svg class="glyph" aria-hidden="true"><use href="#g-self-test"/></svg></a>
+<a href="#today"><svg class="glyph" aria-hidden="true"><use href="#g-today"/></svg><span>Today</span></a>
+<a href="#ledger"><svg class="glyph" aria-hidden="true"><use href="#g-ladder"/></svg><span>Ledger</span></a>
+<a href="#gates"><svg class="glyph" aria-hidden="true"><use href="#g-evidence"/></svg><span>Gates</span></a>
+<a href="#support"><svg class="glyph" aria-hidden="true"><use href="#g-health"/></svg><span>Support</span></a>
+<a href="#profile"><svg class="glyph" aria-hidden="true"><use href="#g-profile"/></svg><span>Profile</span></a>
 </nav>
 <script src="/app.js"></script>
 </body>
