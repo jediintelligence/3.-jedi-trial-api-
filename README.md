@@ -54,3 +54,7 @@ The fetcher calls Betfair through `supabase/functions/betfair-relay` (Sydney),
 because Betfair refuses Render's address. Set the same random value (32+
 characters) as `RELAY_SECRET` on Render and on Supabase. `BETFAIR_ROUTE=direct`
 skips the relay. `/probe` answers only when `PROBE_ENABLED=1`.
+
+## Owed before the app is sold
+
+- Betfair commercial approval. Betfair app keys are for personal betting only.
