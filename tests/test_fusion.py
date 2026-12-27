@@ -76,7 +76,8 @@ class Fixed:
     def read(self, market_id, sport, ids, now):
         spread = {s: self.top if s == 1 else (1 - self.top) / (len(ids) - 1) for s in ids}
         return agent_read.Reads({a: spread for a in agent_read.agents_for(sport)}, spread, set(),
-                                set(agent_read.FEATURES[sport]), 1.0, 0.05, now, self.stub)
+                                set(agent_read.FEATURES[sport]), 1.0, 0.05, now, self.stub,
+                                calibrated=not self.stub)
 
 
 RUNNERS = [(1, "Outsider", 3.0), (2, "Favourite", 2.0), (3, "Third", 5.0)]

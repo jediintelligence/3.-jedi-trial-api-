@@ -57,6 +57,8 @@ def init_db():
                 "selection_id INTEGER NOT NULL, saddlecloth INTEGER, name TEXT NOT NULL, "
                 "barrier INTEGER, weight REAL, weight_units TEXT, jockey TEXT, form TEXT, "
                 "PRIMARY KEY (market_id, selection_id))")
+            if "form_record" not in [r[1] for r in conn.execute("PRAGMA table_info(runner)")]:
+                conn.execute("ALTER TABLE runner ADD COLUMN form_record TEXT")
             for op in OPERATORS:
                 oid = operator_id(op["name"])
                 conn.execute(

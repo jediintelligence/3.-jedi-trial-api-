@@ -57,4 +57,6 @@ skips the relay. `/probe` answers only when `PROBE_ENABLED=1`.
 
 ## Owed before the app is sold
 
+- Racing WA (RWWA) written consent, before any automated collection from their
+  sites. Not requested or granted yet; no scraper exists.
 - Betfair commercial approval. Betfair app keys are for personal betting only.

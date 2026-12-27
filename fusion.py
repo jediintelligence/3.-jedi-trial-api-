@@ -54,7 +54,7 @@ def fuse(sport, prices, reads, now):
     p, price = fused[pick], prices[pick]
     wanted = agent_read.FEATURES.get(sport, ())
     failed = hard_gates.failed({
-        "mode_ok": not reads.stub or hard_gates.stub_allowed(),
+        "mode_ok": hard_gates.stub_allowed() if reads.stub else reads.calibrated,
         "sport_agents": sum(pick in seen.get(a, {}) for a in agent_read.agents_for(sport)
                             if a not in agent_read.SHARED_AGENTS),
         "shared_agents": sum(pick in seen.get(a, {}) for a in agent_read.SHARED_AGENTS),

@@ -282,7 +282,7 @@ const screens = {
     return [masthead('Evidence Gates', c ? raceName(c) + ' \u2022 ' + c.selection + (passed === null ? '' : ' \u2022 ' + passed + ' of ' + all.length + ' passed (STUB)') : 'Nine hard gates, plus separation and floor price'),
       divider('Nine hard gates'), rows(d.gates, 1),
       divider('Separation and floor'), rows(d.extra_checks, d.gates.length + 1),
-      el('p', 'muted small', 'Coverage needs a racecard source. The price feed cannot fill the feature sets.'),
+      el('p', 'muted small', 'Coverage is not yet measured from real racecard data.'),
       c ? button('Back to Card Detail', '#card/' + encodeURIComponent(id)) : null,
       chainBlock(d.chain),
       panel('evidence', 'Constitution', d.constitution ? el('pre', '', d.constitution) : el('p', 'muted', 'Not loaded on this server.'),

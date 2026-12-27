@@ -201,9 +201,10 @@ def choose(market_id, sport, runners, reader, now):
             "failed": result["failed"] if result else ["no reads"], "stub": 0}
 
 
-def parse(payload, now, reader=None):
+def parse(payload, now, reader=None, cards=None):
     """(markets, tickets). One ticket per open market."""
-    reader = reader or agent_read.StubReader()
+    reader = reader or agent_read.reader_for(
+        cards or {}, {m["marketId"]: m.get("marketName") for m in payload["catalogue"]})
     books = {b["marketId"]: b for b in payload["books"]}
     markets, tickets = [], []
     for m in payload["catalogue"]:
@@ -228,6 +229,24 @@ def parse(payload, now, reader=None):
         if ticket:
             tickets.append({"ticket_id": f"BF-{market_id}", "market_id": market_id, **ticket})
     return markets, tickets
+
+
+def report_agents(payload, cards, markets):
+    """Log how many markets each agent could read from the racecard."""
+    reader = agent_read.RacecardReader(
+        cards, {m["marketId"]: m.get("marketName") for m in payload["catalogue"]})
+    active = {b["marketId"]: [r["selectionId"] for r in b["runners"] if r.get("status") == "ACTIVE"]
+              for b in payload["books"]}
+    by_sport = {}
+    for m in markets:
+        probs = reader.read(m["market_id"], m["sport"], active.get(m["market_id"], []), None).probs
+        total, counts = by_sport.setdefault(
+            m["sport"], [0, dict.fromkeys((*agent_read.agents_for(m["sport"]), agent_read.SKEPTIC), 0)])
+        by_sport[m["sport"]][0] = total + 1
+        for agent in probs:
+            counts[agent] += 1
+    for sport, (total, counts) in by_sport.items():
+        print(f"[agents] {sport}, {total} markets, reads per agent: {counts}", flush=True)
 
 
 def store(conn, markets, tickets, now):
@@ -294,7 +313,8 @@ def run(conn, client, now=None, now_epoch=None):
     if state != "OK":
         return False, state
     try:
-        markets, tickets = parse(got["payload"], now)
+        markets, tickets = parse(got["payload"], now, cards=got["cards"])
+        report_agents(got["payload"], got["cards"], markets)
         written = store(conn, markets, tickets, now)
         try:
             racecard.store(conn, markets, got["cards"])
@@ -312,7 +332,7 @@ def run(conn, client, now=None, now_epoch=None):
             for gate_name in t["failed"]:
                 stopped[gate_name] = stopped.get(gate_name, 0) + 1
         only_mode = sum(1 for t in tickets if t["failed"] == ["mode"])
-        print(f"[quotes] STUB reads, stub mode {'on' if hard_gates.stub_allowed() else 'off'}: "
+        print(f"[quotes] {'STUB' if hard_gates.stub_allowed() else 'racecard (unfitted)'} reads: "
               f"{fired} FUSION, {len(tickets) - fired} FAVOURITE; stopped by {stopped}; "
               f"stopped by mode alone {only_mode}", flush=True)
         print(f"[quotes] venue and race stored for {named} of {len(markets)} markets", flush=True)

@@ -20,11 +20,11 @@ def stub_allowed():
     return os.getenv("JEDI_ALLOW_STUB") == "1"
 
 GATES = (
-    ("mode", lambda c: c["mode_ok"]),  # stub reads count only when explicitly allowed
+    ("mode", lambda c: c["mode_ok"]),  # calibrated reads, or stubs explicitly allowed
     ("quorum", lambda c: c["sport_agents"] >= SPORT_QUORUM and c["shared_agents"] >= SHARED_QUORUM
      and c["skeptic_p"] is not None),
-    ("slope", lambda c: SLOPE[0] <= c["slope"] <= SLOPE[1]),
-    ("psi", lambda c: c["psi"] <= PSI_MAX),
+    ("slope", lambda c: c["slope"] is not None and SLOPE[0] <= c["slope"] <= SLOPE[1]),
+    ("psi", lambda c: c["psi"] is not None and c["psi"] <= PSI_MAX),
     ("band", lambda c: BAND[0] <= c["p"] <= BAND[1]),
     ("fresh", lambda c: 0 <= c["age"] <= FRESH_SECONDS),
     ("veto", lambda c: not c["vetoed"]),

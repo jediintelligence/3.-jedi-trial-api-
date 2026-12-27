@@ -3,9 +3,38 @@
 Not from racingwa.com.au: its terms forbid automated collection without written
 consent. Nothing here reads results, and no lock or ticket depends on it.
 """
+import json
 import re
 
 _cache = {}  # market_id -> catalogue entry with runner metadata
+
+# Fields the feature sets ask for that Betfair's runner metadata does not carry.
+ABSENT = ("track_condition",)
+
+
+def form_record(text):
+    """A form string such as "1x0-32" as a record. Oldest run first.
+
+    A digit is a finishing place (0 is 10th or worse), x a spell, - or / a new
+    season; any other letter is kept as a run with no finishing place.
+    """
+    if not text or not str(text).strip():
+        return None
+    runs, spells = [], 0
+    for mark in str(text).strip().lower():
+        if mark.isdigit():
+            runs.append({"place": int(mark) or 10, "code": mark})
+        elif mark == "x":
+            spells += 1
+        elif mark.isalpha():
+            runs.append({"place": None, "code": mark})
+    if not runs:
+        return None
+    places = [r["place"] for r in runs if r["place"]]
+    return {"runs": runs, "starts": len(runs), "spells": spells,
+            "last_place": runs[-1]["place"], "wins": places.count(1),
+            "top_three": sum(1 for p in places if p <= 3),
+            "recent_average": round(sum(places[-4:]) / len(places[-4:]), 2) if places else None}
 
 
 def fetch(client, market_ids):
@@ -58,7 +87,8 @@ def runners(sport, detail):
                      "name": numbered.group(2) if numbered else r["runnerName"],
                      "barrier": barrier, "weight": _number(meta.get("WEIGHT_VALUE")),
                      "weight_units": meta.get("WEIGHT_UNITS") or None,
-                     "jockey": meta.get("JOCKEY_NAME") or None, "form": meta.get("FORM") or None})
+                     "jockey": meta.get("JOCKEY_NAME") or None, "form": meta.get("FORM") or None,
+                     "form_record": form_record(meta.get("FORM"))})
     if not any(row["barrier"] or row["weight"] or row["jockey"] for row in rows):
         raise ValueError("no barrier, weight or jockey on any runner")
     return rows
@@ -77,14 +107,17 @@ def store(conn, markets, details):
             rows = runners(m["sport"], details[market_id])
             with conn:
                 conn.executemany(
-                    "INSERT OR REPLACE INTO runner VALUES (:market_id, :selection_id, :saddlecloth, "
-                    ":name, :barrier, :weight, :weight_units, :jockey, :form)",
-                    [{"market_id": market_id, **row} for row in rows])
+                    "INSERT OR REPLACE INTO runner (market_id, selection_id, saddlecloth, name, barrier, "
+                    "weight, weight_units, jockey, form, form_record) VALUES (:market_id, :selection_id, "
+                    ":saddlecloth, :name, :barrier, :weight, :weight_units, :jockey, :form, :form_record)",
+                    [{**row, "market_id": market_id,
+                      "form_record": row["form_record"] and json.dumps(row["form_record"])} for row in rows])
             parsed += 1
             saved += rows
         except Exception as exc:
             print(f"[racecard] RACECARD_PARSE_FAILED market={market_id} ({type(exc).__name__})", flush=True)
     counts = ", ".join(f"{k} {sum(1 for r in saved if r[k] is not None)}"
-                       for k in ("barrier", "weight", "jockey", "form"))
-    print(f"[racecard] {parsed} of {len(markets)} markets; {len(saved)} runners: {counts}", flush=True)
+                       for k in ("barrier", "weight", "jockey", "form", "form_record"))
+    print(f"[racecard] {parsed} of {len(markets)} markets; {len(saved)} runners: {counts}; "
+          f"not in source: {', '.join(ABSENT)}", flush=True)
     return parsed

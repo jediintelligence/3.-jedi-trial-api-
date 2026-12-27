@@ -1,7 +1,10 @@
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
+import agent_read
 import db
+import fetcher
 import racecard
 
 SAVED = json.loads((Path(__file__).parent / "fixtures/betfair_racecard.json").read_text())
@@ -57,3 +60,43 @@ def test_held_markets_are_not_requested_again():
     racecard.fetch(Client(), ["1.1"])
     assert calls == [["1.1"]]
     racecard._cache.clear()
+
+
+def test_form_record():
+    record = racecard.form_record("1x0-f2")
+    assert [r["place"] for r in record["runs"]] == [1, 10, None, 2]
+    assert (record["spells"], record["wins"], record["last_place"], record["recent_average"]) == (1, 1, 2, 4.33)
+    assert racecard.form_record("") is None and racecard.form_record(None) is None
+
+
+def card(barriers, forms):
+    return {"runners": [{"selectionId": i, "runnerName": f"{i}. R{i}", "metadata": {
+        "CLOTH_NUMBER": str(i), "STALL_DRAW": str(b), "WEIGHT_VALUE": str(54 + i),
+        "JOCKEY_NAME": "J", "FORM": f}} for i, (b, f) in enumerate(zip(barriers, forms), 1)]}
+
+
+def test_racecard_agents_read_only_what_they_have(monkeypatch):
+    monkeypatch.delenv("JEDI_ALLOW_STUB", raising=False)
+    reader = agent_read.reader_for({"1": card([1, 5, 9], ["111", "555", "999"])}, {"1": "R1 1200m Mdn"})
+    reads = reader.read("1", "TB", [1, 2, 3], None)
+    assert set(reads.probs) == {"TB_STRUCTURE", "TB_FORM"} and reads.skeptic == {}
+    assert abs(sum(reads.probs["TB_FORM"].values()) - 1) < 1e-9
+    assert reads.probs["TB_FORM"][1] > reads.probs["TB_FORM"][3]
+    assert reads.features == {"barrier", "weight", "jockey", "distance", "recent_form"}
+    assert (reads.slope, reads.psi, reads.stub, reads.calibrated) == (None, None, False, False)
+    other = agent_read.RacecardReader({"1": card([1, 5, 9], ["", "", ""])}).read("1", "TB", [1, 2, 3], None)
+    assert set(other.probs) == {"TB_STRUCTURE"}  # no form, no form read
+    assert other.probs["TB_STRUCTURE"] == reads.probs["TB_STRUCTURE"]
+
+
+def test_unfitted_reads_never_fire(monkeypatch):
+    monkeypatch.delenv("JEDI_ALLOW_STUB", raising=False)
+    reader = agent_read.reader_for({"1": card([1, 5, 9], ["111", "555", "999"])}, {"1": "R1 1200m Mdn"})
+    ticket = fetcher.choose("1", "TB", [(1, "a", 2.5), (2, "b", 3.0), (3, "c", 4.0)], reader,
+                            datetime.now(timezone.utc))
+    assert ticket["source"] == "FAVOURITE" and {"mode", "quorum", "slope", "psi", "skeptic"} <= set(ticket["failed"])
+
+
+def test_switch_brings_back_the_stub(monkeypatch):
+    monkeypatch.setenv("JEDI_ALLOW_STUB", "1")
+    assert isinstance(agent_read.reader_for({}), agent_read.StubReader)
