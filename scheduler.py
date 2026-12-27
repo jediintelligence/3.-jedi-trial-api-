@@ -75,6 +75,11 @@ class Scheduler:
 _scheduler = Scheduler()
 
 
+def fetching():
+    """True while a tick is running in this process."""
+    return _busy.locked()
+
+
 def fetch_now():
     """Ask the governor now. It alone decides; spacing and budget still apply."""
     result = _scheduler.tick()

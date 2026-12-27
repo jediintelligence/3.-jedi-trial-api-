@@ -1,5 +1,5 @@
 'use strict';
-const SHELL_CACHE = 'bt-shell-v29';
+const SHELL_CACHE = 'bt-shell-v30';
 const DATA_CACHE = 'bt-data';
 const SHELL = ['/', '/app.css', '/app.js', '/manifest.json', '/icon-192.png', '/icon-512.png', '/glove.webp', '/hero-today.webp', '/hero-card.webp', '/hero-ledger.webp'];
 
@@ -28,7 +28,7 @@ async function cardsFirstFromNetwork(request) {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  const isData = url.pathname === '/cards' || url.pathname.startsWith('/cards/') || url.pathname === '/sample';
+  const isData = url.pathname === '/cards' || url.pathname.startsWith('/cards/');
   if (!isData && !SHELL.includes(url.pathname)) return;
   if (isData) return e.respondWith(cardsFirstFromNetwork(e.request));
   const opened = caches.open(SHELL_CACHE);

@@ -12,7 +12,8 @@ from operators import OPERATORS
 
 TABLES = ("operator_registry", "operator_market_type", "settlement_authority", "market",
           "trial_ticket", "ticket_leg", "trial_result", "trial_result_leg", "trial",
-          "quote_governor", "runner", "quote", "schema_migrations")
+          "quote_governor", "runner", "quote", "quote_history",
+          "schema_migrations")
 
 
 def postgres_target():
@@ -102,6 +103,10 @@ def init_db():
             # The quote table is otherwise made by the first fetch.
             conn.execute("CREATE TABLE IF NOT EXISTS quote (ticket_id TEXT PRIMARY KEY, "
                          "fused_price REAL NOT NULL, fetched_at_utc TEXT NOT NULL)")
+            # One price per runner per fetch cycle (migration 002 on Postgres).
+            conn.execute("CREATE TABLE IF NOT EXISTS quote_history (market_id TEXT NOT NULL, "
+                         "runner TEXT NOT NULL, price REAL NOT NULL, fetched_at_utc TEXT NOT NULL, "
+                         "PRIMARY KEY (market_id, runner, fetched_at_utc))")
         report(conn)
     finally:
         conn.close()

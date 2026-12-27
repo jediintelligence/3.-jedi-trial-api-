@@ -8,7 +8,7 @@ import engine
 from operators import BY_ID
 from views import SHELL_FILES, verify_chain
 
-API = ["/sample", "/cards", "/ledger", "/self-test", "/operators", "/version"]
+API = ["/status", "/cards", "/ledger", "/self-test", "/operators", "/version"]
 
 
 @pytest.fixture

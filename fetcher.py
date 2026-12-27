@@ -351,6 +351,25 @@ def store(conn, markets, tickets, now):
     return written
 
 
+def store_history(conn, payload, markets, now):
+    """The price that could be taken for every active runner of every open market."""
+    books = {b["marketId"]: b for b in payload["books"]}
+    catalogue = {m["marketId"]: m for m in payload["catalogue"]}
+    stamp, rows = now.strftime(UTC_FORMAT), []
+    for market in markets:
+        market_id = market["market_id"]
+        book = books.get(market_id)
+        if (market["event_start_utc"] <= stamp or not book or book.get("status") != "OPEN"
+                or book.get("inplay")):
+            continue
+        names = {r["selectionId"]: r["runnerName"] for r in catalogue[market_id].get("runners", [])}
+        rows += [(market_id, names[r["selectionId"]], best_back(r), stamp) for r in book["runners"]
+                 if r.get("status") == "ACTIVE" and r["selectionId"] in names and best_back(r)]
+    with conn:
+        conn.executemany("INSERT OR IGNORE INTO quote_history VALUES (?, ?, ?, ?)", rows)
+    return len(rows)
+
+
 last_governor = None  # the governor's answer to the latest run(), as given
 
 
@@ -391,6 +410,10 @@ def run(conn, client, now=None, now_epoch=None):
             if t.get("case"):
                 print(f"[skeptic] {t['market_id']} {t['checked']}: {t['case']}", flush=True)
         written = store(conn, markets, tickets, now)
+        try:
+            print(f"[quotes] {store_history(conn, got['payload'], markets, now)} runner prices kept", flush=True)
+        except Exception as exc:  # the lines are extra; never cost the tickets
+            print(f"[quotes] HISTORY_FAILED ({type(exc).__name__})", flush=True)
         try:
             racecard.store(conn, markets, got["cards"])
         except Exception as exc:

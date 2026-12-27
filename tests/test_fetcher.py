@@ -89,3 +89,28 @@ def test_store_keeps_venue_and_race(tmp_path, monkeypatch):
     fetcher.store(conn, [dict(market, venue=None, race_no=None, market_name=None)], [], now)
     row = conn.execute("SELECT venue, race_no, market_name FROM market").fetchone()
     assert tuple(row) == ("Bunbury", "2", "R2 1400m Mdn")
+
+
+def test_each_cycle_keeps_one_price_per_runner_for_open_races(conn):
+    fetcher.run(conn, client(), now=NOW, now_epoch=EPOCH)
+    fetcher.run(conn, client(), now=NOW.replace(minute=31), now_epoch=EPOCH + 1860)
+    rows = conn.execute("SELECT market_id, runner, COUNT(*) FROM quote_history GROUP BY 1, 2").fetchall()
+    assert rows and {count for _, _, count in rows} == {2}
+    assert "1.4" not in {market for market, _, _ in rows}  # already started
+    selected = dict(conn.execute("SELECT market_id, selection FROM trial_ticket"))
+    assert all((market, name) in {(m, r) for m, r, _ in rows} for market, name in selected.items())
+
+
+def test_cards_and_status_serve_what_was_fetched(conn, monkeypatch):
+    import app as app_module
+    import views
+    fetcher.run(conn, client(), now=NOW, now_epoch=EPOCH)
+    monkeypatch.setattr(engine, "now_utc", lambda: "2026-12-26T09:00:00Z")
+    monkeypatch.setitem(app_module.app.before_request_funcs, None, [])
+    web = app_module.app.test_client()
+    card = web.get("/cards/BF-1.1").get_json()
+    assert card["card"]["price"] == 2.4 and card["card"]["points"] == [2.4]
+    assert {r["name"] for r in card["runners"]} >= {card["card"]["selection"]}
+    assert all(r["points"] for r in card["runners"])
+    assert web.get("/status").get_json()["last_fetch_utc"] == "2026-12-26T09:00:00Z"
+    assert views.price_lines(conn, "no such market") == {}

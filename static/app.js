@@ -38,31 +38,50 @@ async function api(path) {
   return res.json();
 }
 
-// Sample figures the app does not hold yet come from GET /sample. Always shown tagged.
-let SAMPLE = null;
-const loadSample = async () => SAMPLE || (SAMPLE = await api('/sample'));
-// Copied word for word from the supplied card detail picture.
-const FALSIFIER = 'If early pace is 0.8s slower than projected, or track bias shifts against the favoured profile, edge no longer holds.';
-const FALSIFIER_NOTE = 'Invalidation trigger monitored live.';
-
-const tag = (word = 'Sample') => el('span', 'tag', word);
+const tag = word => el('span', 'tag', word);
 const num = v => el('span', 'num', v);
-const sample = v => el('span', 'num', v, tag());
 const dollars = n => '$' + n.toFixed(2);
-// A real figure when the server holds one; otherwise the spec's sample, tagged.
-const lockedPrice = c => c.price_taken ? num(dollars(c.price_taken)) : sample(dollars(SAMPLE.locked));
-const floorPrice = c => c.floor_price ? el('span', 'num', dollars(c.floor_price), tag('Uncalibrated')) : sample(dollars(SAMPLE.floor));
-const modelShare = c => c.confidence ? el('span', 'num', (c.confidence * 100).toFixed(1) + '%', tag('Uncalibrated')) : sample(SAMPLE.model);
+const dash = '\u2014';
+// Every figure is the database's, or a dash. Nothing is filled in.
+const price = v => num(v ? dollars(v) : dash);
+const lockedPrice = c => {
+  if (!c.price_taken) return num('Not locked');
+  const node = num(dollars(c.price_taken));
+  node.dataset.count = c.price_taken;
+  return node;
+};
+const floorPrice = c => c.floor_price ? el('span', 'num', dollars(c.floor_price), tag('Uncalibrated')) : num(dash);
+const modelShare = c => c.confidence ? el('span', 'num', (c.confidence * 100).toFixed(1) + '%', tag('Uncalibrated')) : num(dash);
+const paperStake = c => num(c.stake ? c.stake.toFixed(2) + ' paper' : dash);
 const belowFloor = c => (c.gates_flags || '').includes('BELOW_FLOOR') && c.selection_source === 'FUSION';
 
 const SPORTS = {TB: 'Horse', HRN: 'Harness', GRY: 'Greyhound'};
 const SPORTS_LINE = 'HORSE \u2022 GREYHOUND \u2022 BOXING \u2022 UFC \u2022 CRICKET';
-const getCard = async id => (await api('/cards/' + encodeURIComponent(id))).card;
+const GATE_LABELS = {mode: 'Mode', quorum: 'Quorum', slope: 'Slope', psi: 'PSI', band: 'Band', fresh: 'Fresh',
+  veto: 'Veto', skeptic: 'Skeptic', coverage: 'Coverage', separation: 'Separation', floor: 'Floor price'};
+const getData = id => api('/cards/' + encodeURIComponent(id));
+const getCard = async id => (await getData(id)).card;
+const ahead = c => new Date(c.event_start_utc) > new Date();
 const raceName = c => c.venue ? c.venue + (c.race_no ? ' \u2013 Race ' + c.race_no : '') : SPORTS[c.sport] || c.sport;
 const distance = c => (c.market_name || '').replace(/^R\d+\s+/, '');
 const about = c => [distance(c), clock(c.event_start_utc)].filter(Boolean).join(' \u2022 ');
 const selection = c => premium() ? c.selection : 'PREMIUM only';
 const cardHash = c => (premium() ? '#card/' : '#locked/') + encodeURIComponent(c.ticket_id);
+const asAt = c => c.fetched_at_utc ? 'Price at ' + clock(c.fetched_at_utc) : 'No price recorded';
+
+// Per gate, from what the fetch stored for this race. Null results mean it never ran.
+function gateStates(d, c) {
+  const failed = c && c.gates_failed !== null && c.gates_failed !== 'no reads' ? c.gates_failed.split(',') : null;
+  const flags = (c && c.gates_flags) || '';
+  const state = n => !failed ? 'NOT RUN' : !d.stub_mode && n === 'veto' ? 'NO REAL DATA'
+    : failed.includes(n) ? 'FAIL' : n === 'quorum' && flags.includes('DEGRADED') ? 'DEGRADED'
+    : n === 'floor' && flags.includes('BELOW_FLOOR') ? 'BELOW FLOOR'
+    : !d.stub_mode && ['mode', 'slope', 'psi', 'floor'].includes(n) ? 'UNCALIBRATED' : 'PASS';
+  // Only a measured pass counts; uncalibrated and unmeasured rows never do.
+  const passed = failed ? d.gates.filter(n => state(n) === 'PASS' || state(n) === 'DEGRADED').length : null;
+  return {state, passed, total: d.gates.length};
+}
+const gateCount = g => g.passed === null ? 'Not run' : g.passed + '/' + g.total + ' passed';
 
 const image = (src, alt) => { const i = el('img'); i.src = src; i.alt = alt || ''; return i; };
 const link = (cls, hash, ...children) => { const a = el('a', cls, ...children); a.href = hash; return a; };
@@ -82,9 +101,22 @@ const item = (icon, strong, small, end, hash) => {
     end || (hash ? el('span', 'muted', '\u203a') : null)];
   return hash ? link('row', hash, ...parts) : el('div', 'row', ...parts);
 };
+let status = null;
+function paintLive(node) {
+  const busy = Boolean(status && (status.fetching || status.due));
+  node.classList.toggle('on', busy);
+  node.lastChild.textContent = !status ? 'No status' : status.fetching ? 'Fetching' : status.due ? 'Cycle due'
+    : status.last_fetch_utc ? 'Updated ' + new Date(status.last_fetch_utc).toLocaleTimeString('en-AU',
+      {timeZone: 'Australia/Perth', hour: 'numeric', minute: '2-digit'}) : 'No fetch yet';
+}
+function liveMark() {
+  const node = el('span', 'live', el('span', 'dot'), el('span', ''));
+  paintLive(node);
+  return node;
+}
 // Header wordmark is held as in the pictures until the owner names it.
 const brand = right => el('header', 'brand', image('/glove.webp'),
-  el('div', '', el('div', 'wordmark', 'JEDI'), micro('Sports Intelligence')), right || null);
+  el('div', '', el('div', 'wordmark', 'JEDI'), micro('Sports Intelligence')), liveMark(), right || null);
 const hero = (src, alt, ...caption) => el('div', 'hero', image(src, alt), caption.length ? el('div', 'shade', ...caption) : null);
 const edgeHero = c => hero('/hero-card.webp', 'Gold glove with a horse and a greyhound',
   el('div', '', micro('Today\u2019s'), el('h1', '', 'EDGE CARD'), el('div', 'small', raceName(c))),
@@ -96,32 +128,43 @@ function svg(tagName, attrs, ...children) {
   node.append(...children);
   return node;
 }
-// Illustrative line only, tagged SAMPLE wherever it is used.
-function chart(marker) {
-  const line = 'M0 78L30 74L60 70L90 62L120 66L150 56L180 50L210 34L240 40L270 26L300 14';
-  const parts = [svg('path', {class: 'grid-line', d: 'M0 20H300M0 45H300M0 70H300M0 95H300M75 0V95M150 0V95M225 0V95'}),
-    svg('path', {class: 'area', d: line + 'L300 95L0 95Z'}), svg('path', {class: 'trend', d: line})];
-  if (marker !== undefined) {
-    const y = 95 - marker * 0.95;
-    parts.push(svg('circle', {class: 'marker', cx: 288, cy: y, r: 4}),
-      svg('text', {x: 236, y: y - 6}, 'Anomaly ' + marker), svg('text', {x: 2, y: 10}, '100'), svg('text', {x: 2, y: 93}, '0'));
+// One point per fetch cycle. No points, no line: the axis alone.
+function spark(points) {
+  const values = points || [];
+  const low = Math.min(...values), high = Math.max(...values);
+  const y = v => high === low ? 30 : 4 + (high - v) / (high - low) * 52;
+  const x = i => values.length === 1 ? 150 : 2 + i * 296 / (values.length - 1);
+  const parts = [svg('path', {class: 'axis', d: 'M0 59H300M1 0V59'})];
+  if (values.length) {
+    const d = values.map((v, i) => (i ? 'L' : 'M') + x(i) + ' ' + y(v)).join('');
+    parts.push(svg('path', {class: 'trend', d: values.length === 1 ? d + 'h1' : d}));
   }
-  return svg('svg', {class: 'chart', viewBox: '0 0 300 96', role: 'img', 'aria-label': 'Sample chart, not real data'}, ...parts);
+  const words = !values.length ? 'No price recorded yet'
+    : values.length === 1 ? dollars(values[0]) + ' \u2022 1 cycle'
+    : dollars(values[0]) + ' to ' + dollars(values[values.length - 1]) + ' \u2022 ' + values.length + ' cycles';
+  return el('div', '', svg('svg', {class: 'spark', viewBox: '0 0 300 60', preserveAspectRatio: 'none', role: 'img',
+    'aria-label': words}, ...parts), el('div', 'muted small num', words));
 }
-const chartPanel = title => box(head(title, tag()), chart());
-const falsifier = () => el('section', 'falsifier', el('h3', '', 'FALSIFIER', tag()), el('p', '', FALSIFIER),
-  el('p', 'muted small', FALSIFIER_NOTE), el('p', 'muted small', 'Example wording. Nothing is monitored yet.'));
+// Centred on zero; the full half-width is 10%. No closing price, no bar.
+function clvBar(clv) {
+  const parts = [svg('line', {x1: 0, y1: 4, x2: 100, y2: 4}), svg('line', {x1: 50, y1: 0, x2: 50, y2: 8})];
+  if (clv !== null && clv !== undefined) {
+    const width = Math.min(50, Math.abs(clv) * 5);
+    parts.push(svg('rect', {class: clv < 0 ? 'down' : 'up', x: clv < 0 ? 50 - width : 50, y: 1, width, height: 6}));
+  }
+  return svg('svg', {class: 'clv', viewBox: '0 0 100 8', 'aria-hidden': 'true'}, ...parts);
+}
+const noFalsifier = () => el('section', 'falsifier', el('h3', '', 'FALSIFIER'), el('p', '', 'None recorded for this race.'));
 
 function tile(c) {
-  return link('card', cardHash(c), glyph(c.sport === 'GRY' ? 'hound' : 'horse'),
-    el('div', '', el('h3', '', raceName(c)), el('div', 'muted small', about(c))),
-    el('strong', '', selection(c)),
-    grid('', stat('Locked', lockedPrice(c), 'num'), stat('Floor', floorPrice(c), 'num')));
+  return link('card enter', cardHash(c), el('div', 'head', el('h3', '', raceName(c)), glyph(c.sport === 'GRY' ? 'hound' : 'horse')),
+    el('div', 'muted small', about(c)), el('strong', '', selection(c)),
+    grid('', stat('Price', price(c.price), 'price'), stat('Locked', lockedPrice(c), 'num')),
+    spark(c.points), el('div', 'muted small', asAt(c)));
 }
 
 async function offlineScreen() {
   let cards = [];
-  try { await loadSample(); } catch (e) { /* nothing saved */ }
   try { cards = (await api('/cards')).cards; } catch (e) { /* nothing saved */ }
   const again = el('button', 'primary-button', 'TRY AGAIN');
   again.onclick = () => render();
@@ -129,11 +172,9 @@ async function offlineScreen() {
     box(head('YOU\u2019RE OFFLINE'), el('p', 'muted', 'No internet connection detected.'), badge('Offline mode active')),
     divider('Last recorded data'),
     box(head('Last saved', badge('Cached')),
-      cards.length && SAMPLE ? grid('', ...cards.slice(0, 2).map(c => el('div', 'stat', el('h3', '', raceName(c)),
-        stat('Locked price', lockedPrice(c), 'num'), stat('Floor price', floorPrice(c), 'num'))))
+      cards.length ? grid('', ...cards.slice(-2).map(c => el('div', 'stat', el('h3', '', raceName(c)),
+        stat('Price', price(c.price), 'num'), stat('Locked price', lockedPrice(c), 'num'))))
         : note('Nothing is saved on this device yet.')),
-    SAMPLE && box(grid('three', stat('Paper bank', sample(SAMPLE.bank), 'num'), stat('Confidence', sample(SAMPLE.model), 'num'),
-      stat('Paper stake', sample(SAMPLE.stakeShort), 'num'))),
     box(micro('Premium'), head('Locked while offline'), note('The Full Card opens again with a connection.')),
     box(el('h3', '', 'Record updates when connection returns'), note('Data refreshes by itself. No action needed.')),
     again, secondary('VIEW CACHED DATA', '#ledger')];
@@ -142,152 +183,135 @@ async function offlineScreen() {
 const screens = {
   async today() {
     if (!navigator.onLine) return offlineScreen();
-    await loadSample();
     const data = await api('/cards');
-    const top = [brand(link('badge', '#profile', 'Profile')), el('p', 'micro sports', SPORTS_LINE),
+    const cards = data.cards.filter(ahead);
+    const top = [brand(), el('p', 'micro sports', SPORTS_LINE),
       hero('/hero-today.webp', 'A gold horse and greyhound running',
-        badge(data.cards.length + (data.cards.length === 1 ? ' race' : ' races'), 'today'), micro('WA racing'))];
-    if (!data.cards.length) {
-      return [...top, box(head('No card yet'), el('p', 'muted',
+        badge(cards.length + (cards.length === 1 ? ' race' : ' races') + ' to run', 'today'), micro('WA racing'))];
+    if (!cards.length) {
+      return [...top, box(head('No race to run'), el('p', 'muted',
         'Next meeting: ' + (data.next_meeting_utc ? when(data.next_meeting_utc) : 'none loaded')))];
     }
-    const lead = data.cards.find(c => c.price_taken) ||
-      data.cards.find(c => new Date(c.event_start_utc) > new Date()) || data.cards[0];
-    return [...top,
-      grid('', box(micro('Price model'), stat('Locked price (AUD)', lockedPrice(lead), 'price big'),
-          stat('Floor price', floorPrice(lead), 'num'), stat('Odds basis', 'Decimal AUD', 'num')),
-        box(micro('Confidence'), stat('Model', modelShare(lead), 'price'),
-          stat('Paper stake', sample(SAMPLE.stake), 'num'), badge('No verdict \u2022 Uncalibrated', null, 'off'))),
-      divider('Today\u2019s selections'),
-      grid('', ...data.cards.map(tile)),
-      primary(premium() ? 'View Full Card' : 'View Full Card with PREMIUM, AUD $49/month', cardHash(lead))];
+    return [...top, divider('Today\u2019s selections'), ...cards.map(tile),
+      primary(premium() ? 'View Full Card' : 'View Full Card with PREMIUM, AUD $49/month', cardHash(cards[0]))];
   },
   async locked(id) {
     if (!id) return screens.today();
     if (premium()) return screens.card(id);
-    await loadSample();
     const c = await getCard(id);
-    return [brand(badge('Locked card', 'lock')), edgeHero(c),
-      box(micro('Full intelligence'), head('Locked Card Details'), el('span', 'price big', lockedPrice(c)),
-        micro('Locked price \u2014 AUD decimal odds'),
+    return [brand(badge('Locked', 'lock')), edgeHero(c),
+      box(micro('Full intelligence'), head('Locked Card Details'), note(raceName(c) + ' \u2022 ' + about(c)),
+        grid('', stat('Price', price(c.price)), stat('Locked price', lockedPrice(c))), note(asAt(c)),
         el('div', 'badges', badge('Premium'), badge('Paper trial'), badge('No wager'))),
-      box(grid('three', stat('Locked price', lockedPrice(c), 'num'), stat('Floor price', floorPrice(c), 'num'),
-        stat('Confidence', modelShare(c), 'num')), row('Paper stake', sample(SAMPLE.stake))),
-      box(row('Selection', 'PREMIUM only'), ...['Form & Fitness', 'Speed & Pace Model', 'Track & Conditions',
-        'Market Value Check', 'Opposition & Bias', 'Evidence Strength'].map(n => row(n, 'PREMIUM only'))),
-      grid('', box(el('h3', '', 'Evidence chart'), note('PREMIUM only')), box(el('h3', '', 'Falsifier'), note('PREMIUM only'))),
+      box(row('Selection', 'PREMIUM only'), row('Floor price', 'PREMIUM only'), row('Runner price lines', 'PREMIUM only'),
+        row('Model', 'PREMIUM only'), row('Falsifier', 'PREMIUM only')),
       primary('View Full Card with PREMIUM, AUD $49/month', '#premium'),
       secondary('Back to Today', '#today')];
   },
   async card(id) {
     if (!id) return screens.today();
     if (!premium()) return screens.locked(id);
-    await loadSample();
-    const c = await getCard(id);
+    const data = await getData(id), c = data.card;
     const at = encodeURIComponent(c.ticket_id);
-    const check = (strong, small) => item('self-test', strong, small, tag());
-    return [brand(badge(c.price_taken ? 'Locked card' : 'Not locked', 'lock')), edgeHero(c),
+    const top = edgeHero(c);
+    if (c.price_taken) top.dataset.locked = '1';
+    return [brand(badge(c.price_taken ? 'Locked' : 'Not locked', 'lock')), top,
       el('div', 'head', link('', '#today', '\u2039 Back to Today'), micro(c.lock_time_utc ? 'Issued ' + clock(c.lock_time_utc) : 'Not issued')),
       box(head(c.selection, c.selection_source ? badge(c.selection_source) : null), note(raceName(c) + ' \u2022 ' + about(c)),
-        belowFloor(c) ? badge('Below floor \u2022 Uncalibrated', null, 'loss') : badge('No verdict \u2022 Uncalibrated', null, 'off')),
-      box(head('Why it locked', tag()), check('Model edge confirmed', 'Example wording. There is no tested model.'),
-        check('Price inside floor', SAMPLE.gates[2][1]), check('All gates reviewed', '9/9'),
+        belowFloor(c) ? badge('Below floor \u2022 Uncalibrated', null, 'loss') : badge('No verdict \u2022 Uncalibrated', null, 'off'),
         c.lock_hash ? row('Lock hash', c.lock_hash.slice(0, 12)) : null),
-      box(grid('', stat('Locked price', lockedPrice(c)), stat('Floor price', floorPrice(c)),
-        stat('Confidence', modelShare(c)), stat('Paper stake', sample(SAMPLE.stake)))),
-      chartPanel('Evidence chart'), falsifier(),
-      box(head('Operator prices', tag()), ...SAMPLE.operators.map(([n, p], i) =>
-        el('div', 'operator-row' + (i ? '' : ' best'), el('span', '', n), sample(dollars(p))))),
-      box(head('Model'), row('Model', modelShare(c)), row('Wilson interval', sample(SAMPLE.wilson)),
-        row('Sample size', sample(SAMPLE.n)), row('Paper stake', sample(SAMPLE.stake)),
-        row('Price movement', sample(SAMPLE.movement)), row('Anomaly Detection', sample('38/100 Watch')),
-        row('Gates', sample('9/9'))),
-      box(item('card', 'Full Analysis', 'Price movement and anomaly score', null, '#analytics/' + at),
-        item('evidence', 'Nine gates breakdown', 'Evidence gates', null, '#gates/' + at),
+      box(grid('', stat('Price', price(c.price)), stat('Locked price', lockedPrice(c)),
+        stat('Floor price', floorPrice(c)), stat('Model', modelShare(c))), row('Paper stake', paperStake(c)), note(asAt(c))),
+      box(head('Runner prices'), ...(data.runners.length ? data.runners.map(r =>
+        el('div', r.name === c.selection ? 'inner-panel' : '', el('div', 'head', el('strong', '', r.name),
+          price(r.points[r.points.length - 1])), spark(r.points)))
+        : [spark([]), note('Lines start with the next fetch.')])),
+      noFalsifier(),
+      box(item('card', 'Full Analysis', 'Price movement', null, '#analytics/' + at),
+        item('evidence', 'Gate results', 'Evidence gates', null, '#gates/' + at),
         item('ledger', 'Paper Trial Log', 'Results on the ledger', null, '#ledger')),
       primary('View Operator Rows', '#operators/' + at)];
   },
   async operators(id) {
     if (!id) return screens.today();
     if (!premium()) return screens.locked(id);
-    await loadSample();
-    const [c, ops] = await Promise.all([getCard(id), api('/operators').catch(() => null)]);
-    const back = '#card/' + encodeURIComponent(id);
-    const card = ([name, p], i) => {
-      const known = ops && ops.operators.find(o => o.operator_id === name.toLowerCase());
-      const out = known && known.deep_link_template ? el('a', i ? 'secondary-button' : 'primary-button', 'Open operator')
-        : el('span', 'secondary-button', 'No verified link');
-      if (out.tagName === 'A') { out.href = known.deep_link_template; out.target = '_blank'; out.rel = 'noopener noreferrer'; }
-      return box(i ? null : badge('Best price'),
-        el('div', 'operator-row' + (i ? '' : ' best'), el('span', 'mark', name[0]),
-          el('div', 'grow', el('strong', '', name), el('span', 'muted small', 'Licensed AU bookmaker')),
-          el('span', 'price', sample(dollars(p)))),
-        grid('three', stat('Floor price', sample(dollars(SAMPLE.floor)), 'num'), stat('Paper stake', sample(SAMPLE.stakeShort), 'num'),
-          stat('Link out', 'Only', 'num')), out);
+    const [c, ops] = await Promise.all([getCard(id), api('/operators')]);
+    const one = o => {
+      const out = o.link ? el('a', 'secondary-button', 'Open operator') : el('span', 'secondary-button', 'No verified link');
+      if (o.link) { out.href = o.link; out.target = '_blank'; out.rel = 'noopener noreferrer'; }
+      return box(el('div', 'operator-row', el('span', 'mark', o.name[0]),
+        el('div', 'grow', el('strong', '', o.name), el('span', 'muted small', o.note)),
+        el('span', 'price', price(o.held))), out);
     };
-    return [brand(), el('h1', '', 'OPERATOR ROWS'), micro('Best price \u2022 Decimal odds (AUD)'),
-      box(head(raceName(c)), note(about(c)), row('Best price', sample(dollars(SAMPLE.operators[0][1])))),
-      ...SAMPLE.operators.map(card),
+    // The three named operators. No price is held for any of them; the price row is Betfair's.
+    const named = [['tabtouch', 'TABtouch'], ['sportsbet', 'Sportsbet'], ['ladbrokes', 'Ladbrokes']].map(([key, name]) => {
+      const found = ops.operators.find(o => o.operator_id.startsWith(key)) || {};
+      return one({name, link: found.deep_link_template, held: null, note: 'No price held'});
+    });
+    return [brand(), el('h1', '', 'OPERATOR ROWS'), micro('Decimal odds (AUD)'),
+      box(head(raceName(c)), note(about(c) + ' \u2022 ' + c.selection)),
+      box(el('div', 'operator-row best', el('span', 'mark', 'B'),
+        el('div', 'grow', el('strong', '', 'Betfair exchange'), el('span', 'muted small', asAt(c))),
+        el('span', 'price', price(c.price)))),
+      ...named,
       box(head('No wager placed in app'), note('Bets are not placed in this app. The link opens the operator only. Odds may change before you confirm.')),
-      secondary('Back to Card Detail', back)];
+      secondary('Back to Card Detail', '#card/' + encodeURIComponent(id))];
   },
   async analytics(id) {
     if (!id) return screens.today();
     if (!premium()) return screens.locked(id);
-    await loadSample();
-    const c = await getCard(id);
+    const [c, d] = await Promise.all([getCard(id), api('/self-test')]);
+    const points = c.points, gates = gateStates(d, c);
+    const move = points.length > 1 ? dollars(points[0]) + ' to ' + dollars(points[points.length - 1]) : dash;
     return [brand(), el('h1', '', 'ANALYTICS DETAIL'), note(raceName(c) + ' \u2022 ' + c.selection),
-      box(head('Price movement', tag()), chart(SAMPLE.anomaly),
-        grid('three', stat('Last price', sample(dollars(SAMPLE.moveTo)), 'num'), stat('Floor price', floorPrice(c), 'num'),
-          stat('Movement', sample(SAMPLE.movement), 'num'))),
-      grid('', box(micro('Confidence'), stat('Model', modelShare(c))),
-        box(micro('Price model'), stat('Locked', lockedPrice(c), 'num'), stat('Floor', floorPrice(c), 'num'), stat('Stake', sample(SAMPLE.stakeShort), 'num'))),
-      box(head('Model metrics'), grid('three', stat('Gates passed', sample('9/9'), 'num'), stat('Sample size', sample(SAMPLE.n), 'num'),
-        stat('Wilson interval', sample(SAMPLE.wilson), 'num'))),
-      box(head('Signal table', tag()), row('Momentum shift', sample('Watch')), row('Price value', sample('Pass')),
-        row('Anomaly Detection', sample('38/100 Watch')),
-        note('0 to 24 Normal, 25 to 49 Watch, 50 to 74 Elevated, 75 to 100 Extreme.'),
-        note('Anomaly Detection measures unusual price, volume, and conditions movement against model expectation. 0 is normal, 100 is extreme. It is not a probability.')),
+      box(head('Price movement'), spark(points), grid('three', stat('Last price', price(c.price), 'num'),
+        stat('Floor price', floorPrice(c), 'num'), stat('Movement', move, 'num'))),
+      box(head('Model metrics'), grid('three', stat('Gates passed', gateCount(gates), 'num'),
+        stat('Sample size', 'Not measured', 'num'), stat('Wilson interval', 'Not measured', 'num')),
+        row('Model', modelShare(c)), row('Anomaly Detection', 'Not measured')),
       primary('Back to Card Detail', '#card/' + encodeURIComponent(id))];
   },
   async gates(id) {
-    await loadSample();
-    const [d, c] = await Promise.all([api('/self-test'), id ? getCard(id) : null]);
-    const engine = c && c.gates_failed ? 'This card\u2019s engine checks are different and uncalibrated. Stopped by: ' + c.gates_failed + '.' : null;
+    const [d, data] = await Promise.all([api('/self-test'), api('/cards')]);
+    const upcoming = data.cards.filter(ahead);
+    const c = id ? await getCard(id) : upcoming[0] || data.cards[data.cards.length - 1] || null;
+    const g = gateStates(d, c);
+    const gateRow = (name, i) => {
+      const state = g.state(name);
+      const kind = state === 'FAIL' || state === 'BELOW FLOOR' ? ' bad' : state === 'PASS' ? '' : ' none';
+      return el('div', 'gate-row', el('span', 'gate-fill' + kind), el('span', 'mark', String(i + 1)),
+        el('div', 'grow', el('strong', '', GATE_LABELS[name] || name)), el('span', 'small', state));
+    };
     return [brand(), el('h1', '', 'EVIDENCE GATES'),
-      note(c ? raceName(c) + ' \u2022 ' + selection(c) : 'Nine gates. Paper trial.'),
-      box(head('9/9', tag()), ...SAMPLE.gates.map(([name, v], i) => el('div', 'gate-row', el('span', 'mark', String(i + 1)),
-        el('div', 'grow', el('strong', '', name), v ? el('span', 'muted small', v) : null), sample('Pass')))),
-      engine ? note(engine) : null,
-      box(head('Anomaly Detection', badge('Watch')), row('Score', sample('38/100')), note('Gate 8 fails at 75 or above.')),
+      note(c ? raceName(c) + ' \u2022 checked on ' + (premium() ? c.gates_pick || c.selection : 'PREMIUM only') : 'No race to show.'),
+      upcoming.length > 1 ? el('div', 'chips', ...upcoming.map(x => link('badge' + (c && x.ticket_id === c.ticket_id ? '' : ' off'),
+        '#gates/' + encodeURIComponent(x.ticket_id), raceName(x)))) : null,
+      box(head('Nine hard gates', badge(gateCount(g))), ...d.gates.map(gateRow)),
+      box(head('Separation and floor'), ...d.extra_checks.map((n, i) => gateRow(n, d.gates.length + i))),
+      note('Uncalibrated: rules not yet tested against results. Coverage is from racecard fields only.'),
+      note('Weather data by Open-Meteo.com (CC BY 4.0).'),
       box(head('Constitution'), d.constitution ? el('pre', '', d.constitution) : note('Not loaded on this server.'),
         row('Playbook hash', d.playbook_hash || 'Not loaded')),
-      c ? primary('Back to Card Detail', '#card/' + encodeURIComponent(id)) : null];
+      id && c ? primary('Back to Card Detail', '#card/' + encodeURIComponent(id)) : null];
   },
   async ledger() {
-    await loadSample();
     const d = await api('/ledger');
     const line = (cells, kind) => el('tr', '', ...cells.map(x => el(kind, '', x)));
     const day = iso => iso ? new Date(iso).toLocaleDateString('en-AU', {timeZone: 'Australia/Perth', day: 'numeric', month: 'short'}) : none;
-    const real = d.rows.map(r => line([day(r.event_start_utc || r.entered_at_utc), raceName(r),
-      r.price_taken ? dollars(r.price_taken) : none, 'Pending', 'Pending', r.outcome + ' ' + r.confirm_status, 'Paper only'], 'td'));
-    const examples = SAMPLE.ledger.map(([date, race, locked, closing, clv, result, paper]) => line([date,
-      el('span', '', race, tag()), dollars(locked), closing ? dollars(closing) : 'Pending',
-      clv === null ? 'Pending' : (clv > 0 ? '+' : '') + clv.toFixed(1) + '%', result, paper], 'td'));
+    const clvCell = v => el('div', '', el('span', '', v === null ? dash : (v > 0 ? '+' : '') + v.toFixed(1) + '%'), clvBar(v));
+    const rows = d.rows.map(r => line([day(r.event_start_utc || r.entered_at_utc), raceName(r),
+      r.price_taken ? dollars(r.price_taken) : dash, dash, clvCell(r.clv), r.outcome + ' ' + r.confirm_status], 'td'));
+    const settled = d.rows.filter(r => r.confirm_status === 'CONFIRMED' && (r.outcome === 'WIN' || r.outcome === 'LOSS'));
+    const rate = settled.length ? (100 * settled.filter(r => r.outcome === 'WIN').length / settled.length).toFixed(1) + '%' : dash;
     const chainWords = {VERIFIED: 'VERIFIED', BROKEN: 'BROKEN', EMPTY: 'NOTHING TO VERIFY'};
     return [brand(),
       hero('/hero-ledger.webp', 'Two gold boxers', el('div', '', micro('Ledger'), el('h1', '', 'RECORD & EVIDENCE GATES'),
         el('div', 'small', 'Paper trial. No wager is placed in app.'))),
-      grid('', box(stat('Strike rate', sample('44.4%'))), box(stat('Wilson interval', sample(SAMPLE.wilson), 'num')),
-        box(stat('Gates passed', sample('9/9'))), box(stat('Unconfirmed', String(d.unconfirmed_count)))),
-      box(head('Price model (AUD)'), row('Locked price', 'Decimal odds at issue'), row('Floor price', 'Lowest odds accepted'),
-        row('Paper stake', '% of bank, paper only')),
-      box(head('Ledger record', real.length ? null : tag()), real.length ? null : note('No real results yet. These rows are examples.'),
-        el('div', 'scroll', el('table', 'ledger-table', line(['Date', 'Card', 'Locked', 'Closing', 'CLV', 'Result', 'Paper P/L'], 'th'),
-          ...(real.length ? real : examples))),
-        row('Average CLV', real.length ? 'Pending' : sample('+4.7%')),
-        row('Paper P/L', real.length ? 'Pending' : sample('+AUD 70.00')),
-        row('Paper bank', sample(SAMPLE.bank))),
+      grid('three', box(stat('Strike rate', rate)), box(stat('Settled', String(settled.length))),
+        box(stat('Pending', String(d.unconfirmed_count)))),
+      box(head('Ledger record'), rows.length ? null : note('No results recorded yet.'),
+        el('div', 'scroll', el('table', 'ledger-table', line(['Date', 'Card', 'Locked', 'Closing', 'CLV', 'Result'], 'th'), ...rows)),
+        rows.length ? null : clvBar(null), note('CLV needs a closing price. None is stored yet. A full bar is 10%.')),
       box(head('Hash chain', badge(chainWords[d.chain.status], null, d.chain.status === 'BROKEN' ? 'loss' : '')),
         note(d.chain.tickets_checked + ' locks, ' + d.chain.results_checked + ' results checked.'),
         d.chain.failures.length ? note(d.chain.failures.join(', ')) : null),
@@ -346,7 +370,7 @@ const screens = {
     };
     const issues = ['Prices come from a delayed Betfair feed. They are not live.',
       'Uncalibrated: no probability here has been tested against results.',
-      'Figures tagged SAMPLE are examples, not real data.', 'Racing only.',
+      'Racing only.', 'Price lines start from the first fetch after 28 December.',
       'Nothing can be recorded from this app.', 'Closing price and CLV are not stored yet.',
       'Operator links are not an account or bet test.'];
     return [brand(), el('h1', '', 'Feedback'), note('Tell us what\u2019s working and what isn\u2019t.'), micro('What broke?'),
@@ -396,8 +420,37 @@ const screens = {
 // Older links keep working.
 const ALIASES = {settings: 'profile', issues: 'feedback', 'self-test': 'gates'};
 
+// Motion carries a change in a value or a screen; nothing else moves. Off when reduced motion is asked for.
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const move = (node, frames, duration, delay) =>
+  node.animate(frames, {duration, delay: delay || 0, easing: 'ease-out', fill: 'backwards'});
+
+function countUp(node) {
+  const target = Number(node.dataset.count), start = performance.now();
+  const step = now => {
+    const t = Math.min(1, Math.max(0, (now - start) / 300));
+    node.textContent = dollars(t < 1 ? target * (1 - (1 - t) ** 3) : target);
+    if (t < 1) requestAnimationFrame(step);
+  };
+  node.textContent = dollars(0);
+  requestAnimationFrame(step);
+}
+
+function enter() {
+  if (still()) return;
+  view.querySelectorAll('.enter').forEach((n, i) =>
+    move(n, [{opacity: 0, transform: 'translateY(8px)'}, {opacity: 1, transform: 'none'}], 200, i * 40));
+  view.querySelectorAll('.gate-fill').forEach((n, i) =>
+    move(n, [{transform: 'scaleX(0)'}, {transform: 'scaleX(1)'}], 240, i * 40));
+  if (view.querySelector('[data-locked]')) {
+    const glove = view.querySelector('.brand img');
+    if (glove) move(glove, [{transform: 'scale(0.9)'}, {transform: 'scale(1)'}], 180);
+    view.querySelectorAll('[data-count]').forEach(countUp);
+  }
+}
+
 let latest = 0;
-async function render() {
+async function render(quiet) {
   const [name, ...rest] = (location.hash.slice(1) || 'today').split('/');
   const wanted = Object.hasOwn(ALIASES, name) ? ALIASES[name] : name;
   const screen = Object.hasOwn(screens, wanted) ? wanted : 'today';
@@ -412,11 +465,35 @@ async function render() {
       : await offlineScreen();
   }
   if (mine !== latest) return;
-  view.replaceChildren(...content.filter(Boolean));
+  const swap = () => {
+    view.replaceChildren(...content.filter(Boolean));
+    if (quiet !== true) { scrollTo(0, 0); enter(); }
+  };
+  if (quiet !== true && !still() && document.startViewTransition) {
+    const fade = document.startViewTransition(swap);
+    fade.ready.catch(() => {});  // a quicker second tap skips the fade; the screen still swaps
+  }
+  else swap();
 }
 
-addEventListener('hashchange', render);
-addEventListener('online', render);
-addEventListener('offline', render);
+// The header light, and a quiet redraw when a fetch has written new prices.
+async function poll() {
+  if (document.hidden || !token() || !navigator.onLine) return;
+  try {
+    const res = await fetch('/status', {headers: {Authorization: 'Bearer ' + token()}});
+    if (!res.ok) return;
+    const before = status && status.last_fetch_utc;
+    status = await res.json();
+    document.querySelectorAll('.live').forEach(paintLive);
+    const screen = (location.hash.slice(1) || 'today').split('/')[0];
+    if (before && before !== status.last_fetch_utc && ['today', 'card', 'analytics', 'gates', 'ledger'].includes(screen)) render(true);
+  } catch (e) { /* the light keeps its last reading */ }
+}
+
+addEventListener('hashchange', () => render());
+addEventListener('online', () => render());
+addEventListener('offline', () => render());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
+setInterval(poll, 15000);
 render();
+poll();

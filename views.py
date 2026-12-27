@@ -1,6 +1,7 @@
 """Read-only endpoints and the static app shell. Nothing here writes."""
 import hashlib
 import os
+import time
 from pathlib import Path
 
 from flask import Blueprint, jsonify, send_from_directory, request
@@ -11,7 +12,7 @@ import db
 import engine
 import hard_gates
 import probe
-import sample_data
+import scheduler
 
 STATIC = Path(__file__).parent / "static"
 SHELL_FILES = ("index.html", "app.css", "app.js", "sw.js", "manifest.json",
@@ -42,10 +43,21 @@ CARD_SQL = """SELECT t.ticket_id, t.selection, t.price_taken, t.market_id, m.spo
     COALESCE(t.event_start_utc, m.event_start_utc) AS event_start_utc,
     t.lock_hash, t.selection_source, m.venue, m.race_no, m.market_name,
     t.confidence, t.floor_price, t.stub, t.gates_failed, t.gates_pick,
-    t.gates_flags
-    FROM trial_ticket t JOIN market m ON m.market_id = t.market_id"""
+    t.gates_flags, q.fused_price AS price, q.fetched_at_utc
+    FROM trial_ticket t JOIN market m ON m.market_id = t.market_id
+    LEFT JOIN quote q ON q.ticket_id = t.ticket_id"""
 OPEN = """ WHERE NOT EXISTS (SELECT 1 FROM trial_result r
     WHERE r.ticket_id = t.ticket_id AND r.superseded_by IS NULL)"""
+
+
+def price_lines(conn, market_id):
+    """{runner: [price, ...]} oldest first, one point per fetch cycle."""
+    lines = {}
+    for runner, price in conn.execute(
+            "SELECT runner, price FROM quote_history WHERE market_id = ? ORDER BY fetched_at_utc",
+            (market_id,)).fetchall():
+        lines.setdefault(runner, []).append(price)
+    return lines
 
 
 def verify_chain(conn):
@@ -103,9 +115,22 @@ def shell_file(name):
     return response
 
 
-@views.get("/sample")
-def sample():
-    return jsonify(sample_data.SAMPLE)
+def _governor_due(conn, now_epoch):
+    """Whether engine.py's governor would allow a fetch now. Reads only."""
+    used, budget, last_reset, last_poll, hard_stop = conn.execute(
+        "SELECT daily_cycles_used, daily_budget, last_reset_date_utc, last_poll_epoch, hard_stop "
+        "FROM quote_governor WHERE id = 1").fetchone()
+    if last_reset != engine.today_utc():
+        used = 0
+    return not hard_stop and used < budget and (not last_poll or now_epoch - last_poll >= 1800)
+
+
+@views.get("/status")
+def status():
+    def query(conn):
+        return {"due": _governor_due(conn, time.time()),
+                "last_fetch_utc": conn.execute("SELECT MAX(fetched_at_utc) FROM quote").fetchone()[0]}
+    return jsonify(fetching=scheduler.fetching(), **_read(query))
 
 
 @views.get("/cards")
@@ -114,18 +139,31 @@ def cards():
         upcoming = conn.execute(
             "SELECT MIN(event_start_utc) FROM market WHERE event_start_utc > ?",
             (engine.now_utc(),)).fetchone()[0]
-        return {"cards": _rows(conn, CARD_SQL + OPEN + " ORDER BY COALESCE(t.event_start_utc, m.event_start_utc)"),
+        found = _rows(conn, CARD_SQL + OPEN + " ORDER BY COALESCE(t.event_start_utc, m.event_start_utc)")
+        now = engine.now_utc()
+        for row in found:  # price lines only for races still to run
+            ahead = (row["event_start_utc"] or "") > now
+            row["points"] = price_lines(conn, row["market_id"]).get(row["selection"], []) if ahead else []
+        return {"cards": found,
                 "next_meeting_utc": upcoming}
     return jsonify(_read(query))
 
 
 @views.get("/cards/<ticket_id>")
 def card(ticket_id):
-    rows = _read(lambda c: _rows(c, CARD_SQL + " WHERE t.ticket_id = ?", (ticket_id,)))
-    if not rows:
+    def query(conn):
+        rows = _rows(conn, CARD_SQL + " WHERE t.ticket_id = ?", (ticket_id,))
+        if not rows:
+            return None, []
+        lines = price_lines(conn, rows[0]["market_id"])
+        rows[0]["points"] = lines.get(rows[0]["selection"], [])
+        return rows[0], [{"name": name, "points": points}
+                         for name, points in sorted(lines.items(), key=lambda kv: kv[1][-1])]
+    found, runners = _read(query)
+    if not found:
         return jsonify(error="no such card"), 404
-    # fused_probability is null for a FAVOURITE; reads and gates are not stored.
-    return jsonify(card=rows[0], agent_reads=None, fused_probability=rows[0]["confidence"],
+    # fused_probability is null for a FAVOURITE; reads are not stored.
+    return jsonify(card=found, runners=runners, agent_reads=None, fused_probability=found["confidence"],
                    gates=None, closing_price=None)
 
 
