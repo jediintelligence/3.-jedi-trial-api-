@@ -9,8 +9,8 @@ import fusion
 import hard_gates
 
 NOW = datetime(2099, 1, 1, tzinfo=timezone.utc)
-PASSING = {"mode_ok": True, "agents": 3, "slope": 1.0, "psi": 0.05, "p": 0.4, "age": 0,
-           "vetoed": False, "skeptic_p": 0.38, "sport": "TB", "coverage": 1.0}
+PASSING = {"mode_ok": True, "agents": 5, "slope": 1.0, "psi": 0.05, "p": 0.4, "age": 0,
+           "vetoed": False, "skeptic_p": 0.38, "coverage": 1.0}
 
 
 def test_nine_gates_named_once():
@@ -20,14 +20,25 @@ def test_nine_gates_named_once():
 
 
 @pytest.mark.parametrize("name,change", [
-    ("mode", {"mode_ok": False}), ("quorum", {"agents": 2}), ("slope", {"slope": 1.3}),
+    ("mode", {"mode_ok": False}), ("quorum", {"agents": 3}), ("slope", {"slope": 1.3}),
     ("slope", {"slope": 0.7}), ("psi", {"psi": 0.21}), ("band", {"p": 0.09, "skeptic_p": 0.09}),
     ("band", {"p": 0.8, "skeptic_p": 0.8}), ("fresh", {"age": 1801}), ("veto", {"vetoed": True}),
-    ("skeptic", {"skeptic_p": 0.29}), ("skeptic", {"skeptic_p": None}),
-    ("coverage", {"coverage": 0.89}), ("coverage", {"sport": "AFL"}),
+    ("skeptic", {"skeptic_p": 0.29}),
+    ("coverage", {"coverage": 0.49}),
 ])
 def test_each_gate_blocks_alone(name, change):
     assert hard_gates.failed({**PASSING, **change}) == [name]
+
+
+def test_no_skeptic_fails_quorum_and_skeptic():
+    assert hard_gates.failed({**PASSING, "skeptic_p": None}) == ["quorum", "skeptic"]
+
+
+def test_ten_named_agents_and_five_vote_per_race():
+    assert len(agent_read.SPORT_AGENTS) == 6
+    for sport in ("TB", "HRN", "GRY"):
+        reads = agent_read.StubReader().read("1.1", sport, [1, 2], NOW)
+        assert tuple(reads.probs) == agent_read.agents_for(sport) and len(reads.probs) == 5
 
 
 def test_devig_only_on_complete_books_in_range():
@@ -57,8 +68,8 @@ class Fixed:
 
     def read(self, market_id, sport, ids, now):
         spread = {s: self.top if s == 1 else (1 - self.top) / (len(ids) - 1) for s in ids}
-        return agent_read.Reads({a: spread for a in agent_read.AGENTS}, spread, set(),
-                                1.0, 0.05, now, self.stub)
+        return agent_read.Reads({a: spread for a in agent_read.agents_for(sport)}, spread, set(),
+                                set(agent_read.FEATURES[sport]), 1.0, 0.05, now, self.stub)
 
 
 RUNNERS = [(1, "Outsider", 3.0), (2, "Favourite", 2.0), (3, "Third", 5.0)]
@@ -115,3 +126,20 @@ def test_old_database_is_widened(tmp_path, monkeypatch):
     db.init_db()
     sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'trial_ticket'").fetchone()[0]
     assert "'FUSION'" in sql and "old_source" not in sql
+
+
+def test_stub_mode_fires_only_when_switched_on(monkeypatch):
+    monkeypatch.setenv("JEDI_ALLOW_STUB", "1")
+    t = fetcher.choose("1.1", "TB", RUNNERS, Fixed(stub=True), NOW)
+    assert (t["source"], t["stub"]) == ("FUSION", 1)
+
+
+def test_stub_badge_header_and_gate_list(tmp_path, monkeypatch):
+    monkeypatch.setenv("JEDI_PHASE4_DB", str(tmp_path / "v.db"))
+    import app as server
+    db.init_db()
+    client = server.app.test_client()
+    monkeypatch.delenv("JEDI_ALLOW_STUB", raising=False)
+    assert "X-JEDI-Stub" not in client.get("/app.js").headers
+    monkeypatch.setenv("JEDI_ALLOW_STUB", "1")
+    assert client.get("/app.js").headers["X-JEDI-Stub"] == "1"

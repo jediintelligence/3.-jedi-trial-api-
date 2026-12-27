@@ -40,9 +40,10 @@ def init_db():
                             "WHERE old_source IS NOT NULL",
                             "ALTER TABLE trial_ticket DROP COLUMN old_source"):
                         conn.execute(statement)
-            for name in ("confidence", "floor_price"):
+            for name, kind in (("confidence", "REAL"), ("floor_price", "REAL"),
+                               ("stub", "INTEGER"), ("gates_failed", "TEXT")):
                 if name not in columns:
-                    conn.execute(f"ALTER TABLE trial_ticket ADD COLUMN {name} REAL")
+                    conn.execute(f"ALTER TABLE trial_ticket ADD COLUMN {name} {kind}")
             # Descriptive only: no hash or lock reads these.
             columns = [r[1] for r in conn.execute("PRAGMA table_info(market)")]
             for name in ("venue", "race_no", "market_name"):

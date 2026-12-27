@@ -18,6 +18,7 @@ import agent_read
 import db
 import engine
 import fusion
+import hard_gates
 
 LOGIN_URL = "https://identitysso.betfair.com.au/api/login"  # Australia / NZ login
 API = "https://api.betfair.com/exchange/betting/rest/v1.0/"
@@ -191,11 +192,12 @@ def choose(market_id, sport, runners, reader, now):
         names = {sid: name for sid, name, _ in runners}
         return {"selection": names[result["selection_id"]], "fused_price": result["price"],
                 "source": "FUSION", "confidence": result["confidence"],
-                "floor_price": result["floor_price"], "stake": result["stake"], "failed": []}
+                "floor_price": result["floor_price"], "stake": result["stake"], "failed": [],
+                "stub": int(result["stub"])}
     price, selection = min(priced)
     return {"selection": selection, "fused_price": price, "source": "FAVOURITE",
             "confidence": None, "floor_price": None, "stake": STAKE,
-            "failed": result["failed"] if result else ["no reads"]}
+            "failed": result["failed"] if result else ["no reads"], "stub": 0}
 
 
 def parse(payload, now, reader=None):
@@ -246,14 +248,16 @@ def store(conn, markets, tickets, now):
             # chain_seq is set only by lock_ticket, so a locked row is left alone.
             changed = conn.execute(
                 "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, "
-                "selection, stake, selection_source, confidence, floor_price) "
-                "VALUES (?, ?, 'MATCH', ?, ?, ?, ?, ?, ?) "
+                "selection, stake, selection_source, confidence, floor_price, stub, gates_failed) "
+                "VALUES (?, ?, 'MATCH', ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(ticket_id) DO UPDATE SET selection = excluded.selection, "
                 "selection_source = excluded.selection_source, stake = excluded.stake, "
-                "confidence = excluded.confidence, floor_price = excluded.floor_price "
+                "confidence = excluded.confidence, floor_price = excluded.floor_price, "
+                "stub = excluded.stub, gates_failed = excluded.gates_failed "
                 "WHERE trial_ticket.chain_seq IS NULL",
                 (t["ticket_id"], t["market_id"], OPERATOR, t["selection"], t.get("stake", STAKE),
-                 t["source"], t.get("confidence"), t.get("floor_price"))).rowcount
+                 t["source"], t.get("confidence"), t.get("floor_price"), t.get("stub", 0),
+                 ",".join(t["failed"]) if "failed" in t else None)).rowcount
             if changed:
                 written += 1
                 conn.execute("INSERT OR REPLACE INTO quote VALUES (?, ?, ?)",
@@ -295,8 +299,10 @@ def run(conn, client, now=None, now_epoch=None):
         for t in tickets:
             for gate_name in t["failed"]:
                 stopped[gate_name] = stopped.get(gate_name, 0) + 1
-        print(f"[quotes] STUB reads: {fired} FUSION, {len(tickets) - fired} FAVOURITE; "
-              f"stopped by {stopped}", flush=True)
+        only_mode = sum(1 for t in tickets if t["failed"] == ["mode"])
+        print(f"[quotes] STUB reads, stub mode {'on' if hard_gates.stub_allowed() else 'off'}: "
+              f"{fired} FUSION, {len(tickets) - fired} FAVOURITE; stopped by {stopped}; "
+              f"stopped by mode alone {only_mode}", flush=True)
         print(f"[quotes] venue and race stored for {named} of {len(markets)} markets", flush=True)
     except Exception as exc:
         return False, f"STORE_FAILED:{type(exc).__name__}"

@@ -3,12 +3,13 @@ import hashlib
 import os
 from pathlib import Path
 
-from flask import Blueprint, jsonify, send_from_directory
+from flask import Blueprint, jsonify, send_from_directory, request
 
 from operators import BY_ID
 
 import db
 import engine
+import hard_gates
 import probe
 
 STATIC = Path(__file__).parent / "static"
@@ -40,7 +41,7 @@ CARD_SQL = """SELECT t.ticket_id, t.selection, t.price_taken, t.market_id, m.spo
     t.market_type, t.operator_id, t.stake, t.lock_time_utc,
     COALESCE(t.event_start_utc, m.event_start_utc) AS event_start_utc,
     t.lock_hash, t.selection_source, m.venue, m.race_no, m.market_name,
-    t.confidence, t.floor_price
+    t.confidence, t.floor_price, t.stub, t.gates_failed
     FROM trial_ticket t JOIN market m ON m.market_id = t.market_id"""
 OPEN = """ WHERE NOT EXISTS (SELECT 1 FROM trial_result r
     WHERE r.ticket_id = t.ticket_id AND r.superseded_by IS NULL)"""
@@ -77,6 +78,14 @@ def verify_chain(conn):
     return {"status": status, "tickets_checked": len(locked),
             "results_checked": len(results), "failures": bad,
             "not_covered": "multi settlement hashes"}
+
+
+@views.after_app_request
+def stub_header(response):
+    """Tells the app to show its STUB badge."""
+    if request.path != "/health" and hard_gates.stub_allowed():
+        response.headers["X-JEDI-Stub"] = "1"
+    return response
 
 
 @views.get("/")
@@ -146,6 +155,8 @@ def self_test():
         constitution=_secret_text("CONSTITUTION_PATH"),
         playbook_hash=hashlib.sha256(playbook.encode()).hexdigest() if playbook else None,
         chain=_read(verify_chain),
+        gates=[name for name, _ in hard_gates.GATES],
+        stub_mode=hard_gates.stub_allowed(),
         gate={"status": "NOT RECORDED",
               "note": "gate.py runs outside the server; no result is stored here"})
 

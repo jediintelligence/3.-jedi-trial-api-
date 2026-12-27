@@ -1,11 +1,11 @@
 """Blend the agents' reads with the market and decide whether to back the result."""
 import math
-import os
 
+import agent_read
 import hard_gates
 
 OVERROUND = (1.00, 1.30)
-BETA = 0.5             # PROVISIONAL: weight on the market when its book is usable
+BETA = 0.25            # weight on the market when its book is usable
 KELLY_FRACTION = 0.25  # PROVISIONAL staking: quarter Kelly,
 MAX_STAKE = 1.0        # PROVISIONAL: never above this percent of bank
 
@@ -52,18 +52,17 @@ def fuse(sport, prices, reads, now):
         return None
     pick = ranked[0]
     p, price = fused[pick], prices[pick]
-    others = [v for s, v in fused.items() if s != pick]
-    covered = sum(1 for s in prices if sum(s in r for r in seen.values()) >= hard_gates.QUORUM)
+    wanted = agent_read.FEATURES.get(sport, ())
     failed = hard_gates.failed({
-        "mode_ok": not reads.stub or os.getenv("JEDI_ALLOW_STUB") == "1",
+        "mode_ok": not reads.stub or hard_gates.stub_allowed(),
         "agents": sum(pick in r for r in seen.values()),
         "slope": reads.slope, "psi": reads.psi, "p": p,
         "age": (now - reads.as_of).total_seconds(),
         "vetoed": pick in reads.vetoed,
         "skeptic_p": reads.skeptic.get(pick),
-        "sport": sport, "coverage": covered / len(prices),
+        "coverage": len(reads.features & set(wanted)) / len(wanted) if wanted else 0.0,
     })
-    if not others or p < separation_needed(len(prices)) * max(others):
+    if p / (1 / len(prices)) < separation_needed(len(prices)):
         failed.append("separation")
     floor = math.ceil(100 / p) / 100  # break-even price for this probability
     kelly = (p * price - 1) / (price - 1)
@@ -71,4 +70,4 @@ def fuse(sport, prices, reads, now):
     if price < floor or stake <= 0:
         failed.append("floor")
     return {"selection_id": pick, "price": price, "confidence": round(p, 4),
-            "floor_price": floor, "stake": stake, "failed": failed, "fired": not failed}
+            "floor_price": floor, "stake": stake, "failed": failed, "fired": not failed, "stub": reads.stub}

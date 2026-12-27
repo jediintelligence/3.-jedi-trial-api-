@@ -22,7 +22,7 @@ function glyph(name) {
 const title = text => el('h1', '', text);
 const row = (label, value) => el('div', 'row', el('span', 'muted', label), el('span', '', value));
 const TONES = {VERIFIED: 'pass', OK: 'pass', WIN: 'pass', CONFIRMED: 'pass', BROKEN: 'fail', DEAD: 'fail',
-  LOSS: 'fail', UNVERIFIED: 'warn', UNCONFIRMED: 'warn', UNSETTLED: 'warn', 'NOT RUN': 'warn', 'NOT RECORDED': 'warn'};
+  LOSS: 'fail', UNVERIFIED: 'warn', UNCONFIRMED: 'warn', UNSETTLED: 'warn', 'NOT RUN': 'warn', PASS: 'pass', FAIL: 'fail', 'NO REAL DATA': 'warn', 'NOT RECORDED': 'warn'};
 const pill = word => el('span', 'pill ' + (TONES[word] || ''), word);
 const note = text => el('p', 'muted', text);
 function external(href, label) {
@@ -49,6 +49,7 @@ const token = () => { try { return localStorage.getItem('token') || ''; } catch 
 
 async function api(path) {
   const res = await fetch(path, {headers: {Authorization: 'Bearer ' + token()}});
+  document.getElementById('stub').hidden = res.headers.get('X-JEDI-Stub') !== '1';
   if (res.status === 401) throw new Error('Token missing, wrong or expired. Add one in Profile.');
   if (!res.ok) throw new Error('Request failed (' + res.status + ')');
   return res.json();
@@ -70,8 +71,8 @@ function openOperator(o) {
   return a;
 }
 const SPORTS = {TB: 'Horse', HRN: 'Harness', GRY: 'Greyhound'};
-const GATE_NAMES = ['Sample Size', 'Wilson Interval', 'Price vs Floor', 'Price Movement', 'Market Liquidity',
-  'Conditions', 'Operator Price Available', 'Anomaly Detection', 'Falsifier Clear'];
+const GATE_LABELS = {mode: 'Mode', quorum: 'Quorum', slope: 'Slope', psi: 'PSI', band: 'Band', fresh: 'Fresh',
+  veto: 'Veto', skeptic: 'Skeptic', coverage: 'Coverage'};
 const getCard = async id => (await api('/cards/' + encodeURIComponent(id))).card;
 const raceName = c => c.venue ? c.venue + (c.race_no ? ' \u2013 Race ' + c.race_no : '') : SPORTS[c.sport] || c.sport;
 const distance = c => (c.market_name || '').replace(/^R\d+\s+/, '');
@@ -243,7 +244,7 @@ const screens = {
         box(el('h3', '', 'Price model'), row('Locked', price(c.price_taken)), row('Floor', none), row('Stake', 'Not set'))),
       panel('card', 'Model metrics', grid('three', stat('Gates passed', 'Not run'), stat('Sample size', none), stat('Wilson interval', none))),
       panel('self-test', 'Signal table', row('Momentum shift', none), row('Price value', none), row('Anomaly Detection', none),
-        el('p', 'muted small', '0 to 24 Normal, 25 to 49 Watch, 50 to 74 Elevated, 75 to 100 Extreme. Gate 8 fails at 75 or above.'),
+        el('p', 'muted small', '0 to 24 Normal, 25 to 49 Watch, 50 to 74 Elevated, 75 to 100 Extreme.'),
         el('p', 'muted small', 'Anomaly Detection measures unusual price, volume, and conditions movement against model expectation. 0 is normal, 100 is extreme. It is not a probability.')),
       button('Back to Card Detail', back)];
   },
@@ -269,9 +270,14 @@ const screens = {
   },
   async gates(id) {
     const [d, c] = await Promise.all([api('/self-test'), id ? getCard(id) : null]);
-    return [masthead('Evidence Gates', c ? raceName(c) + ' \u2022 ' + c.selection : 'Total: not run (9 gates)'),
-      box(...GATE_NAMES.map((n, i) => el('div', 'item', el('span', 'icon', el('span', 'value', String(i + 1))),
-        el('div', '', el('strong', '', n)), el('span', 'pill warn', 'NOT RUN')))),
+    // Results exist only for a card. Stub results are shown only in stub mode, under the badge.
+    const failed = c && c.gates_failed !== null ? c.gates_failed.split(',') : null;
+    const state = n => !failed ? 'NOT RUN' : d.stub_mode ? (failed.includes(n) ? 'FAIL' : 'PASS')
+      : n === 'mode' ? 'FAIL' : 'NO REAL DATA';
+    const passed = failed && d.stub_mode ? d.gates.filter(n => !failed.includes(n)).length : null;
+    return [masthead('Evidence Gates', c ? raceName(c) + ' \u2022 ' + c.selection + (passed === null ? '' : ' \u2022 ' + passed + ' of 9 passed (STUB)') : 'Nine hard gates'),
+      box(...d.gates.map((n, i) => el('div', 'item', el('span', 'icon', el('span', 'value', String(i + 1))),
+        el('div', '', el('strong', '', GATE_LABELS[n] || n)), pill(state(n))))),
       c ? button('Back to Card Detail', '#card/' + encodeURIComponent(id)) : null,
       chainBlock(d.chain),
       panel('evidence', 'Constitution', d.constitution ? el('pre', '', d.constitution) : el('p', 'muted', 'Not loaded on this server.'),
