@@ -1,0 +1,20 @@
+name: Fly Sydney probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      APP: jedi-probe-syd
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Create the app if it is not there
+        run: flyctl status -a "$APP" || flyctl apps create "$APP" --machines
+      - name: Run one machine in Sydney
+        run: flyctl machine run . --dockerfile fly/Dockerfile -a "$APP" --region syd --rm
+      - name: Show the result
+        run: |
+          sleep 45
+          flyctl logs -a "$APP" --no-tail | tee out.txt
+          grep -q "probe listEventTypes" out.txt
