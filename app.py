@@ -81,6 +81,12 @@ def security_headers(response):
     return response
 
 
+@app.post("/fetch-now")
+def fetch_now():
+    """Token-authed (require_token). The governor can still refuse."""
+    return jsonify(scheduler.fetch_now())
+
+
 @app.get("/health")
 def health():
     return jsonify(status="ok")

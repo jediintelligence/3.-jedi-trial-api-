@@ -351,6 +351,9 @@ def store(conn, markets, tickets, now):
     return written
 
 
+last_governor = None  # the governor's answer to the latest run(), as given
+
+
 def run(conn, client, now=None, now_epoch=None):
     """Return (ok, message). One governor cycle covers every Betfair request."""
     now = now or datetime.now(timezone.utc)
@@ -375,7 +378,8 @@ def run(conn, client, now=None, now_epoch=None):
             raise RuntimeError(type(exc).__name__) from None
         return 200
 
-    state = engine.check_governor_and_poll(conn, fetch, now_epoch=now_epoch)
+    global last_governor
+    state = last_governor = engine.check_governor_and_poll(conn, fetch, now_epoch=now_epoch)
     if state != "OK":
         return False, state
     try:

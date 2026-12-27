@@ -24,13 +24,16 @@ class Scheduler:
     def __init__(self):
         self.client, self.stopped, self.last = None, False, None
         self.monitor = monitor.Monitor()
+        self.governor = None
 
     def tick(self):
         """Run at most one fetch. A run still in progress is not stacked."""
         if not _busy.acquire(blocking=False):
             return "SKIP:BUSY"
+        self.governor = fetcher.last_governor = None
         try:
             message = self._run()
+            self.governor = fetcher.last_governor
         except Exception as exc:
             message = f"RED {type(exc).__name__}"  # messages could echo secrets
         finally:
@@ -68,8 +71,18 @@ class Scheduler:
         return f"{'PASS' if ok else 'RED'} {message}" if not message.startswith("SKIP") else message
 
 
+# One per process, shared by the loop and /fetch-now, so a refused login stops both.
+_scheduler = Scheduler()
+
+
+def fetch_now():
+    """Ask the governor now. It alone decides; spacing and budget still apply."""
+    result = _scheduler.tick()
+    return {"governor": _scheduler.governor, "result": result}
+
+
 def _loop():
-    scheduler, pause = Scheduler(), threading.Event()
+    scheduler, pause = _scheduler, threading.Event()
     if os.getenv("ALERT_TEST"):
         scheduler.monitor.test()
     while True:
