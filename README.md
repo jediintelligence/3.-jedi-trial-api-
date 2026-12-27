@@ -48,3 +48,9 @@ not recorded. "Fused price" is the midpoint of best back and lay (one source).
 
 `python3 probe.py` checks once whether Betfair answers this host. It does not run by itself.
 `GET /probe` (token required) runs the same check on the server.
+
+## Betfair relay
+The fetcher calls Betfair through `supabase/functions/betfair-relay` (Sydney),
+because Betfair refuses Render's address. Set the same random value (32+
+characters) as `RELAY_SECRET` on Render and on Supabase. `BETFAIR_ROUTE=direct`
+skips the relay. `/probe` answers only when `PROBE_ENABLED=1`.

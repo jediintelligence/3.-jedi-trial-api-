@@ -3,6 +3,7 @@
 Uses a placeholder app key and junk credentials, and names itself honestly.
 """
 import json
+import os
 import re
 import urllib.error
 import urllib.request
@@ -26,6 +27,20 @@ def _requests():
     }
 
 
+def _relay_request():
+    """listEventTypes through the Sydney relay, to tell relay faults from Betfair ones."""
+    url, head = fetcher.relayed(fetcher.API + "listEventTypes/",
+                                _requests()["listEventTypes"].headers)
+    return urllib.request.Request(url, method="GET", headers=head)
+
+
+def all_requests():
+    found = _requests()
+    if os.getenv("RELAY_SECRET"):
+        found["relay_listEventTypes"] = _relay_request()
+    return found
+
+
 def check(req, opener=urllib.request.urlopen):
     """JSON with an answer in it is REACHABLE; a web page or no reply is BLOCKED."""
     try:
@@ -44,13 +59,15 @@ def check(req, opener=urllib.request.urlopen):
         words = " ".join((title.group(1) if title else text).split())[:80]
         cloudflare = " cloudflare" if "cloudflare" in text.lower() else ""
         return f"BLOCKED status={status} body={kind}{cloudflare} says={words!r}"
+    if isinstance(answer, dict) and "relay_error" in answer:
+        return f"RELAY_REFUSED status={status} reason={answer['relay_error']!r}"
     found = json.dumps(answer)
     codes = re.findall(r'"(?:error|errorCode|faultstring)": "([A-Za-z0-9_-]+)"', found)
     return f"REACHABLE status={status} body=JSON error={','.join(codes) or 'none'}"
 
 
 def main():
-    for name, req in _requests().items():
+    for name, req in all_requests().items():
         print(f"probe {name}: {check(req)}", flush=True)
 
 

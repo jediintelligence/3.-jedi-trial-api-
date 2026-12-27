@@ -20,6 +20,10 @@ import engine
 LOGIN_URL = "https://identitysso.betfair.com.au/api/login"  # Australia / NZ login
 API = "https://api.betfair.com/exchange/betting/rest/v1.0/"
 ENV = ("BETFAIR_APP_KEY", "BETFAIR_USER", "BETFAIR_PASS")
+# Betfair refuses Render's address, so calls go through a relay in Sydney.
+# BETFAIR_ROUTE=direct bypasses it, to diagnose a failed relay.
+RELAY_URL = "https://cmylrvaimjumxpkqhshy.supabase.co/functions/v1/betfair-relay"
+RELAY_REGION = "ap-southeast-2"
 SESSION_MAX_AGE = 4 * 3600
 UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"  # engine.py compares start times as strings
 
@@ -55,8 +59,50 @@ def _http(url, headers, data):
         raise FetchError("TRANSPORT", 0) from None
 
 
+def direct():
+    return os.getenv("BETFAIR_ROUTE") == "direct"
+
+
+def missing_env():
+    names = ENV if direct() else (*ENV, "RELAY_SECRET")
+    return [name for name in names if not os.getenv(name)]
+
+
+def relayed(url, headers):
+    """The same request, addressed to the relay."""
+    path = urllib.parse.urlsplit(url).path
+    return RELAY_URL + path, {**headers, "x-relay-secret": os.getenv("RELAY_SECRET", ""),
+                              "x-region": RELAY_REGION}
+
+
+def _send(url, headers, data):
+    if direct():
+        return _http(url, headers, data)
+    url, headers = relayed(url, headers)
+    req = urllib.request.Request(url, data=data, headers=headers)
+    try:
+        try:
+            reply = urllib.request.urlopen(req, timeout=30)
+        except urllib.error.HTTPError as exc:
+            reply = exc
+        with reply:
+            status, body = reply.getcode(), reply.read()
+            # Only a reply Betfair itself sent carries this header.
+            upstream = reply.headers.get("x-relay-upstream")
+    except Exception:
+        raise FetchError("TRANSPORT", 0) from None
+    if not upstream:
+        raise FetchError("RELAY_REFUSED", status)
+    try:
+        return status, json.loads(body)
+    except ValueError:
+        if status == 200:
+            raise FetchError("BAD_RESPONSE") from None
+        return status, None
+
+
 class Betfair:
-    def __init__(self, app_key, user, password, http=_http):
+    def __init__(self, app_key, user, password, http=_send):
         self._key, self._user, self._password, self._http = app_key, user, password, http
         self._token, self._issued = None, 0.0
 
@@ -230,7 +276,7 @@ def record(path, client, now=None):
 
 
 def main(argv=()):
-    missing = [name for name in ENV if not os.getenv(name)]
+    missing = missing_env()
     if missing:
         print(f"RED   quote fetch (missing env: {', '.join(missing)})")
         return 1

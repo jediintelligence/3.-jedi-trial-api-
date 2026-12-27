@@ -13,6 +13,9 @@ services:
     healthCheckPath: /health
     autoDeploy: true
     envVars:
+      # Same value as the RELAY_SECRET secret on the Supabase relay.
+      - key: RELAY_SECRET
+        sync: false
       - key: ODDS_API_KEY
         sync: false
       # Fallback only: code reads RENDER_EXTERNAL_URL (set by Render) first.

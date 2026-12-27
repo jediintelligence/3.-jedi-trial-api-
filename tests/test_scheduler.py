@@ -23,7 +23,7 @@ def test_slow_run_does_not_stack():
 
 
 def test_refused_login_stops_retrying(monkeypatch):
-    for name in fetcher.ENV:
+    for name in (*fetcher.ENV, "RELAY_SECRET"):
         monkeypatch.setenv(name, "x")
     calls = []
     monkeypatch.setattr(fetcher, "run", lambda conn, client: calls.append(1) or

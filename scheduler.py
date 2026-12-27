@@ -41,7 +41,7 @@ class Scheduler:
     def _run(self):
         if self.stopped:
             return "RED login failed; fetching stopped until restart"
-        missing = [n for n in fetcher.ENV if not os.getenv(n)]
+        missing = fetcher.missing_env()
         if missing:
             return f"RED missing env: {', '.join(missing)}"
         self.client = self.client or fetcher.Betfair(*(os.environ[n] for n in fetcher.ENV))
