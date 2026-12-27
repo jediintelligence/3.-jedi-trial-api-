@@ -47,3 +47,4 @@ market replies (no key, password or session token) to replace the fixture. The t
 not recorded. "Fused price" is the midpoint of best back and lay (one source).
 
 `python3 probe.py` checks once whether Betfair answers this host. It does not run by itself.
+`GET /probe` (token required) runs the same check on the server.

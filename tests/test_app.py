@@ -90,3 +90,11 @@ def test_operators_and_index_seeded():
     assert conn.execute("SELECT COUNT(*) FROM operator_market_type").fetchone() == (13,)
     assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_trial_result_ticket_id'").fetchone()
     conn.close()
+
+
+def test_probe_needs_a_token(client, monkeypatch):
+    import probe
+    monkeypatch.setattr(probe, "check", lambda req: "BLOCKED status=403 body=HTML")
+    assert client.get("/probe").status_code == 401
+    r = client.get("/probe", headers={"Authorization": "Bearer unit-one"})
+    assert set(r.get_json()["results"]) == {"login", "listEventTypes"}

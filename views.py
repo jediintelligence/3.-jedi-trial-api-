@@ -9,6 +9,7 @@ from operators import BY_ID
 
 import db
 import engine
+import probe
 
 STATIC = Path(__file__).parent / "static"
 SHELL_FILES = ("index.html", "app.css", "app.js", "sw.js", "manifest.json",
@@ -159,3 +160,9 @@ def operators():
 @views.get("/version")
 def version():
     return jsonify(commit=os.getenv("RENDER_GIT_COMMIT", "local")[:7], mode="read-only shell")
+
+
+@views.get("/probe")
+def probe_betfair():
+    """Token-authed (app.before_request). Runs both reachability checks now."""
+    return jsonify(results={name: probe.check(req) for name, req in probe._requests().items()})
