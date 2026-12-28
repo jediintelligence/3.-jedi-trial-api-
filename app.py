@@ -26,6 +26,7 @@ scheduler.start()
 TOKEN_LIFETIME = timedelta(hours=24)
 CLOCK_SKEW = timedelta(minutes=5)
 RATE_LIMIT, RATE_WINDOW = 60, 60.0
+MEMBER_RATE_LIMIT = 300  # one screen asks several things and checks every 15 seconds
 
 # Per token name, in memory: only correct with a single worker process.
 _hits = defaultdict(deque)
@@ -59,13 +60,13 @@ def _pair_name(token):
     return None
 
 
-def _rate_limited(name):
+def _rate_limited(name, limit=RATE_LIMIT):
     now = time.monotonic()
     with _lock:
         hits = _hits[name]
         while hits and now - hits[0] >= RATE_WINDOW:
             hits.popleft()
-        if len(hits) >= RATE_LIMIT:
+        if len(hits) >= limit:
             return True
         hits.append(now)
         return False
@@ -100,7 +101,7 @@ def require_token():
     name, member, may_write = _caller()
     if name is None:
         return jsonify(error="unauthorised"), 401
-    if _rate_limited(name):
+    if _rate_limited(name, MEMBER_RATE_LIMIT if member else RATE_LIMIT):
         return jsonify(error="rate limit exceeded"), 429
     if request.method == "POST" and not may_write:
         return jsonify(error="this member is not approved to record results"), 403
