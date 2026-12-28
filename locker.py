@@ -14,7 +14,7 @@ from backend import racing_authorities
 LOCK_LEAD_SECONDS = 35 * 60
 MAX_QUOTE_AGE_SECONDS = 35 * 60  # an older price is not one that could be taken
 # Twelve fetches a day: three at set Perth times, six tapped locks, three CLV samples.
-SLOTS = ("09:00", "13:00", "17:30")
+SLOTS = ("09:00", "17:30")
 SLOT_GRACE_SECONDS = 20 * 60
 PERTH = timezone(timedelta(hours=8))
 UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -88,7 +88,10 @@ def lock_due(conn, now=None):
             print(f"[lock] {ticket_id} not locked: {exc}", flush=True)
             continue
         lead = datetime.strptime(start, UTC_FORMAT).replace(tzinfo=timezone.utc) - now
-        print(f"[lock] {ticket_id} locked at {price:.2f}, {int(lead.total_seconds() // 60)} min before jump", flush=True)
+        from backend import ondemand  # it imports this module
+        print(f"[lock] {ticket_id} locked at {price:.2f} on a quote {int(age.total_seconds() // 60)} min old, "
+              f"{int(lead.total_seconds() // 60)} min before jump; {ondemand.counter(conn, now)}", flush=True)
+        conn.commit()
         locked.append(ticket_id)
     return locked
 

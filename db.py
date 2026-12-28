@@ -102,6 +102,7 @@ def init_db():
                 racing_authorities.seed(conn)
                 from fetcher import WA_VENUES  # fetcher imports this module
                 racing_authorities.backfill(conn, WA_VENUES)
+                conn.execute("UPDATE quote_governor SET daily_budget = ?", (markets.CYCLES_A_DAY,))
             report(conn)
             return
         engine.apply_migrations(conn)
@@ -173,7 +174,7 @@ def init_db():
             store.create(conn)
             from fetcher import WA_VENUES  # fetcher imports this module
             racing_authorities.backfill(conn, WA_VENUES)
-            conn.execute("UPDATE quote_governor SET daily_budget = 12")
+            conn.execute("UPDATE quote_governor SET daily_budget = ?", (markets.CYCLES_A_DAY,))
         report(conn)
     finally:
         conn.close()

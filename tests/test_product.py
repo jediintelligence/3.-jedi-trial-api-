@@ -260,7 +260,7 @@ def test_a_tapped_lock_fetches_inside_the_spacing_and_counts():
     conn.close()
     assert api.calls == 3 and done["price_taken"] == 1.45 and done["chain_seq"] == 1
     row = store.run(lambda c: c.execute("SELECT daily_cycles_used, last_poll_epoch FROM quote_governor").fetchone())
-    assert row == (2, stamp)  # counted, and the next set cycle is not pushed back
+    assert row == (1, stamp)  # not a cycle, and the next set cycle is not pushed back
 
 
 def test_three_failures_report_no_price_and_lock_nothing():
@@ -582,7 +582,8 @@ def test_unpriced_markets_are_listed_and_only_board_markets_are_priced_to_the_bu
     assert fetcher.price(conn, Client(), NOW + timedelta(hours=2, minutes=40)) == "waiting for the nearest jump"
     near = NOW + timedelta(hours=2, minutes=50)  # 10 minutes before the first matches
     assert "racing tickets" in fetcher.price(conn, Client(), near)
-    assert conn.execute("SELECT daily_cycles_used, credits_remaining FROM quote_governor").fetchone() == (1, 499)
+    assert conn.execute("SELECT daily_cycles_used, credits_remaining FROM quote_governor").fetchone() == (0, 499)
+    assert conn.execute("SELECT COUNT(*) FROM fetch_log WHERE kind = 'price'").fetchone() == (1,)
     assert fetcher.price(conn, Client(), near + timedelta(minutes=5)) == "too soon after the last price pull"
     fresh = [r for r in boards.build(conn, "today", near, 0.05)["singles"] if r["price"]]
     assert fresh and all(r["actionable"] for r in fresh)
@@ -591,4 +592,19 @@ def test_unpriced_markets_are_listed_and_only_board_markets_are_priced_to_the_bu
     monkeypatch.setattr(markets, "PRICE_PULL_GAP_MINUTES", 0)
     monkeypatch.setattr(markets, "PRICE_PULLS_A_DAY", 1)
     assert fetcher.price(conn, Client(), near + timedelta(minutes=5)) == "today's price pulls are used"
+    conn.close()
+
+
+def test_spent_cycles_do_not_block_a_pull_and_the_counter_names_each_skip(monkeypatch):
+    load()
+    store.run(lambda c: c.execute("UPDATE quote_governor SET daily_budget = 2, daily_cycles_used = 2, "
+                                  "last_reset_date_utc = ?", (engine.today_utc(),)))
+    conn = db.connect()
+    now = datetime.now(timezone.utc)
+    done = ondemand.lock(conn, "BF-2.1", api=Tapped(), now=now)
+    assert done["chain_seq"] == 1
+    line = ondemand.counter(conn, now)
+    assert "pulls 2 of 7 (2 succeeded, 0 failed), cycles 2 of 2, CLV 0 of 3" in line
+    fetcher._skip(conn, now + timedelta(seconds=1), "nothing inside the window")
+    assert "checks skipped 1 (nothing inside the window 1)" in ondemand.counter(conn, now)
     conn.close()

@@ -546,14 +546,11 @@ def _wanted(conn, now):
 def _spend(conn, now):
     """Count one price pull in the governor, or say why there is none."""
     from backend import ondemand  # it imports this module
-    used, budget, last_reset, credits, hard = conn.execute(
-        "SELECT daily_cycles_used, daily_budget, last_reset_date_utc, credits_remaining, hard_stop "
-        "FROM quote_governor WHERE id = 1").fetchone()
-    if hard or credits <= 100 or (last_reset == engine.today_utc() and used >= budget):
-        return "the governor's limit is reached"
+    credits, hard = conn.execute("SELECT credits_remaining, hard_stop FROM quote_governor WHERE id = 1").fetchone()
+    if hard or credits <= 100:
+        return "this month's fetch limit is reached"
     day = now.astimezone(boards.PERTH).strftime("%Y-%m-%d")
-    today = conn.execute("SELECT COUNT(*) FROM fetch_log WHERE kind = 'price' AND day_awst = ?", (day,)).fetchone()[0]
-    if today >= markets_config.PRICE_PULLS_A_DAY:
+    if ondemand.pulls_used(conn, day) >= markets_config.PRICE_PULLS_A_DAY:
         return "today's price pulls are used"
     last = conn.execute("SELECT MAX(at_epoch) FROM fetch_log WHERE kind = 'price'").fetchone()[0]
     if last and now.timestamp() - last < markets_config.PRICE_PULL_GAP_MINUTES * 60:
@@ -561,6 +558,25 @@ def _spend(conn, now):
     with conn:
         ondemand._count(conn, now, "price")
     return None
+
+
+def _tally(conn, now, kind, later=0.0):
+    """Note a skipped or failed pull in the fetch log."""
+    with conn:
+        conn.execute("INSERT OR IGNORE INTO fetch_log (at_epoch, day_awst, kind) VALUES (?,?,?)",
+                     (now.timestamp() + later, now.astimezone(boards.PERTH).strftime("%Y-%m-%d"), kind))
+
+
+def _report_pulls(conn, now):
+    from backend import ondemand
+    print(f"[pulls] {ondemand.counter(conn, now)}", flush=True)
+    conn.commit()
+
+
+def _skip(conn, now, why):
+    _tally(conn, now, f"skip:{why}")
+    _report_pulls(conn, now)
+    return why
 
 
 def price(conn, client, now=None):
@@ -582,27 +598,36 @@ def price(conn, client, now=None):
                    key=lambda i: (starts[i], i))[:markets_config.PRICE_PULL_CAP]
     due = {i: due[i] for i in order}
     if not due:
-        return "nothing inside the window"
+        return _skip(conn, now, "nothing inside the window")
     lead = now + timedelta(minutes=markets_config.PULL_LEAD_MINUTES)
     if starts[order[0]] > lead.strftime(UTC_FORMAT):
-        return "waiting for the nearest jump"
+        return _skip(conn, now, "waiting for the nearest jump")
     refused = _spend(conn, now)
     if refused:
-        print(f"[quotes] no price pull: {refused}", flush=True)
-        return refused
+        return _skip(conn, now, refused)
     checks, written = [], 0
     racing = [i for i, sport in due.items() if sport in RACING]
+    failed = False
     if racing:
-        written = _price_racing(conn, client, now, racing, checks)
+        try:
+            written = _price_racing(conn, client, now, racing, checks)
+        except Exception:
+            _tally(conn, now, "price_failed", 0.001)
+            _report_pulls(conn, now)
+            raise
     others = {i: sport for i, sport in due.items() if sport not in RACING}
     if others:
         try:
             catalogue, books = sports.due(client, others)
             sports.store(conn, catalogue, books, now, checks)
         except Exception as exc:
+            failed = not racing
             print(f"[sports] FAILED ({type(exc).__name__})", flush=True)
+    if failed:
+        _tally(conn, now, "price_failed", 0.001)
     report_checks(checks)
     report_boards(conn, now)
+    _report_pulls(conn, now)
     print(f"[quotes] PRICES TOOK {time.monotonic() - began:.0f} s for {len(due)} markets", flush=True)
     return f"{len(due)} priced, {written} racing tickets written"
 

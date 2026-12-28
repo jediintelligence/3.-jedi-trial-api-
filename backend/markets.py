@@ -38,9 +38,11 @@ def even_line(prices):
 
 # Prices are pulled per market once it is this close to its start, and again this often.
 PRICE_WINDOW_MINUTES, PRICE_EVERY_MINUTES = 30, 5  # how close to start; how often it is checked
-# A price pull is one fetch against the governor's 12 a day. Three go on the set
-# cycles, six on price pulls, and three are left for tapped locks and closing prices.
-PRICE_PULLS_A_DAY, PRICE_PULL_GAP_MINUTES, PRICE_PULL_CAP = 6, 120, 8
+# Twelve fetches a day, each kind with its own counter so none can block another:
+# two set cycles (the governor's count), seven price pulls (tapped locks draw on
+# these) and three closing prices.
+CYCLES_A_DAY = 2
+PRICE_PULLS_A_DAY, PRICE_PULL_GAP_MINUTES, PRICE_PULL_CAP = 7, 120, 8
 PULL_LEAD_MINUTES = 15     # a pull waits until the nearest jump is this close, leaving time to lock
 STALE_AFTER_MINUTES = 30   # an older price is shown as STALE and cannot be acted on
 FUTURES_CAP = 20           # priced once a cycle, nearest to resolution first

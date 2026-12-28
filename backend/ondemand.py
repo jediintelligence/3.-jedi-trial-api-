@@ -59,25 +59,45 @@ def _ticket(conn, ticket_id, now):
 
 
 def _budget(conn, now):
-    """Six on demand a day, inside the day's twelve and the month's credits."""
-    used, budget, last_reset, credits, hard = conn.execute(
-        "SELECT daily_cycles_used, daily_budget, last_reset_date_utc, credits_remaining, hard_stop "
-        "FROM quote_governor WHERE id = 1").fetchone()
+    """A tap draws on the day's price pulls, inside the month's credits. Set cycles never count."""
+    credits, hard = conn.execute("SELECT credits_remaining, hard_stop FROM quote_governor WHERE id = 1").fetchone()
     day = now.astimezone(locker.PERTH).strftime("%Y-%m-%d")
     tapped = conn.execute("SELECT COUNT(*) FROM fetch_log WHERE day_awst = ? AND kind = 'ondemand'",
                           (day,)).fetchone()[0]
     if tapped >= PER_DAY:
         raise NoPrice("No price: all six lock fetches for today are used.")
-    if hard or credits <= 100 or (last_reset == engine.today_utc() and used >= budget):
-        raise NoPrice("No price: today's fetch budget is used up.")
+    if hard or credits <= 100:
+        raise NoPrice("No price: this month's fetch limit is reached.")
+    if pulls_used(conn, day) >= markets.PRICE_PULLS_A_DAY:
+        raise NoPrice("No price: today's price pulls are used.")
+
+
+def pulls_used(conn, day):
+    """Price pulls spent on a Perth day, automatic and tapped."""
+    return conn.execute("SELECT COUNT(*) FROM fetch_log WHERE day_awst = ? AND kind IN ('price','ondemand')",
+                        (day,)).fetchone()[0]
+
+
+def counter(conn, now):
+    """One line: what each daily allowance has used, and why checks did not pull."""
+    day = now.astimezone(locker.PERTH).strftime("%Y-%m-%d")
+    kinds = dict(conn.execute("SELECT kind, COUNT(*) FROM fetch_log WHERE day_awst = ? GROUP BY kind",
+                              (day,)).fetchall())
+    used = kinds.get("price", 0) + kinds.get("ondemand", 0)
+    failed = kinds.get("price_failed", 0)
+    cycles, last_reset = conn.execute(
+        "SELECT daily_cycles_used, last_reset_date_utc FROM quote_governor WHERE id = 1").fetchone()
+    skipped = sorted((k[5:], n) for k, n in kinds.items() if k.startswith("skip:"))
+    return (f"{day}: pulls {used} of {markets.PRICE_PULLS_A_DAY} ({used - failed} succeeded, {failed} failed), "
+            f"cycles {cycles if last_reset == engine.today_utc() else 0} of {markets.CYCLES_A_DAY}, "
+            f"CLV {kinds.get('clv', 0)} of 3; checks skipped {sum(n for _, n in skipped)}"
+            + (" (" + ", ".join(f"{why} {n}" for why, n in skipped) + ")" if skipped else ""))
 
 
 def _count(conn, now, kind="ondemand"):
-    """One fetch spent. last_poll_epoch is left alone, so set cycles are not pushed back."""
-    today = engine.today_utc()
-    conn.execute("UPDATE quote_governor SET daily_cycles_used = CASE WHEN last_reset_date_utc = ? THEN "
-                 "daily_cycles_used + 1 ELSE 1 END, last_reset_date_utc = ?, credits_remaining = "
-                 "credits_remaining - 1 WHERE id = 1", (today, today))
+    """One fetch spent from the month's credits and logged under its own kind. The
+    cycle count and last_poll_epoch are the governor's, and are left alone."""
+    conn.execute("UPDATE quote_governor SET credits_remaining = credits_remaining - 1 WHERE id = 1")
     locker.log_fetch(conn, kind, now)
 
 
@@ -135,4 +155,5 @@ def lock(conn, ticket_id, api=None, now=None):
         if failed:
             raise ValueError(f"the new price fails {', '.join(failed)}, so nothing was locked")
     done = engine.lock_ticket(conn, ticket_id, price)
+    print(f"[lock] {ticket_id} quoted fresh at {price:.2f} and locked on a tap; {counter(conn, now)}", flush=True)
     return {**done, "price_taken": price}

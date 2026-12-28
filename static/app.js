@@ -602,7 +602,7 @@ async function boardsScreen() {
   const why = {singles: 'No open market in this window yet.', multis: 'No multi yet. It needs a pick that passed every gate, and one other sport.',
     best: 'No open market in this window yet.'}[view_.board];
   return [brand(), title('Boards'), note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
-    d.price_limit ? note('At most ' + d.price_limit.markets + ' markets are priced a day (' + d.price_limit.pulls + ' pulls of up to ' + d.price_limit.cap + ').') : null,
+    d.price_limit ? note('At most ' + d.price_limit.markets + ' markets are priced a day (' + d.price_limit.pulls + ' pulls of up to ' + d.price_limit.cap + '). ' + d.price_limit.used + ' of ' + d.price_limit.pulls + ' used today.') : null,
     d.taps ? box(row('Tapped locks today', d.taps.used + ' of ' + d.taps.limit), note('Each tap spends one fetch. The count resets at midnight Perth time.')) : null,
     await trackBox(),
     toggles(view_.horizon, [['today', 'Next 24 hours'], ['48h', '24 to 48 hours'], ['week', '2 to 7 days']], v => { view_.horizon = v; }),

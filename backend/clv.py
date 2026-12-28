@@ -1,7 +1,6 @@
 """Closing price samples: one fetch two minutes out for the day's three top-ranked locks."""
 from datetime import datetime, timedelta, timezone
 
-import engine
 import locker
 
 from backend import ondemand, sports, store
@@ -34,10 +33,9 @@ def run(conn, api=None, now=None):
     now = now or datetime.now(timezone.utc)
     sampled = []
     for ticket in due(conn, now):
-        used, budget, last_reset, credits, hard = conn.execute(
-            "SELECT daily_cycles_used, daily_budget, last_reset_date_utc, credits_remaining, hard_stop "
-            "FROM quote_governor WHERE id = 1").fetchone()
-        if hard or credits <= 100 or (last_reset == engine.today_utc() and used >= budget):
+        credits, hard = conn.execute(
+            "SELECT credits_remaining, hard_stop FROM quote_governor WHERE id = 1").fetchone()
+        if hard or credits <= 100:
             break
         try:
             prices, sides = ondemand._prices(api or ondemand.client(), ticket["market_id"], ticket["selection"])

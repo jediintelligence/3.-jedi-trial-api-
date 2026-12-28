@@ -34,6 +34,7 @@ def board():
         return {**boards.build(conn, horizon, now, COMMISSION), "rail": boards.counts(conn, now),
                 "unmatched": sum(not c["allowed"] for c in sports.competitions(conn)),
                 "price_limit": {"pulls": markets.PRICE_PULLS_A_DAY, "cap": markets.PRICE_PULL_CAP,
+                                "used": ondemand.pulls_used(conn, now.astimezone(boards.PERTH).strftime("%Y-%m-%d")),
                                 "markets": markets.PRICE_PULLS_A_DAY * markets.PRICE_PULL_CAP},
                 "taps": {"used": conn.execute(
                     "SELECT COUNT(*) FROM fetch_log WHERE kind = 'ondemand' AND day_awst = ?",
