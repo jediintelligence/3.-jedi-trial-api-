@@ -41,6 +41,7 @@ def own_database(monkeypatch, tmp_path):
     db.init_db()
     monkeypatch.setattr(markets, "BOOK_RANGE", (0.5, 1.5))  # this made-up book is short of 100%
     monkeypatch.setattr(markets, "PRICE_PULL_GAP_MINUTES", 0)
+    monkeypatch.setattr(markets, "PULL_LEAD_MINUTES", 10**6)
     dispatch.reset()
     registry.reset()
     now = engine.now_utc()

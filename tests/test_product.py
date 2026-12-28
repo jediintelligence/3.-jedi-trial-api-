@@ -26,6 +26,7 @@ def own_database(monkeypatch, tmp_path):
     db.init_db()
     sports.reset()
     monkeypatch.setattr(markets, "PRICE_WINDOW_MINUTES", 10**6)  # price everything listed
+    monkeypatch.setattr(markets, "PULL_LEAD_MINUTES", 10**6)
     monkeypatch.setattr(markets, "FUTURES_ONLY", ())  # most tests here use AFL and NRL matches
 
 
@@ -577,7 +578,9 @@ def test_unpriced_markets_are_listed_and_only_board_markets_are_priced_to_the_bu
     fetcher.fetch_sports(conn, Client(), NOW)
     early = boards.build(conn, "today", NOW, 0.05)
     assert early["singles"] and all(r["price"] is None and r["stale"] and not r["actionable"] for r in early["singles"])
-    near = NOW + timedelta(hours=2, minutes=40)  # 20 minutes before the first matches
+    monkeypatch.setattr(markets, "PULL_LEAD_MINUTES", 15)
+    assert fetcher.price(conn, Client(), NOW + timedelta(hours=2, minutes=40)) == "waiting for the nearest jump"
+    near = NOW + timedelta(hours=2, minutes=50)  # 10 minutes before the first matches
     assert "racing tickets" in fetcher.price(conn, Client(), near)
     assert conn.execute("SELECT daily_cycles_used, credits_remaining FROM quote_governor").fetchone() == (1, 499)
     assert fetcher.price(conn, Client(), near + timedelta(minutes=5)) == "too soon after the last price pull"

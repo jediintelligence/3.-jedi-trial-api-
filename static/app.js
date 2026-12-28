@@ -479,7 +479,7 @@ function boardRow(r, n, commission) {
       el('div', 'head', el('span', 'mark', String(n)), el('span', 'price side', '\u2014')),
       el('div', 'leg', el('strong', '', r.event || r.market || ''),
         el('span', 'muted small', [SPORTS[r.sport] || r.sport, r.market, when(r.start_utc)].filter(Boolean).join(' \u2022 '))),
-      el('div', 'tabs marks', badge('NO PRICE YET', null, 'off')));
+      el('div', 'tabs marks', badge('NO PRICE \u2014 FREE KEY LIMIT', null, 'off')));
   }
   const multi = r.legs && r.legs.length > 1;
   const one = multi ? null : (r.legs ? r.legs[0] : r);
@@ -602,6 +602,7 @@ async function boardsScreen() {
   const why = {singles: 'No open market in this window yet.', multis: 'No multi yet. It needs a pick that passed every gate, and one other sport.',
     best: 'No open market in this window yet.'}[view_.board];
   return [brand(), title('Boards'), note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
+    d.price_limit ? note('At most ' + d.price_limit.markets + ' markets are priced a day (' + d.price_limit.pulls + ' pulls of up to ' + d.price_limit.cap + ').') : null,
     d.taps ? box(row('Tapped locks today', d.taps.used + ' of ' + d.taps.limit), note('Each tap spends one fetch. The count resets at midnight Perth time.')) : null,
     await trackBox(),
     toggles(view_.horizon, [['today', 'Next 24 hours'], ['48h', '24 to 48 hours'], ['week', '2 to 7 days']], v => { view_.horizon = v; }),

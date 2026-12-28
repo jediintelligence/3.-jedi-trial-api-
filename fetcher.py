@@ -579,10 +579,13 @@ def price(conn, client, now=None):
     wanted = _wanted(conn, now) if due else set()
     held = _held(conn)
     order = sorted((i for i in due if i in wanted or i in held),
-                   key=lambda i: (i not in held, starts[i], i))[:markets_config.PRICE_PULL_CAP]
+                   key=lambda i: (starts[i], i))[:markets_config.PRICE_PULL_CAP]
     due = {i: due[i] for i in order}
     if not due:
         return "nothing inside the window"
+    lead = now + timedelta(minutes=markets_config.PULL_LEAD_MINUTES)
+    if starts[order[0]] > lead.strftime(UTC_FORMAT):
+        return "waiting for the nearest jump"
     refused = _spend(conn, now)
     if refused:
         print(f"[quotes] no price pull: {refused}", flush=True)

@@ -35,6 +35,7 @@ def conn(tmp_path, monkeypatch):
     monkeypatch.setattr(markets, "PRICE_WINDOW_MINUTES", 24 * 60)
     monkeypatch.setattr(markets, "BOOK_RANGE", (0.5, 1.5))  # the recorded two-runner books are short
     monkeypatch.setattr(markets, "PRICE_PULL_GAP_MINUTES", 0)
+    monkeypatch.setattr(markets, "PULL_LEAD_MINUTES", 10**6)
     c = db.connect()
     yield c
     c.close()
