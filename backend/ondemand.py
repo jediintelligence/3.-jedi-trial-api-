@@ -85,11 +85,9 @@ def counter(conn, now):
                               (day,)).fetchall())
     used = kinds.get("price", 0) + kinds.get("ondemand", 0)
     failed = kinds.get("price_failed", 0)
-    cycles, last_reset = conn.execute(
-        "SELECT daily_cycles_used, last_reset_date_utc FROM quote_governor WHERE id = 1").fetchone()
     skipped = sorted((k[5:], n) for k, n in kinds.items() if k.startswith("skip:"))
     return (f"{day}: pulls {used} of {markets.PRICE_PULLS_A_DAY} ({used - failed} succeeded, {failed} failed), "
-            f"cycles {cycles if last_reset == engine.today_utc() else 0} of {markets.CYCLES_A_DAY}, "
+            f"cycles {kinds.get('cycle_ok', 0)} of {markets.CYCLES_A_DAY}, "
             f"CLV {kinds.get('clv', 0)} of 3; checks skipped {sum(n for _, n in skipped)}"
             + (" (" + ", ".join(f"{why} {n}" for why, n in skipped) + ")" if skipped else ""))
 

@@ -43,6 +43,9 @@ PRICE_WINDOW_MINUTES, PRICE_EVERY_MINUTES = 30, 5  # how close to start; how oft
 # these) and three closing prices.
 CYCLES_A_DAY = 2
 PRICE_PULLS_A_DAY, PRICE_PULL_GAP_MINUTES, PRICE_PULL_CAP = 7, 4, 8
+# One pull: the five nearest jumps, then three of the nearest other sport, so a
+# multi can have legs from two sports.
+PULL_NEAREST, PULL_OTHER_SPORT, OTHER_SPORT_HOURS = 5, 3, 24
 PULL_LEAD_MINUTES = 15     # a pull waits until the nearest jump is this close, leaving time to lock
 STALE_AFTER_MINUTES = 30   # an older price is shown as STALE and cannot be acted on
 FUTURES_CAP = 20           # priced once a cycle, nearest to resolution first

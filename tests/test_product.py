@@ -26,6 +26,7 @@ def own_database(monkeypatch, tmp_path):
     db.init_db()
     sports.reset()
     monkeypatch.setattr(markets, "PRICE_WINDOW_MINUTES", 10**6)  # price everything listed
+    monkeypatch.setattr(markets, "PULL_NEAREST", 20)
     monkeypatch.setattr(markets, "PULL_LEAD_MINUTES", 10**6)
     monkeypatch.setattr(markets, "FUTURES_ONLY", ())  # most tests here use AFL and NRL matches
 
@@ -601,10 +602,33 @@ def test_spent_cycles_do_not_block_a_pull_and_the_counter_names_each_skip(monkey
                                   "last_reset_date_utc = ?", (engine.today_utc(),)))
     conn = db.connect()
     now = datetime.now(timezone.utc)
+    for i in (1, 2):
+        fetcher._tally(conn, now, "cycle_ok", -i)
     done = ondemand.lock(conn, "BF-2.1", api=Tapped(), now=now)
     assert done["chain_seq"] == 1
     line = ondemand.counter(conn, now)
     assert "pulls 2 of 7 (2 succeeded, 0 failed), cycles 2 of 2, CLV 0 of 3" in line
     fetcher._skip(conn, now + timedelta(seconds=1), "nothing inside the window")
     assert "checks skipped 1 (nothing inside the window 1)" in ondemand.counter(conn, now)
+    conn.close()
+
+
+def test_cycles_reset_at_perth_midnight_and_a_pull_adds_another_sport():
+    load()
+    conn = db.connect()
+    perth_late = datetime(2026, 12, 28, 15, 59, tzinfo=timezone.utc)   # 23:59 Perth
+    fetcher._tally(conn, perth_late, "cycle_ok")
+    fetcher._perth_cycles(conn, perth_late)
+    assert conn.execute("SELECT daily_cycles_used FROM quote_governor").fetchone() == (1,)
+    midnight = perth_late + timedelta(minutes=1)
+    fetcher._perth_cycles(conn, midnight)
+    assert conn.execute("SELECT daily_cycles_used FROM quote_governor").fetchone() == (0,)
+    assert "cycles 0 of 2" in ondemand.counter(conn, midnight)
+    now = datetime.now(timezone.utc)
+    rows = conn.execute("SELECT market_id, sport FROM market WHERE market_type <> 'FUTURES' "
+                        "AND event_start_utc > ?", (now.strftime(fetcher.UTC_FORMAT),)).fetchall()
+    first = rows[0][1]
+    other = fetcher._other_sport(conn, now, first, {})
+    assert len(other) <= 3 and len({s for s, _ in other.values()}) <= 1
+    assert all(s != first for s, _ in other.values())
     conn.close()

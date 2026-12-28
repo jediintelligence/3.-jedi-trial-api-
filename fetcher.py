@@ -501,9 +501,11 @@ def run(conn, client, now=None, now_epoch=None):
         return 200
 
     global last_governor
+    _perth_cycles(conn, now)
     state = last_governor = engine.check_governor_and_poll(conn, fetch, now_epoch=now_epoch)
     if state != "OK":
         return False, state
+    _tally(conn, now, "cycle_ok", 0.002)
     try:
         markets, _ = parse(got["payload"], now, agent_read.reader_for({}))
         store_markets(conn, markets)
@@ -523,6 +525,30 @@ def run(conn, client, now=None, now_epoch=None):
 
 
 RACING = ("TB", "GRY", "HRN")
+
+
+def _perth_cycles(conn, now):
+    """The cycle allowance resets at Perth midnight. The governor counts by UTC
+    day, so it is given today's Perth count before it decides."""
+    day = now.astimezone(boards.PERTH).strftime("%Y-%m-%d")
+    used = conn.execute("SELECT COUNT(*) FROM fetch_log WHERE day_awst = ? AND kind = 'cycle_ok'",
+                        (day,)).fetchone()[0]
+    with conn:
+        conn.execute("UPDATE quote_governor SET daily_cycles_used = ?, last_reset_date_utc = ? WHERE id = 1",
+                     (used, engine.today_utc()))
+
+
+def _other_sport(conn, now, first_sport, taken):
+    """{market_id: (sport, start)} for the nearest markets of one other sport."""
+    until = now + timedelta(hours=markets_config.OTHER_SPORT_HOURS)
+    rows = [r for r in conn.execute(
+        "SELECT market_id, sport, event_start_utc FROM market WHERE market_type <> 'FUTURES' "
+        "AND event_start_utc > ? AND event_start_utc <= ? ORDER BY event_start_utc, market_id",
+        (now.strftime(UTC_FORMAT), until.strftime(UTC_FORMAT))).fetchall()
+        if r[1] != first_sport and r[0] not in taken]
+    conn.commit()
+    same = [r for r in rows if r[1] == rows[0][1]][:markets_config.PULL_OTHER_SPORT] if rows else []
+    return {r[0]: (r[1], r[2]) for r in same}
 
 
 def _held(conn):
@@ -595,7 +621,7 @@ def price(conn, client, now=None):
     wanted = _wanted(conn, now) if due else set()
     held = _held(conn)
     order = sorted((i for i in due if i in wanted or i in held),
-                   key=lambda i: (starts[i], i))[:markets_config.PRICE_PULL_CAP]
+                   key=lambda i: (starts[i], i))[:markets_config.PULL_NEAREST]
     due = {i: due[i] for i in order}
     if not due:
         return _skip(conn, now, "nothing inside the window")
@@ -605,6 +631,8 @@ def price(conn, client, now=None):
     refused = _spend(conn, now)
     if refused:
         return _skip(conn, now, refused)
+    for market_id, (sport, _) in _other_sport(conn, now, due[order[0]], due).items():
+        due[market_id] = sport
     checks, written = [], 0
     racing = [i for i, sport in due.items() if sport in RACING]
     failed = False
