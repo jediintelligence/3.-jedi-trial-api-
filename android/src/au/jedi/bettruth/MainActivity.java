@@ -8,6 +8,8 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.provider.Settings;
+import android.webkit.JavascriptInterface;
 import android.webkit.DownloadListener;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -70,6 +72,7 @@ public class MainActivity extends Activity {
                 }
             }
         });
+        view.addJavascriptInterface(new Phone(), "JediApp");  // only our own pages load here
         view.setDownloadListener(new DownloadListener() {
             @Override  // an update file: hand it to the browser to download
             public void onDownloadStart(String url, String agent, String disposition, String type, long size) {
@@ -78,6 +81,14 @@ public class MainActivity extends Activity {
         });
         setContentView(view);
         view.loadUrl(HOME);
+    }
+
+    /** What the page may ask of the phone: an id that survives a reinstall. */
+    private final class Phone {
+        @JavascriptInterface
+        public String deviceId() {
+            return Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
+        }
     }
 
     @Override

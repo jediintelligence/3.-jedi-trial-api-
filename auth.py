@@ -1,8 +1,9 @@
-"""Members of the trial, signed in with an invite code the owner makes.
+"""Members of the trial. Opening the app signs you in; there is nothing to type.
 
-A code is bound to the first member it creates: entering it again, on a new or
-cleared browser, reattaches to that member. So one code is one person, and a
-second browser never becomes a second person. Only hashes are kept.
+A new member can read but not record results: the address is public, so the
+owner switches can_settle on by hand. The Android app sends its device id, so
+reinstalling on the same phone comes back as the same member. Only hashes are
+kept. (The key table is the old invite_code table.)
 """
 import hashlib
 import secrets
@@ -12,6 +13,7 @@ import engine
 
 LIFE_DAYS = 30                  # from the last use, not from joining
 RENEW_AFTER = timedelta(days=1)  # at most one renewal write a day
+UNAPPROVED_CAP = 500             # strangers cannot fill the table without end
 UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -23,36 +25,44 @@ def _stamp(when):
     return when.strftime(UTC_FORMAT)
 
 
-def clean(code):
-    """A code as typed: spaces, dashes and case do not matter."""
-    return "".join(ch for ch in str(code or "") if ch.isalnum()).upper()
+def _device_key(device):
+    device = str(device or "")
+    return _hash("device:" + device) if len(device) >= 16 and device.isalnum() else None
 
 
 def any_member(conn):
     return conn.execute("SELECT 1 FROM members LIMIT 1").fetchone() is not None
 
 
-def join(conn, code, now=None):
-    """Sign in with an invite code. A new token replaces the member's old one."""
+def join(conn, device=None, now=None):
+    """A token for this phone's member, or for a new read-only one."""
     now = now or datetime.now(timezone.utc)
-    code_hash = _hash(clean(code))
+    key = _device_key(device)
     token, expires = secrets.token_urlsafe(32), _stamp(now + timedelta(days=LIFE_DAYS))
     with conn:
-        # The write comes first so two uses of one new code cannot make two members.
-        conn.execute("UPDATE invite_code SET created_at_utc = created_at_utc WHERE code_hash = ?", (code_hash,))
-        row = conn.execute("SELECT member_id FROM invite_code WHERE code_hash = ?", (code_hash,)).fetchone()
-        if not row:
-            raise ValueError("That invite code is not recognised")
-        member_id = row[0]
-        if member_id:
+        row = key and conn.execute("SELECT member_id FROM invite_code WHERE code_hash = ?", (key,)).fetchone()
+        if row and row[0]:
+            member_id = row[0]
             conn.execute("UPDATE members SET token_hash = ?, expires_at_utc = ? WHERE member_id = ?",
                          (_hash(token), expires, member_id))
         else:
+            if conn.execute("SELECT COUNT(*) FROM members WHERE can_settle = 0").fetchone()[0] >= UNAPPROVED_CAP:
+                raise ValueError("The trial is full")
             member_id = "M-" + secrets.token_hex(4)
             conn.execute("INSERT INTO members (member_id, token_hash, issued_at_utc, expires_at_utc, can_settle) "
-                         "VALUES (?, ?, ?, ?, 1)", (member_id, _hash(token), _stamp(now), expires))
-            conn.execute("UPDATE invite_code SET member_id = ? WHERE code_hash = ?", (member_id, code_hash))
+                         "VALUES (?, ?, ?, ?, 0)", (member_id, _hash(token), _stamp(now), expires))
+            if key:
+                conn.execute("INSERT INTO invite_code VALUES (?, ?, ?)", (key, member_id, _stamp(now)))
     return {"member_id": member_id, "token": token, "expires_at_utc": expires}
+
+
+def bind(conn, member_id, device):
+    """Remember which phone an existing member is on."""
+    key = _device_key(device)
+    if key:
+        with conn:
+            conn.execute("INSERT OR IGNORE INTO invite_code VALUES (?, ?, ?)",
+                         (key, member_id, engine.now_utc()))
 
 
 def find(conn, token, now=None):

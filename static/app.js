@@ -28,15 +28,23 @@ const keep = (key, v) => { try { localStorage.setItem(key, v); return true; } ca
 // A member token beats the pasted one. It is issued on first open and never renewed.
 const token = () => stored('member') || stored('token');
 let me = null;
-// Sign-in: the same code on any browser is the same member.
-async function join(code) {
-  const res = await fetch('/join', {method: 'POST', body: JSON.stringify({code}),
-    headers: {'Content-Type': 'application/json'}});
-  const reply = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(reply.error || 'Sign-in failed (' + res.status + ')');
-  if (!keep('member', reply.token)) throw new Error('This browser will not keep the sign-in.');
-  seen.clear();
-  if (window.caches) await caches.delete(DATA_CACHE);
+// Opening the app signs in: nothing to type. The Android app adds its device id,
+// so the same phone stays the same member.
+const deviceId = () => (window.JediApp ? window.JediApp.deviceId() : '');
+async function join() {
+  if (!keep('member', stored('member'))) return;  // nowhere to keep it: do not take a place
+  if (stored('member') && !deviceId()) return;
+  const headers = {'Content-Type': 'application/json'};
+  if (stored('member')) headers.Authorization = 'Bearer ' + stored('member');
+  try {
+    const res = await fetch('/join', {method: 'POST', headers, body: JSON.stringify({device: deviceId()})});
+    const reply = await res.json().catch(() => ({}));
+    if (res.ok && reply.token) {
+      keep('member', reply.token);
+      seen.clear();
+      if (window.caches) await caches.delete(DATA_CACHE);
+    }
+  } catch (e) { /* the next open tries again */ }
 }
 async function send(path, body) {
   const res = await fetch(path, {method: 'POST', body: JSON.stringify(body),
@@ -59,10 +67,15 @@ async function api(path) {
   return reply;
 }
 async function load(path) {
-  const res = await fetch(path, {headers: {Authorization: 'Bearer ' + token()}});
+  let res = await fetch(path, {headers: {Authorization: 'Bearer ' + token()}});
+  if (res.status === 401 && stored('member')) {  // a lapsed or replaced token: sign in again, once
+    keep('member', '');
+    await join();
+    res = await fetch(path, {headers: {Authorization: 'Bearer ' + token()}});
+  }
   document.getElementById('stub').hidden = res.headers.get('X-JEDI-Stub') !== '1';
   document.getElementById('uncal').hidden = res.headers.get('X-JEDI-Uncalibrated') !== '1';
-  if (res.status === 401) throw new Error('Sign in with your invite code in Profile.');
+  if (res.status === 401) throw new Error('Could not sign in. Close the app and open it again.');
   if (!res.ok) throw new Error('Request failed (' + res.status + ')');
   return res.json();
 }
@@ -636,19 +649,7 @@ const screens = {
     const planned = () => badge('Planned', null, 'off');
     const trial = el('span', '', 'Needs a token');
     const memberRows = el('div', '', note('Not signed in.'));
-    const code = el('input', 'field');
-    code.autocomplete = 'off';
-    code.autocapitalize = 'characters';
-    code.placeholder = 'Invite code';
-    code.setAttribute('aria-label', 'Invite code');
-    const said = el('p', 'muted small', '');
-    const signIn = el('button', 'primary-button', 'Sign in');
-    signIn.onclick = async () => {
-      signIn.disabled = true;
-      try { await join(code.value); render(); }
-      catch (e) { said.textContent = e.message; signIn.disabled = false; }
-    };
-    const access = box(head('Access'), memberRows, code, signIn, said,
+    const access = box(head('Access'), memberRows,
       stored('member') ? null : el('details', '', el('summary', '', 'Use a test token'), input, save),
       el('div', 'extra', row('Trial state', trial)));
     if (token()) api('/me').then(who => memberRows.replaceChildren(...(who.member_id
@@ -816,6 +817,8 @@ addEventListener('online', () => render());
 addEventListener('offline', () => render());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
 setInterval(poll, 15000);
-render();
-poll();
+join().finally(() => {
+  render();
+  poll();
+});
 if (token()) setTimeout(() => ['/cards', '/ledger', '/self-test', '/me', '/version'].forEach(p => api(p).catch(() => {})), 800);

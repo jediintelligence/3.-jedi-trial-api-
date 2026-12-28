@@ -29,9 +29,11 @@ def sql(statement, args=()):
     return found
 
 
-def invite(client, code):
-    sql("INSERT INTO invite_code (code_hash, created_at_utc) VALUES (?, 'now')", (auth._hash(code),))
-    return client.post("/join", json={"code": code}).get_json()
+def member(client, device="", approved=True):
+    joined = client.post("/join", json={"device": device}).get_json()
+    if approved:
+        sql("UPDATE members SET can_settle = 1 WHERE member_id = ?", (joined["member_id"],))
+    return joined
 
 
 def locked_result(client, token, sport="TB", kind="MATCH", url="https://www.racingwa.com.au/r"):
@@ -52,20 +54,30 @@ def row(client, token):
     return client.get("/ledger", headers=head(token)).get_json()
 
 
-def test_no_code_no_member_and_the_same_code_is_the_same_member(client):
-    assert client.post("/join", json={}).status_code == 400
-    assert client.post("/join", json={"code": "NOPE"}).status_code == 403
+PHONE = "a1b2c3d4e5f60718"
+
+
+def test_opening_signs_in_read_only_and_the_same_phone_is_the_same_member(client):
     assert client.get("/me", headers=head("unit-one")).status_code == 200  # no member yet
-    first = invite(client, "ABCD1234")
-    again = client.post("/join", json={"code": "abcd-1234"}).get_json()
-    assert again["member_id"] == first["member_id"] and sql("SELECT COUNT(*) FROM members") == [(1,)]
-    assert client.get("/me", headers=head(first["token"])).status_code == 401  # old browser signed out
-    assert client.get("/me", headers=head(again["token"])).status_code == 200
+    first = member(client, PHONE, approved=False)
+    assert client.get("/ledger", headers=head(first["token"])).status_code == 200
+    assert client.post("/settle", json={}, headers=head(first["token"])).status_code == 403
     assert client.get("/me", headers=head("unit-one")).status_code == 401
+    again = client.post("/join", json={"device": PHONE}).get_json()
+    assert again["member_id"] == first["member_id"] and sql("SELECT COUNT(*) FROM members") == [(1,)]
+    assert client.get("/me", headers=head(first["token"])).status_code == 401
+
+
+def test_a_signed_in_member_is_bound_to_its_phone(client):
+    first = member(client)
+    same = client.post("/join", json={"device": PHONE}, headers=head(first["token"])).get_json()
+    assert same == {"member_id": first["member_id"]}
+    back = client.post("/join", json={"device": PHONE}).get_json()
+    assert back["member_id"] == first["member_id"]
 
 
 def test_use_renews_and_a_lapsed_token_stays_lapsed(client):
-    token = invite(client, "CODE")["token"]
+    token = member(client)["token"]
     soon = (datetime.now(timezone.utc) + timedelta(days=2)).strftime(auth.UTC_FORMAT)
     sql("UPDATE members SET expires_at_utc = ?", (soon,))
     assert client.get("/me", headers=head(token)).get_json()["expires_at_utc"] > soon
@@ -74,7 +86,7 @@ def test_use_renews_and_a_lapsed_token_stays_lapsed(client):
 
 
 def test_self_confirm_is_explicit_marked_and_only_when_alone(client):
-    token = invite(client, "ONE")["token"]
+    token = member(client)["token"]
     a = head(token)
     assert locked_result(client, token).status_code == 200
     assert client.post("/confirm", headers=a, json={"result_id": "R"}).status_code == 400
@@ -82,21 +94,21 @@ def test_self_confirm_is_explicit_marked_and_only_when_alone(client):
     ledger = row(client, token)
     assert ledger["rows"][0]["confirm_status"] == "SELF-CONFIRMED"
     assert ledger["trial_state"] == "PENDING" and ledger["chain"]["status"] == "VERIFIED"
-    second = head(invite(client, "TWO")["token"])
+    second = head(member(client)["token"])
     assert client.post("/confirm", headers=second, json={"result_id": "R"}).status_code == 200
     assert row(client, token)["rows"][0]["confirm_status"] == "CONFIRMED"
 
 
 def test_self_confirm_is_refused_when_a_second_member_exists(client):
-    token = invite(client, "ONE")["token"]
-    invite(client, "TWO")
+    token = member(client)["token"]
+    member(client)
     assert locked_result(client, token).status_code == 200
     body = {"result_id": "R", "self_confirm": True}
     assert client.post("/confirm", headers=head(token), json=body).status_code == 400
 
 
 def test_futures_must_cite_the_registered_authority(client):
-    token = invite(client, "ONE")["token"]
+    token = member(client)["token"]
     wrong = locked_result(client, token, "AFL", "FUTURES", "https://www.racingwa.com.au/x")
     assert wrong.status_code == 400
     right = client.post("/settle", headers=head(token), json={

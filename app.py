@@ -109,15 +109,18 @@ def require_token():
 
 @app.post("/join")
 def join():
-    """Public: sign in with an invite code. The same code always gives the same member."""
-    if _rate_limited("join"):
-        return jsonify(error="rate limit exceeded"), 429
+    """Public: the app signs itself in. A new member is read-only until approved."""
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or not auth.clean(data.get("code")):
-        return jsonify(error="an invite code is needed"), 400
+    device = data.get("device") if isinstance(data, dict) else None
     conn = db.connect()
     try:
-        return jsonify(auth.join(conn, data["code"]))
+        member = auth.find(conn, _bearer()) if _bearer() else None
+        if member:  # already signed in: only note which phone this is
+            auth.bind(conn, member["member_id"], device)
+            return jsonify(member_id=member["member_id"])
+        if _rate_limited("join"):
+            return jsonify(error="rate limit exceeded"), 429
+        return jsonify(auth.join(conn, device))
     except ValueError as exc:
         return jsonify(error=str(exc)), 403
     finally:

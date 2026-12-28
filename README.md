@@ -19,9 +19,9 @@ the server, 32 characters or more). The service token can only send an empty
 `/settle`, so it cannot write. Exit 0 means every check passed.
 
 ## Sign-in and confirming
-Members sign in with an invite code; the same code reattaches to the same member.
-The owner makes a code in the database (see `ops/invite.sql`). `/confirm` needs a
-second member. With none, the member who entered a result may send
+Opening the app signs you in as a read-only member. The owner lets a member
+record results by setting `members.can_settle = 1` in the database. `/confirm`
+needs a second member. With none, the member who entered a result may send
 `self_confirm: true`; the row is marked SELF-CONFIRMED.
 
 ## Router stage (not enforced here)
