@@ -55,7 +55,11 @@ const modelShare = c => c.confidence ? el('span', 'num', (c.confidence * 100).to
 const paperStake = c => num(c.stake ? c.stake.toFixed(2) + '% of bank' : dash);
 const belowFloor = c => (c.gates_flags || '').includes('BELOW_FLOOR') && c.selection_source === 'FUSION';
 
-const SPORTS = {TB: 'Horse', HRN: 'Harness', GRY: 'Greyhound'};
+const SPORTS = {TB: 'Horse', HRN: 'Harness', GRY: 'Greyhound', BOX: 'Boxing'};
+// Supplied artwork by sport. No harness file was supplied, so HRN keeps an empty slot.
+const ART = {TB: ['/hero-horse.webp', 'A bay horse at a gallop'], GRY: ['/hero-greyhound.webp', 'A black greyhound at full stretch'],
+  BOX: ['/hero-boxing.png', 'Two armoured boxers with gold gloves']};
+const art = sport => ART[sport] ? image(...ART[sport]) : el('span', 'art-slot');
 const SPORTS_LINE = 'HORSE \u2022 GREYHOUND \u2022 INTELLIGENCE';
 // Only Betfair is held. These three are what a best price needs.
 const BOOKS = [['tabtouch', 'TABtouch'], ['sportsbet', 'Sportsbet'], ['ladbrokes', 'Ladbrokes']];
@@ -131,9 +135,12 @@ const masthead = () => el('header', 'mast full',
 // Centred header: analytics, profile, support and feedback pictures.
 const crest = () => el('header', 'mast', image('/glove.webp'), el('div', 'wordmark', 'JEDI'), micro('Sports Intelligence'), liveMark());
 const hero = (src, alt, ...caption) => el('div', 'hero', image(src, alt), caption.length ? el('div', 'shade', ...caption) : null);
-const edgeHero = c => hero('/hero-card.webp', 'Gold glove with a horse and a greyhound',
-  el('div', '', micro('Today\u2019s'), el('h1', '', 'EDGE CARD'), el('div', 'small', raceName(c))),
-  el('div', 'inner-panel', micro('Card no.'), el('span', 'small num', c.market_id)));
+const edgeHero = c => el('div', 'hero edge', art(c.sport), el('div', 'shade',
+  el('div', 'grow', micro('Today\u2019s'), el('h1', '', 'EDGE CARD'), el('div', 'small', raceName(c))),
+  el('div', 'card-no', micro('Card no.'), el('span', 'small num', c.market_id))));
+// Boxing takes the whole splash when it is the featured card. Otherwise horse and greyhound.
+const splash = (c, ...caption) => el('div', 'hero' + (c && c.sport === 'BOX' ? '' : ' split'),
+  ...(c && c.sport === 'BOX' ? [art('BOX')] : [art('TB'), art('GRY')]), el('div', 'shade', ...caption));
 // The picture's horse and greyhound head icons were not supplied as files: the slot is left empty.
 const headSlot = () => el('span', 'head-slot');
 const title = (text, extra) => el('div', 'title-row', el('h1', '', text), extra || null);
@@ -223,14 +230,15 @@ const screens = {
     if (!navigator.onLine) return offlineScreen();
     const data = await api('/cards');
     const cards = data.cards.filter(ahead);
-    const top = [masthead(), hero('/hero-today.webp', 'A gold horse and greyhound running',
+    const featured = cards.find(x => x.selection_source === 'FUSION') || cards[0];
+    const top = [masthead(), splash(featured,
       el('div', 'badges', badge('WA racing'), badge(cards.length + (cards.length === 1 ? ' race' : ' races') + ' to run')),
       micro('Track intel'))];
     if (!cards.length) {
       return [...top, box(head('No race to run'), el('p', 'muted',
         'Next meeting: ' + (data.next_meeting_utc ? when(data.next_meeting_utc) : 'none loaded')))];
     }
-    const c = cards.find(x => x.selection_source === 'FUSION') || cards[0];
+    const c = featured;
     return [...top,
       grid('', box(pillHead('PRICE MODEL'),
           cell(c.price_taken ? 'Locked price (AUD)' : 'Price now (AUD)', c.price_taken ? lockedPrice(c) : price(c.price), atIssue(c), 'price big'),
