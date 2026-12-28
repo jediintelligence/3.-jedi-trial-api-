@@ -1126,7 +1126,7 @@ const agentName = name => {
   const word = w => w.charAt(0) + w.slice(1).toLowerCase();
   return kind ? sportName(code) + ' \u2013 ' + word(kind) : word(code);
 };
-const noteRow = n => el('div', 'note-row', micro(sportName(n.sport) + (n.structural ? ' \u2022 STRUCTURAL' : '')), el('p', 'small', n.note), note('Card ' + n.ticket_id));
+const noteRow = n => el('div', 'note-row', micro(sportName(n.sport) + (n.structural ? ' \u2022 STRUCTURAL' : '') + (n.provisional ? ' \u2022 PROVISIONAL' : '')), el('p', 'small', n.note), note('Card ' + n.ticket_id));
 const coachNotes = notes => box(head('Coach notes'), ...(notes.length ? notes.map(noteRow) : [note('No notes yet. The coach writes one for each wrong pick once results are in.')]));
 const changeRow = p => row(agentName(p.agent || '') + ' \u2022 ' + p.field.replace('_', ' '), {SHADOW: 'In shadow', WATCH: 'Being watched', PROMOTED: 'Promoted', REJECTED: 'Not better', CLOSED: 'Closed', DEMOTE_PENDING: 'Needs your call', 'PENDING MANUAL': 'Waiting for you', BINNED: 'Binned'}[p.status] || p.status);
 function providerCard(p, owner, said) {

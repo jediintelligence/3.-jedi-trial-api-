@@ -215,6 +215,7 @@ def test_coach_writes_one_note_per_wrong_pick_and_flags_repeats(monkeypatch):
     assert coach.daily() == 2 and coach.daily() == 0
     notes = store.run(coach.notes)
     assert {n["ticket_id"] for n in notes} == {"t-ai-1", "t-ai-2"} and all(n["structural"] for n in notes)
+    assert all(n["provisional"] for n in notes)  # two results teach nothing yet
     assert coach.weekly() == ["AFL_FORM"] and coach.weekly() == []
     assert store.run(lambda c: sheets.current(c, "AFL_FORM"))["version"] == 1  # it only proposes
 

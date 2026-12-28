@@ -9,6 +9,7 @@ from backend import dispatch, sheets, store, upgrade
 
 PROPOSALS_A_WEEK = 3
 MARK = "Coach proposal"
+ENOUGH = 30  # settled locks before a lesson is more than provisional
 
 
 def _gate(flags, failed):
@@ -116,5 +117,8 @@ def weekly(now=None):
 
 def notes(conn, sport=None, limit=50):
     where, args = ("WHERE sport = ? ", (sport,)) if sport else ("", ())
-    return store.rows(conn, f"SELECT * FROM coach_note {where}ORDER BY created_at_utc DESC, ticket_id "
-                            f"LIMIT {int(limit)}", args)
+    found = store.rows(conn, f"SELECT * FROM coach_note {where}ORDER BY created_at_utc DESC, ticket_id "
+                             f"LIMIT {int(limit)}", args)
+    settled = conn.execute("SELECT COUNT(*) FROM trial_result WHERE superseded_by IS NULL "
+                           "AND outcome <> 'UNSETTLED'").fetchone()[0]
+    return [{**n, "provisional": settled < ENOUGH} for n in found]
