@@ -45,6 +45,8 @@ def _ticket(conn, ticket_id, now):
         raise ValueError("already locked")
     if not t["event_start_utc"] or t["event_start_utc"] <= now.strftime(FORMAT):
         raise ValueError("the event has started")
+    if t["event_start_utc"] > (now + timedelta(minutes=markets.PRICE_WINDOW_MINUTES)).strftime(FORMAT):
+        raise ValueError(f"this can be locked in the last {markets.PRICE_WINDOW_MINUTES} minutes before it starts")
     only = market_only.FLAG in (t["gates_flags"] or "")
     if t["stub"] or t["gates_failed"] != "" or not (only or t["selection_source"] == "FUSION"):
         raise ValueError("this pick did not pass its gates, so it cannot be locked")

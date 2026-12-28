@@ -77,7 +77,34 @@ def entries(conn, horizon, now, commission):
                     "event": where, "market": row["market_name"], "market_type": row["market_type"],
                     "two_way": len(prices) == 2, "start_utc": row["event_start_utc"], "priced_utc": at,
                     "runner": runner, "p": p, "price": price, "ev": p * net(price, commission) - 1,
-                    "market_only": market_only})
+                    "market_only": market_only, **_freshness(now, row["event_start_utc"], at)})
+    return out
+
+
+def _freshness(now, start, priced):
+    """STALE is a price too old to act on. A row is actionable only with a fresh
+    price and a start inside the pricing window."""
+    stale = not priced or priced < (now - timedelta(minutes=markets.STALE_AFTER_MINUTES)).strftime(FORMAT)
+    soon = start <= (now + timedelta(minutes=markets.PRICE_WINDOW_MINUTES)).strftime(FORMAT)
+    return {"stale": stale, "soon": soon, "actionable": soon and not stale}
+
+
+def unpriced(conn, horizon, now, held):
+    """Catalogue markets in the window that have no price yet."""
+    start, end = window(horizon, now)
+    found = store.rows(conn, "SELECT market_id, sport, market_type, venue, race_no, market_name, event_start_utc "
+                             "FROM market WHERE event_start_utc > ? AND event_start_utc <= ? AND "
+                             "market_type <> 'FUTURES' ORDER BY event_start_utc, market_id", (start, end))
+    out = []
+    for row in found:
+        if row["market_id"] in held:
+            continue
+        where = f"{row['venue'] or ''}{' R' + str(row['race_no']) if row['race_no'] else ''}".strip()
+        out.append({"market_id": row["market_id"], "ticket_id": None, "sport": row["sport"],
+                    "sports": [row["sport"]], "event": where, "market": row["market_name"],
+                    "market_type": row["market_type"], "two_way": False, "start_utc": row["event_start_utc"],
+                    "priced_utc": None, "runner": None, "p": None, "price": None, "ev": None,
+                    "market_only": True, **_freshness(now, row["event_start_utc"], None)})
     return out
 
 
@@ -144,7 +171,11 @@ def build(conn, horizon, now, commission):
     if horizon not in HORIZONS:
         raise ValueError("horizon must be today, 48h or week")
     every = entries(conn, horizon, now, commission)
-    singles = _capped(sorted(every, key=lambda r: (-r["p"], r["market_id"])))
+    # Board one lists the catalogue: what starts soonest first, so it can be priced,
+    # then the rest by chance, then what has no price yet.
+    listed = every + unpriced(conn, horizon, now, {r["market_id"] for r in every})
+    singles = _capped(sorted(listed, key=lambda r: (not r["soon"], r["p"] is None, -(r["p"] or 0),
+                                                   r["start_utc"] if r["p"] is None else "", r["market_id"])))
     multis = []
     for legs in combinations(every, LEGS):  # all open picks, not board one
         if len({_race(leg) for leg in legs}) != LEGS or sum(leg["market_only"] for leg in legs) > 1:
@@ -154,7 +185,8 @@ def build(conn, horizon, now, commission):
             price, p = price * leg["price"], p * leg["p"]
         if price < MULTI_FLOOR:
             continue
-        multis.append({"legs": list(legs), "sports": [leg["sport"] for leg in legs], "price": price, "p": p,
+        multis.append({"stale": any(leg["stale"] for leg in legs),
+                       "actionable": all(leg["actionable"] for leg in legs), "legs": list(legs), "sports": [leg["sport"] for leg in legs], "price": price, "p": p,
                        "ev": p * net(price, commission) - 1, "market_only": any(leg["market_only"] for leg in legs)})
     multis = sorted(multis, key=lambda r: (len(set(r["sports"])) < LEGS, -r["p"],  # different sports first
                                            r["legs"][0]["market_id"], r["legs"][1]["market_id"]))
@@ -171,8 +203,7 @@ def counts(conn, now):
     start, end = now.strftime(FORMAT), window("week", now)[1]
     found = dict(conn.execute(
         "SELECT sport, COUNT(*) FROM market m WHERE event_start_utc > ? AND event_start_utc <= ? AND "
-        "market_type <> 'FUTURES' AND EXISTS (SELECT 1 FROM quote_history q WHERE q.market_id = m.market_id) "
-        "GROUP BY sport", (start, end)).fetchall())
+        "market_type <> 'FUTURES' GROUP BY sport", (start, end)).fetchall())
     return [{"id": s, "name": markets.NAMES[s], "markets": found.get(s, 0), "temporary": s in markets.TEMPORARY}
             for s in markets.RAIL]
 

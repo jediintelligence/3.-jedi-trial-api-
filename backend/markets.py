@@ -37,25 +37,27 @@ def even_line(prices):
 
 
 # Prices are pulled per market once it is this close to its start, and again this often.
-PRICE_WINDOW_MINUTES, PRICE_EVERY_MINUTES = 30, 5
-# Runners matched below this are dropped. 0 is off: the delayed Betfair key reports
-# every runner's matched amount as 0, so any higher figure would drop them all.
-MIN_MATCHED = 0.0
+PRICE_WINDOW_MINUTES, PRICE_EVERY_MINUTES = 30, 5  # how close to start; how often it is checked
+# A price pull is one fetch against the governor's 12 a day. Three go on the set
+# cycles, six on price pulls, and three are left for tapped locks and closing prices.
+PRICE_PULLS_A_DAY, PRICE_PULL_GAP_MINUTES, PRICE_PULL_CAP = 6, 120, 8
+STALE_AFTER_MINUTES = 30   # an older price is shown as STALE and cannot be acted on
+FUTURES_CAP = 20           # priced once a cycle, nearest to resolution first
 BOOK_RANGE = (1.00, 1.15)  # the raw back book a market must sit in, before de-vig
 PP_TOLERANCE = 0.15        # secondary check, logged only: p x price against 1/coverage
 
 
 def quote(runner):
     """(back, lay, matched), or None for a runner with no real price: a side that
-    is missing or has no size, or too little matched."""
+    is missing or has no size. Matched is stored but never judged: the delayed
+    Betfair key reports 0 for every runner."""
     ex, sides = runner.get("ex", {}), []
     for side in ("availableToBack", "availableToLay"):
         best = (ex.get(side) or [{}])[0]
         if not (best.get("price") or 0) > 1.0 or not (best.get("size") or 0) > 0:
             return None
         sides.append(best["price"])
-    matched = runner.get("totalMatched") or 0.0
-    return (sides[0], sides[1], matched) if matched >= MIN_MATCHED else None
+    return sides[0], sides[1], runner.get("totalMatched") or 0.0
 
 
 def mid(back, lay):

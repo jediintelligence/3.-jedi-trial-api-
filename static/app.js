@@ -474,6 +474,13 @@ const field = (text, type, value) => {
 };
 const kindWords = r => [r.two_way ? 'TWO-WAY' : null, r.market_type === 'LINE' ? 'LINE' : null].filter(Boolean).join(' \u2022 ');
 function boardRow(r, n, commission) {
+  if (!r.legs && r.price === null) {
+    return el('section', 'card board-row',
+      el('div', 'head', el('span', 'mark', String(n)), el('span', 'price side', '\u2014')),
+      el('div', 'leg', el('strong', '', r.event || r.market || ''),
+        el('span', 'muted small', [SPORTS[r.sport] || r.sport, r.market, when(r.start_utc)].filter(Boolean).join(' \u2022 '))),
+      el('div', 'tabs marks', badge('NO PRICE YET', null, 'off')));
+  }
   const multi = r.legs && r.legs.length > 1;
   const one = multi ? null : (r.legs ? r.legs[0] : r);
   const legs = multi ? r.legs : [one];
@@ -502,8 +509,8 @@ function boardRow(r, n, commission) {
     ...legs.map(l => el('div', 'leg', el('strong', '', l.runner),
       el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, kindWords(l), when(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
     el('div', 'head', value, el('span', 'muted small num', (p * 100).toFixed(1) + '% chance')),
-    el('div', 'tabs marks', r.market_only ? badge('MARKET-ONLY', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing),
-    shop, add, ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
+    el('div', 'tabs marks', r.stale ? badge('STALE', null, 'loss') : null, r.market_only ? badge('MARKET-ONLY', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing),
+    shop, r.actionable || held ? add : el('span', 'muted small', 'Can be acted on in the last 30 minutes.'), ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
 }
 function slipBox(d) {
   const legs = [...slip.values()];

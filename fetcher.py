@@ -525,18 +525,68 @@ def run(conn, client, now=None, now_epoch=None):
 RACING = ("TB", "GRY", "HRN")
 
 
+def _held(conn):
+    """Markets with a locked paper ticket."""
+    found = {r[0] for r in conn.execute("SELECT market_id FROM trial_ticket WHERE chain_seq IS NOT NULL")}
+    conn.commit()
+    return found
+
+
+def _wanted(conn, now):
+    """Markets that are on a board."""
+    on = set()
+    for horizon in boards.HORIZONS:
+        built = boards.build(conn, horizon, now, 0.05)
+        on |= {row["market_id"] for row in built["singles"]}
+        on |= {leg["market_id"] for row in built["multis"] + built["best"] for leg in row["legs"]}
+    conn.commit()
+    return on
+
+
+def _spend(conn, now):
+    """Count one price pull in the governor, or say why there is none."""
+    from backend import ondemand  # it imports this module
+    used, budget, last_reset, credits, hard = conn.execute(
+        "SELECT daily_cycles_used, daily_budget, last_reset_date_utc, credits_remaining, hard_stop "
+        "FROM quote_governor WHERE id = 1").fetchone()
+    if hard or credits <= 100 or (last_reset == engine.today_utc() and used >= budget):
+        return "the governor's limit is reached"
+    day = now.astimezone(boards.PERTH).strftime("%Y-%m-%d")
+    today = conn.execute("SELECT COUNT(*) FROM fetch_log WHERE kind = 'price' AND day_awst = ?", (day,)).fetchone()[0]
+    if today >= markets_config.PRICE_PULLS_A_DAY:
+        return "today's price pulls are used"
+    last = conn.execute("SELECT MAX(at_epoch) FROM fetch_log WHERE kind = 'price'").fetchone()[0]
+    if last and now.timestamp() - last < markets_config.PRICE_PULL_GAP_MINUTES * 60:
+        return "too soon after the last price pull"
+    with conn:
+        ondemand._count(conn, now, "price")
+    return None
+
+
 def price(conn, client, now=None):
     """Prices for every market inside PRICE_WINDOW_MINUTES of its start, and the
     picks made from them. No call is made when nothing is that close."""
     began = time.monotonic()
     now = now or datetime.now(timezone.utc)
     ahead = now + timedelta(minutes=markets_config.PRICE_WINDOW_MINUTES)
-    due = dict(conn.execute(
-        "SELECT market_id, sport FROM market WHERE market_type <> 'FUTURES' AND event_start_utc > ? "
-        "AND event_start_utc <= ?", (now.strftime(UTC_FORMAT), ahead.strftime(UTC_FORMAT))).fetchall())
+    found = conn.execute(
+        "SELECT market_id, sport, event_start_utc FROM market WHERE market_type <> 'FUTURES' "
+        "AND event_start_utc > ? AND event_start_utc <= ?",
+        (now.strftime(UTC_FORMAT), ahead.strftime(UTC_FORMAT))).fetchall()
     conn.commit()
+    due = {r[0]: r[1] for r in found}
+    starts = {r[0]: r[2] for r in found}
+    wanted = _wanted(conn, now) if due else set()
+    held = _held(conn)
+    order = sorted((i for i in due if i in wanted or i in held),
+                   key=lambda i: (i not in held, starts[i], i))[:markets_config.PRICE_PULL_CAP]
+    due = {i: due[i] for i in order}
     if not due:
         return "nothing inside the window"
+    refused = _spend(conn, now)
+    if refused:
+        print(f"[quotes] no price pull: {refused}", flush=True)
+        return refused
     checks, written = [], 0
     racing = [i for i, sport in due.items() if sport in RACING]
     if racing:

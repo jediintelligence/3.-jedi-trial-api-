@@ -535,10 +535,12 @@ def test_no_event_sits_on_two_horizons():
 def test_board_two_never_pairs_one_race_and_prefers_two_sports(monkeypatch):
     def leg(market_id, sport, event, p):
         return {"market_id": market_id, "sport": sport, "sports": [sport], "event": event,
-                "start_utc": iso(1), "runner": market_id, "p": p, "price": 1.8, "ev": -0.1, "market_only": False}
+                "start_utc": iso(1), "runner": market_id, "p": p, "price": 1.8, "ev": -0.1, "market_only": False,
+                "stale": False, "soon": False, "actionable": False}
     open_picks = [leg("a", "TB", "Ascot R1", 0.6), leg("b", "TB", "Ascot R1", 0.6),
                   leg("c", "TB", "Ascot R2", 0.55), leg("d", "HRN", "Gloucester R1", 0.3)]
     monkeypatch.setattr(boards, "entries", lambda *a: [dict(x) for x in open_picks])
+    monkeypatch.setattr(boards, "unpriced", lambda *a: [])
     multis = boards.build(None, "today", NOW, 0.05)["multis"]
     pairs = [tuple(l["market_id"] for l in m["legs"]) for m in multis]
     assert ("a", "b") not in pairs and ("a", "c") in pairs
@@ -554,12 +556,10 @@ def test_a_market_outside_the_book_range_gets_no_pick():
     assert markets.book_ok([2.0, 1.9]) and not markets.book_ok([1.4, 1.4]) and not markets.book_ok([4.0, 4.0])
 
 
-def test_no_size_or_too_little_matched_is_not_a_price(monkeypatch):
+def test_a_price_needs_size_and_matched_is_never_judged():
     runner = {"totalMatched": 0.0, "ex": sides(3.0)}
     assert markets.quote(runner) == (3.0, 3.0, 0.0)
     assert markets.quote({"ex": {**sides(3.0), "availableToLay": [{"price": 3.0}]}}) is None
-    monkeypatch.setattr(markets, "MIN_MATCHED", 1.0)
-    assert markets.quote(runner) is None
 
 
 def test_no_price_is_asked_for_when_nothing_is_close(monkeypatch):
@@ -568,4 +568,24 @@ def test_no_price_is_asked_for_when_nothing_is_close(monkeypatch):
     fetcher.fetch_sports(conn, Client(), NOW)
     assert fetcher.price(conn, None, NOW) == "nothing inside the window"
     assert conn.execute("SELECT COUNT(*) FROM trial_ticket").fetchone() == (0,)
+    conn.close()
+
+
+def test_unpriced_markets_are_listed_and_only_board_markets_are_priced_to_the_budget(monkeypatch):
+    monkeypatch.setattr(markets, "PRICE_WINDOW_MINUTES", 30)
+    conn = db.connect()
+    fetcher.fetch_sports(conn, Client(), NOW)
+    early = boards.build(conn, "today", NOW, 0.05)
+    assert early["singles"] and all(r["price"] is None and r["stale"] and not r["actionable"] for r in early["singles"])
+    near = NOW + timedelta(hours=2, minutes=40)  # 20 minutes before the first matches
+    assert "racing tickets" in fetcher.price(conn, Client(), near)
+    assert conn.execute("SELECT daily_cycles_used, credits_remaining FROM quote_governor").fetchone() == (1, 499)
+    assert fetcher.price(conn, Client(), near + timedelta(minutes=5)) == "too soon after the last price pull"
+    fresh = [r for r in boards.build(conn, "today", near, 0.05)["singles"] if r["price"]]
+    assert fresh and all(r["actionable"] for r in fresh)
+    later = boards.build(conn, "today", near + timedelta(minutes=31), 0.05)["singles"]
+    assert all(r["stale"] and not r["actionable"] for r in later)
+    monkeypatch.setattr(markets, "PRICE_PULL_GAP_MINUTES", 0)
+    monkeypatch.setattr(markets, "PRICE_PULLS_A_DAY", 1)
+    assert fetcher.price(conn, Client(), near + timedelta(minutes=5)) == "today's price pulls are used"
     conn.close()

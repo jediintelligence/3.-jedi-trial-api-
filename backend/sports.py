@@ -81,7 +81,9 @@ def collect(client, now):
         db_store.run(keep)
         if unticked:
             print(f"[sports] {sport}: unmatched: {sorted(map(str, unticked))}", flush=True)
-    futures = [m for m, held in found.items() if held["futures"]]
+    nearest = sorted((held.get("marketStartTime") or "9999", market_id)
+                     for market_id, held in found.items() if held["futures"])
+    futures = [market_id for _, market_id in nearest[:markets.FUTURES_CAP]]
     return list(found.values()), _books(client, futures)
 
 
