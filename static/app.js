@@ -692,7 +692,7 @@ async function pickScreen(id) {
       box(cell('Market', share(now ? 1 / now : 0), 'Implied by price')),
       box(cell('Engine', marketOnly(c) ? dash : share(c.confidence), marketOnly(c) ? 'Market only' : 'Uncalibrated'))),
     box(head('Voices'), vote('The Book', 'PRICE'),
-      ...(team ? [vote(team[2] + ' \u2022 Form AI', sport + '_FORM'), vote(team[3] + ' \u2022 Structure AI', sport + '_STRUCTURE')] : []),
+      ...(team ? [vote(team[2][0] + ' \u2022 Form AI', sport + '_FORM'), vote(team[3][0] + ' \u2022 Structure AI', sport + '_STRUCTURE')] : []),
       vote('The Auditor', 'SKEPTIC'), vote('Track Whisper', 'WEATHER'),
       note('No voice is shown as For or Against until it has really spoken on this pick. The rules answer in their place.')),
     box(head('Master Jedi verdict'), el('p', 'small', verdict),
