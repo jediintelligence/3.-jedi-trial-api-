@@ -17,6 +17,25 @@ SEEDED = {"AFL": r"^AFL$", "NRL": r"^NRL$", "NBA": r"^NBA( 20\d\d.*)?$", "CRICKE
 NOT_SEEDED = r"(Women's Big Bash|\bWBBL\b|Challenger|Doubles|ITF|Qualif)"
 
 
+EVEN = (1.70, 2.30)  # both sides of a line must sit inside this
+
+
+def even_line(prices):
+    """A handicap market is a ladder of lines. {label: price} of the one pair
+    nearest even money, team A at -x against team B at +x, or {} if none."""
+    sides = {}
+    for label, price in prices.items():
+        found = re.match(r"^(.*?)(?: ([+-]\d+(?:\.\d+)?))?$", label)
+        sides[(found.group(1), float(found.group(2) or 0))] = (label, price)
+    pairs = [(abs(a[1] - b[1]), a[0], b[0], a[1], b[1])
+             for (team, line), a in sides.items() for (other, against), b in sides.items()
+             if team < other and against == -line and all(EVEN[0] <= x[1] <= EVEN[1] for x in (a, b))]
+    if not pairs:
+        return {}
+    _, first, second, p, q = min(pairs)
+    return {first: p, second: q}
+
+
 def seeded(sport, name):
     return bool(sport in SEEDED and re.search(SEEDED[sport], name, re.I) and not re.search(NOT_SEEDED, name, re.I))
 

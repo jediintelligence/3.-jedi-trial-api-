@@ -135,7 +135,7 @@ def test_a_model_pick_makes_multis_with_one_market_only_leg():
     store.run(lambda c: c.execute(
         "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake, "
         "selection_source, confidence, gates_failed) VALUES ('m','7.1','MATCH','betfair_au','Tszyu',1,'FUSION',0.7,'')"))
-    built = store.run(lambda c: boards.build(c, "48h", NOW, 0.05))
+    built = store.run(lambda c: boards.build(c, "today", NOW, 0.05))
     assert built["multis"]
     for multi in built["multis"]:
         assert len(multi["sports"]) == 2 == len(set(multi["sports"])) and multi["price"] >= 2.0
@@ -433,7 +433,7 @@ def test_board_three_cannot_be_all_greyhounds():
             for runner, price in (("a", 1.5), ("b", 3.0)):
                 c.execute("INSERT INTO quote_history VALUES (?,?,?,?)", (f"g{n}", runner, price, iso(0)))
     store.run(add)
-    built = store.run(lambda c: boards.build(c, "48h", NOW, 0.05))
+    built = store.run(lambda c: boards.build(c, "today", NOW, 0.05))
     assert sum("GRY" in r["sports"] for r in built["singles"]) == boards.PER_SPORT == 3  # board one unchanged
     assert sum("GRY" in r["sports"] for r in built["best"]) == 1  # all market-only, so one
 
@@ -491,7 +491,7 @@ def test_board_three_sees_a_model_pick_that_board_one_left_off():
         c.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake, "
                   "selection_source, confidence, gates_failed) VALUES ('mm','t3','MATCH','betfair_au','b',1,'FUSION',0.3,'')")
     store.run(add)
-    built = store.run(lambda c: boards.build(c, "48h", NOW, 0.05))
+    built = store.run(lambda c: boards.build(c, "today", NOW, 0.05))
     assert "t3" not in {r["market_id"] for r in built["singles"]}
     assert built["best"][0]["legs"][0]["market_id"] == "t3" and not built["best"][0]["market_only"]
 
@@ -507,3 +507,17 @@ def test_a_tapped_track_rewrites_the_state_on_every_stored_race():
         return c.execute("SELECT market_id, state FROM market_state WHERE market_id IN ('a','b','c') "
                          "ORDER BY market_id").fetchall()
     assert [tuple(r) for r in store.run(add)] == [("a", "VIC"), ("b", "VIC"), ("c", "VIC")]
+
+
+def test_a_line_market_keeps_only_the_pair_nearest_even_money():
+    ladder = {"A -21": 1.01, "B +21": 1.08, "A -4.5": 1.85, "B +4.5": 1.96, "A -10": 6.4, "B +10": 1.45, "B -4.5": 3.6, "A +4.5": 1.25}
+    assert markets.even_line(ladder) == {"A -4.5": 1.85, "B +4.5": 1.96}
+    assert markets.even_line({"A -6.5": 1.01, "B -6.5": 1.01}) == {}
+    assert markets.even_line({"A": 1.9, "B": 1.92}) == {"A": 1.9, "B": 1.92}
+
+
+def test_no_event_sits_on_two_horizons():
+    load()
+    found = [{leg["market_id"] for row in built["singles"] + built["best"] for leg in row.get("legs", [row])}
+             for built in (store.run(lambda c: boards.build(c, h, NOW, 0.05)) for h in boards.HORIZONS)]
+    assert not (found[0] & found[1] or found[0] & found[2] or found[1] & found[2])

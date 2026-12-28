@@ -594,7 +594,7 @@ async function boardsScreen() {
   return [brand(), title('Boards'), note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
     d.taps ? box(row('Tapped locks today', d.taps.used + ' of ' + d.taps.limit), note('Each tap spends one fetch. The count resets at midnight Perth time.')) : null,
     await trackBox(),
-    toggles(view_.horizon, [['today', 'Today'], ['48h', 'Next 48 hours'], ['week', 'Next week']], v => { view_.horizon = v; }),
+    toggles(view_.horizon, [['today', 'Next 24 hours'], ['48h', '24 to 48 hours'], ['week', '2 to 7 days']], v => { view_.horizon = v; }),
     el('div', 'rail', ...[{id: '', name: 'All', markets: null}, ...d.rail].map(x => {
       const b = el('button', x.id === view_.sport ? 'primary-button small-button' : 'secondary-button small-button',
         x.name + (x.temporary ? ' (TEMPORARY)' : '') + (x.markets === null ? '' : ' ' + x.markets));

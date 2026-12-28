@@ -15,10 +15,12 @@ SIZE, PER_SPORT, LEGS, MULTI_FLOOR, LEG_COST = 20, 3, 2, 2.00, 0.02
 ONLY_PER_SPORT, ONLY_TOTAL = 1, 4  # market-only rows on the best board
 
 
-def end_of(horizon, now):
-    if horizon == "today":
-        return now.astimezone(PERTH).replace(hour=23, minute=59, second=59, microsecond=0).astimezone(timezone.utc)
-    return now + timedelta(hours=48 if horizon == "48h" else 24 * 7)
+# Hours from now. The windows do not overlap, so no event sits on two horizons.
+WINDOWS = {"today": (0, 24), "48h": (24, 48), "week": (48, 24 * 7)}
+
+
+def window(horizon, now):
+    return tuple((now + timedelta(hours=h)).strftime(FORMAT) for h in WINDOWS[horizon])
 
 
 def net(price, commission):
@@ -39,12 +41,17 @@ def latest_prices(conn, start, end):
             held = out[row["market_id"]] = (row, {}, row["fetched_at_utc"])
         if row["fetched_at_utc"] == held[2]:
             held[1][row["runner"]] = row["price"]
+    for row, prices, _ in out.values():  # ladders stored before lines were paired
+        if row["market_type"] == "LINE":
+            even = markets.even_line(prices)
+            prices.clear()
+            prices.update(even)
     return out
 
 
 def entries(conn, horizon, now, commission):
     """One row per market: the gated pick, else the market's own favourite."""
-    start, end = now.strftime(FORMAT), end_of(horizon, now).strftime(FORMAT)
+    start, end = window(horizon, now)
     picks = {r[0]: (r[1], r[2]) for r in conn.execute(
         "SELECT t.market_id, t.selection, t.confidence FROM trial_ticket t JOIN market m ON m.market_id = "
         "t.market_id WHERE m.event_start_utc > ? AND m.event_start_utc <= ? AND t.selection_source = 'FUSION' "
@@ -141,7 +148,7 @@ def build(conn, horizon, now, commission):
 
 def counts(conn, now):
     """Open markets per sport over the next week."""
-    start, end = now.strftime(FORMAT), end_of("week", now).strftime(FORMAT)
+    start, end = now.strftime(FORMAT), window("week", now)[1]
     found = dict(conn.execute(
         "SELECT sport, COUNT(*) FROM market m WHERE event_start_utc > ? AND event_start_utc <= ? AND "
         "market_type <> 'FUTURES' AND EXISTS (SELECT 1 FROM quote_history q WHERE q.market_id = m.market_id) "
@@ -155,7 +162,7 @@ def search(conn, text, now):
     wanted = text.strip().lower()
     if len(wanted) < 2 or len(wanted) > 60:
         raise ValueError("search for 2 to 60 characters")
-    start, end = now.strftime(FORMAT), end_of("week", now).strftime(FORMAT)
+    start, end = now.strftime(FORMAT), window("week", now)[1]
     out = []
     for market_id, (row, prices, at) in latest_prices(conn, start, end).items():
         fields = [row["venue"] or "", row["market_name"] or "", markets.NAMES.get(row["sport"], row["sport"])]

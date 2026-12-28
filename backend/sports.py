@@ -125,6 +125,8 @@ def store(conn, catalogue, books, price_of, now):
         names = {r["selectionId"]: r["runnerName"] for r in market.get("runners", [])}
         prices = [(label(names[r["selectionId"]], r.get("handicap")), price_of(r)) for r in book["runners"]
                   if r.get("status") == "ACTIVE" and r["selectionId"] in names and price_of(r)]
+        if row["market_type"] == "LINE":
+            prices = list(markets.even_line(dict(prices)).items())
         if not prices:
             continue
         listed.append(row)
