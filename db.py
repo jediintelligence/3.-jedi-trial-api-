@@ -6,6 +6,7 @@ tests only, since Render's disk is wiped on every deploy.
 import os
 import sqlite3
 import threading
+import time
 
 import engine
 from operators import OPERATORS
@@ -18,7 +19,7 @@ TABLES = ("operator_registry", "operator_market_type", "settlement_authority", "
           "members", "invite_code", "self_confirm", "schema_migrations",
           "provider_limit", "agent_call", "agent_read", "coach_note", "agent_version",
           "agent_proposal", "shadow_read", "plugin_log", "agent_message", "signal",
-          "agent_veto", "field_snapshot", "scratching", "card_note", "fetch_log", "market_state", "competition", "clv_sample")
+          "agent_veto", "field_snapshot", "scratching", "card_note", "fetch_log", "market_state", "competition", "clv_sample", "track")
 
 
 def postgres_target():
@@ -48,8 +49,11 @@ def connect():
     if backend() == "postgres":
         import pg
         conn = getattr(_kept, "conn", None)
-        if conn is None or not conn.alive():
+        if conn is not None and (conn.raw.closed or (time.monotonic() - conn.checked > 30 and not conn.alive())):
+            conn = None
+        if conn is None:
             conn = _kept.conn = pg.Connection(postgres_target(), keep=True)
+        conn.checked = time.monotonic()
         return conn
     conn = sqlite3.connect(os.getenv("JEDI_PHASE4_DB", engine.DB_PATH), timeout=10)
     conn.execute("PRAGMA foreign_keys = ON")
@@ -79,7 +83,6 @@ def init_db():
                 racing_authorities.seed(conn)
                 from fetcher import WA_VENUES  # fetcher imports this module
                 racing_authorities.backfill(conn, WA_VENUES)
-                racing_authorities.correct(conn)
             report(conn)
             return
         engine.apply_migrations(conn)
@@ -148,7 +151,6 @@ def init_db():
             store.create(conn)
             from fetcher import WA_VENUES  # fetcher imports this module
             racing_authorities.backfill(conn, WA_VENUES)
-            racing_authorities.correct(conn)
             conn.execute("UPDATE quote_governor SET daily_budget = 12")
         report(conn)
     finally:

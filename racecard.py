@@ -6,6 +6,8 @@ consent. Nothing here reads results, and no lock or ticket depends on it.
 import json
 import re
 
+from backend import pool
+
 _cache = {}  # market_id -> catalogue entry with runner metadata
 
 # Fields the feature sets ask for that Betfair's runner metadata does not carry.
@@ -40,12 +42,12 @@ def form_record(text):
 def fetch(client, market_ids):
     """One request per 40 markets, and only for markets not already held."""
     wanted = [i for i in market_ids if i not in _cache]
-    for start in range(0, len(wanted), 40):
-        chunk = wanted[start:start + 40]
-        for market in client.call("listMarketCatalogue", {
-                "filter": {"marketIds": chunk},
-                "marketProjection": ["RUNNER_DESCRIPTION", "RUNNER_METADATA"],
-                "maxResults": len(chunk)}):
+    chunks = [wanted[start:start + 40] for start in range(0, len(wanted), 40)]
+    for found in pool.fetch(lambda chunk: client.call("listMarketCatalogue", {
+            "filter": {"marketIds": chunk},
+            "marketProjection": ["RUNNER_DESCRIPTION", "RUNNER_METADATA"],
+            "maxResults": len(chunk)}), chunks):
+        for market in found:
             if any(r.get("metadata") for r in market.get("runners", [])):
                 _cache[market["marketId"]] = market
     held = {i: _cache[i] for i in market_ids if i in _cache}
@@ -95,27 +97,28 @@ def runners(sport, detail):
 
 
 def store(conn, markets, details):
-    """Save what parses. A market that does not is logged and otherwise left alone."""
-    parsed, saved = 0, []
+    """Save what parses, in one batch. A market that does not is logged and left alone."""
+    parsed, saved, races, inserts = 0, [], [], []
     for m in markets:
         market_id = m["market_id"]
         try:
             _, distance, race_class = race(m["market_name"])
-            with conn:
-                conn.execute("UPDATE market SET distance_m = ?, race_class = ? WHERE market_id = ?",
-                             (distance, race_class, market_id))
+            races.append((distance, race_class, market_id))
+            if market_id not in details:  # cards are fetched only for the next day
+                continue
             rows = runners(m["sport"], details[market_id])
-            with conn:
-                conn.executemany(
-                    "INSERT OR REPLACE INTO runner (market_id, selection_id, saddlecloth, name, barrier, "
-                    "weight, weight_units, jockey, form, form_record) VALUES (:market_id, :selection_id, "
-                    ":saddlecloth, :name, :barrier, :weight, :weight_units, :jockey, :form, :form_record)",
-                    [{**row, "market_id": market_id,
-                      "form_record": row["form_record"] and json.dumps(row["form_record"])} for row in rows])
+            inserts += [{**row, "market_id": market_id,
+                         "form_record": row["form_record"] and json.dumps(row["form_record"])} for row in rows]
             parsed += 1
             saved += rows
         except Exception as exc:
             print(f"[racecard] RACECARD_PARSE_FAILED market={market_id} ({type(exc).__name__})", flush=True)
+    with conn:
+        conn.executemany("UPDATE market SET distance_m = ?, race_class = ? WHERE market_id = ?", races)
+        conn.executemany(
+            "INSERT OR REPLACE INTO runner (market_id, selection_id, saddlecloth, name, barrier, "
+            "weight, weight_units, jockey, form, form_record) VALUES (:market_id, :selection_id, "
+            ":saddlecloth, :name, :barrier, :weight, :weight_units, :jockey, :form, :form_record)", inserts)
     counts = ", ".join(f"{k} {sum(1 for r in saved if r[k] is not None)}"
                        for k in ("barrier", "weight", "jockey", "form", "form_record"))
     print(f"[racecard] {parsed} of {len(markets)} markets; {len(saved)} runners: {counts}; "

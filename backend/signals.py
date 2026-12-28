@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 import db
 import engine
 
-from backend import dispatch, sheets, store
+from backend import dispatch, pool, sheets, store
 
 HORIZON = timedelta(hours=2)  # only races near enough to lock are worth a call
 MARKET_SECONDS = 15           # a market slower than this is dropped, alone
@@ -55,19 +55,26 @@ class Cycle:
         self.signals, self.used = {}, {}
         self.started = time.monotonic()
         horizon = (now + HORIZON).strftime(FORMAT)
-        for m in sorted(markets, key=lambda m: m["event_start_utc"]):
-            if m["sport"] not in sheets.SPORTS or not self.cycle < m["event_start_utc"] <= horizon:
-                continue
-            if not self._time_left():
-                print(f"[agents] cycle limit reached; {m['market_id']} dropped", flush=True)
-                continue
-            try:
-                self.signals[m["market_id"]] = _within(MARKET_SECONDS, lambda gone, m=m: dispatch.run_market(
-                    m["market_id"], m["sport"], self.cycle, True, gone))
-            except TimeoutError:
-                print(f"[agents] {m['market_id']} timed out; dropped", flush=True)
-            except Exception as exc:  # the message could echo a secret
-                print(f"[agents] {m['market_id']} failed ({type(exc).__name__}); no agent input", flush=True)
+        due = [m for m in sorted(markets, key=lambda m: m["event_start_utc"])
+               if m["sport"] in sheets.SPORTS and self.cycle < m["event_start_utc"] <= horizon]
+        results = pool.run(lambda m, gone: dispatch.run_market(m["market_id"], m["sport"], self.cycle, True, gone),
+                           due, deadline=DEADLINE, per_item=MARKET_SECONDS)
+        for m, (done, value) in zip(due, results):
+            if done:
+                self.signals[m["market_id"]] = value
+            else:  # the message could echo a secret
+                print(f"[agents] {m['market_id']} dropped ({type(value).__name__})", flush=True)
+        # Read once, not once per market.
+        self.held_vetoes, self.fields = {}, {}
+        try:
+            def load(conn):
+                for market_id, runner, reason in conn.execute(
+                        "SELECT market_id, runner, reason FROM agent_veto WHERE agent = 'SKEPTIC'").fetchall():
+                    self.held_vetoes.setdefault(market_id, {})[runner] = reason
+                self.fields = _latest_fields(conn, self.cycle)
+            store.run(load)
+        except Exception as exc:
+            print(f"[agents] veto read failed ({type(exc).__name__})", flush=True)
 
     def _time_left(self):
         return time.monotonic() - self.started < DEADLINE
@@ -77,16 +84,12 @@ class Cycle:
 
     def vetoes(self, market_id):
         """{runner: reason} from the skeptic, on this and earlier cycles."""
-        try:
-            return store.run(lambda c: {r[0]: r[1] for r in c.execute(
-                "SELECT runner, reason FROM agent_veto WHERE market_id = ? AND agent = 'SKEPTIC'",
-                (market_id,)).fetchall()})
-        except Exception as exc:
-            print(f"[agents] veto read failed ({type(exc).__name__})", flush=True)
-            return {}
+        return dict(self.held_vetoes.get(market_id, {}))
 
     def skeptic(self, market_id, pick):
         """Ask the skeptic about a pick that passed. True if it vetoed it."""
+        if market_id not in self.signals:  # only races near enough to be read
+            return False
         try:
             signal = _within(MARKET_SECONDS, lambda gone: dispatch.run_skeptic(
                 market_id, self.cycle, self._time_left()))
@@ -102,6 +105,7 @@ class Cycle:
                 "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (market_id, runner, agent) DO NOTHING",
                 (market_id, pick, "SKEPTIC", signal["version"], signal["provider"], signal["call_id"], reason,
                  engine.now_utc())))
+            self.held_vetoes.setdefault(market_id, {})[pick] = reason
             return True
         except Exception as exc:
             print(f"[agents] skeptic failed ({type(exc).__name__}); no veto", flush=True)
@@ -131,10 +135,8 @@ class Reader:
         signals = self.cycle.signals.get(market_id, {})
         if not signals:
             return reads
-        row = store.run(lambda c: c.execute(
-            "SELECT runners FROM field_snapshot WHERE market_id = ? ORDER BY at_utc DESC LIMIT 1",
-            (market_id,)).fetchone())
-        ids = {name: int(i) for i, name in json.loads(row[0]).items()} if row else {}
+        row = self.cycle.fields.get(market_id)
+        ids = {name: int(i) for i, name in json.loads(row[1]).items()} if row else {}
         probs, vetoed, weights, drift = dict(reads.probs), set(reads.vetoed), {}, {}
         for name, signal in signals.items():
             weights[name] = signal["weight"]
@@ -165,8 +167,9 @@ def field_changes(conn, payload, markets, now):
     """Keep each open market's field. A name missing since last time is a scratching."""
     books = {b["marketId"]: b for b in payload["books"]}
     catalogue = {m["marketId"]: m for m in payload["catalogue"]}
-    stamp, found = now.strftime(FORMAT), 0
+    stamp, gone, fields = now.strftime(FORMAT), [], []
     with conn:
+        held = _latest_fields(conn, stamp)
         for m in markets:
             book = books.get(m["market_id"])
             if m["event_start_utc"] <= stamp or not book or book.get("status") != "OPEN" or book.get("inplay"):
@@ -174,17 +177,27 @@ def field_changes(conn, payload, markets, now):
             names = {r["selectionId"]: r["runnerName"] for r in catalogue[m["market_id"]].get("runners", [])}
             field = {str(r["selectionId"]): names[r["selectionId"]] for r in book["runners"]
                      if r.get("status") == "ACTIVE" and r["selectionId"] in names}
-            last = conn.execute("SELECT at_utc, runners FROM field_snapshot WHERE market_id = ? "
-                                "ORDER BY at_utc DESC LIMIT 1", (m["market_id"],)).fetchone()
+            last = held.get(m["market_id"])
             before = json.loads(last[1]) if last else {}
             if field and len(field) < len(before):
-                for runner in sorted(set(before.values()) - set(field.values())):
-                    conn.execute(
-                        "INSERT INTO scratching (market_id, runner, detected_at_utc, previous_at_utc, "
-                        "count_before, count_after, source) VALUES (?,?,?,?,?,?,?) "
-                        "ON CONFLICT (market_id, runner) DO NOTHING",
-                        (m["market_id"], runner, stamp, last[0], len(before), len(field), "betfair listMarketBook"))
-                    found += 1
-            conn.execute("INSERT OR IGNORE INTO field_snapshot (market_id, at_utc, runner_count, runners) "
-                         "VALUES (?,?,?,?)", (m["market_id"], stamp, len(field), json.dumps(field)))
-    return found
+                gone += [(m["market_id"], runner, stamp, last[0], len(before), len(field), "betfair listMarketBook")
+                         for runner in sorted(set(before.values()) - set(field.values()))]
+            fields.append((m["market_id"], stamp, len(field), json.dumps(field)))
+        conn.executemany(
+            "INSERT INTO scratching (market_id, runner, detected_at_utc, previous_at_utc, "
+            "count_before, count_after, source) VALUES (?,?,?,?,?,?,?) "
+            "ON CONFLICT (market_id, runner) DO NOTHING", gone)
+        conn.executemany("INSERT OR IGNORE INTO field_snapshot (market_id, at_utc, runner_count, runners) "
+                         "VALUES (?,?,?,?)", fields)
+    return len(gone)
+
+
+def _latest_fields(conn, after):
+    """{market_id: (at, runners)}: the newest field of each market still to start."""
+    out = {}
+    for market_id, at, runners in conn.execute(
+            "SELECT f.market_id, f.at_utc, f.runners FROM field_snapshot f JOIN market m ON m.market_id = "
+            "f.market_id WHERE m.event_start_utc > ?", (after,)).fetchall():
+        if market_id not in out or at > out[market_id][0]:
+            out[market_id] = (at, runners)
+    return out

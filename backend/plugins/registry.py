@@ -7,7 +7,6 @@ import hashlib
 import json
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import engine
@@ -16,7 +15,6 @@ import weather
 from backend import store
 
 TTL, TIMEOUT, TRIPS, COOL = 60, 5, 3, 300
-_pool = ThreadPoolExecutor(max_workers=2)
 _cache, _fails = {}, {}
 
 
@@ -130,7 +128,9 @@ def run(name, market_id, allowed):
     if count >= TRIPS and now - since < COOL:
         return {"available": False, "note": "plugin paused after failures"}
     try:
-        result = _pool.submit(_query, name, market_id).result(TIMEOUT)
+        result = _query(name, market_id)
+        if time.monotonic() - now > TIMEOUT:
+            raise TimeoutError
     except Exception as exc:
         _fails[name] = (count + 1, now)
         return {"available": False, "note": f"plugin failed: {type(exc).__name__}"}

@@ -4,14 +4,15 @@ from pathlib import Path
 
 import db
 
-SQL = Path(__file__).parent.parent / "migrations" / "007_agents.sql"
+FILES = [Path(__file__).parent.parent / "migrations" / n for n in ("007_agents.sql", "008_tracks.sql")]
 
 
 def create(conn):
-    text = re.sub(r"(?m)^--.*$", "", SQL.read_text()).replace("__SCHEMA__.", "")
-    for statement in text.split(";"):
-        if statement.strip().startswith("CREATE TABLE"):
-            conn.execute(statement)
+    for path in FILES:
+        text = re.sub(r"(?m)^--.*$", "", path.read_text()).replace("__SCHEMA__.", "")
+        for statement in text.split(";"):
+            if statement.strip().startswith("CREATE TABLE"):
+                conn.execute(statement)
 
 
 def rows(conn, sql, args=()):

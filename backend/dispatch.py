@@ -224,12 +224,11 @@ def publish(conn, market_id, cycle, signal):
     features = [(f"{name}.win_prob", runner, value) for runner, value in body["probabilities"].items()]
     features += [(f"{name}.veto", runner, 1.0) for runner in body["veto"]]
     features += [(f"{name}.drift", runner, value) for runner, value in body.get("drift", {}).items()]
-    for feature, runner, value in features:
-        conn.execute(
+    conn.executemany(
             "INSERT INTO signal (signal_id, cycle, market_id, feature, runner, value, agent, version, provider, "
             "call_id, at_utc) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (uuid.uuid4().hex, cycle, market_id, feature, runner, value, name, signal["version"],
-             signal["provider"], signal["call_id"], engine.now_utc()))
+        [(uuid.uuid4().hex, cycle, market_id, feature, runner, value, name, signal["version"],
+          signal["provider"], signal["call_id"], engine.now_utc()) for feature, runner, value in features])
 
 
 def _signal(sheet, body, provider="rules", call_id="rules"):

@@ -39,20 +39,23 @@ def gates(prices, runner, age=0):
     return {"p": round(p, 4), "floor": floor, "failed": failed, "flags": flags}
 
 
-def write(conn, market_id, market_type, prices, stamp):
-    """The market's favourite as a real ticket. A locked one is left alone."""
-    if len(prices) < 2:
-        return
-    runner = min(prices, key=lambda r: (prices[r], r))
-    found = gates(prices, runner)
-    changed = conn.execute(
+def write_all(conn, favourites, stamp):
+    """Each market's favourite as a real ticket, in one batch. A locked one is left alone."""
+    locked = {r[0] for r in conn.execute("SELECT ticket_id FROM trial_ticket WHERE chain_seq IS NOT NULL").fetchall()}
+    tickets, quotes = [], []
+    for market_id, market_type, prices in favourites:
+        if len(prices) < 2 or f"BF-{market_id}" in locked:
+            continue
+        runner = min(prices, key=lambda r: (prices[r], r))
+        found = gates(prices, runner)
+        tickets.append((f"BF-{market_id}", market_id, market_type, runner, fusion.PAPER_STAKE, found["p"],
+                        found["floor"], ",".join(found["failed"]), runner, ",".join(found["flags"])))
+        quotes.append((f"BF-{market_id}", prices[runner], stamp))
+    conn.executemany(
         "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake, "
         "selection_source, confidence, floor_price, stub, gates_failed, gates_pick, gates_flags, agents) "
         "VALUES (?,?,?,'betfair_au',?,?,'FAVOURITE',?,?,0,?,?,?,'[]') ON CONFLICT(ticket_id) DO UPDATE SET "
         "selection = excluded.selection, confidence = excluded.confidence, floor_price = excluded.floor_price, "
         "gates_failed = excluded.gates_failed, gates_pick = excluded.gates_pick, gates_flags = excluded.gates_flags "
-        "WHERE trial_ticket.chain_seq IS NULL",
-        (f"BF-{market_id}", market_id, market_type, runner, fusion.PAPER_STAKE, found["p"], found["floor"],
-         ",".join(found["failed"]), runner, ",".join(found["flags"]))).rowcount
-    if changed:
-        conn.execute("INSERT OR REPLACE INTO quote VALUES (?, ?, ?)", (f"BF-{market_id}", prices[runner], stamp))
+        "WHERE trial_ticket.chain_seq IS NULL", tickets)
+    conn.executemany("INSERT OR REPLACE INTO quote VALUES (?, ?, ?)", quotes)

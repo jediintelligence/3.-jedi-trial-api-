@@ -8,7 +8,7 @@ import db
 import engine
 from operators import BUTTONS, OPERATORS
 
-from backend import boards, markets, ondemand, sports, store
+from backend import boards, markets, ondemand, racing_authorities, sports, store
 
 product = Blueprint("product", __name__)
 COMMISSION = next(o["commission"] for o in OPERATORS if o["name"] == "Betfair AU")
@@ -56,6 +56,21 @@ def tick():
                                             (int(allow), str(sport), str(name))).rowcount)
     if not changed:
         raise ValueError("the feed has not returned that name")
+    return jsonify(status="saved")
+
+
+@product.get("/tracks")
+def tracks():
+    return jsonify(unmatched=store.run(racing_authorities.unmatched),
+                   owner=bool(g.member and g.member.get("owner")))
+
+
+@product.post("/tracks")
+def place_track():
+    if not (g.member and g.member.get("owner")):
+        return jsonify(error="only the owner can do this"), 403
+    data = request.get_json(silent=True) or {}
+    store.run(lambda c: racing_authorities.map_track(c, str(data.get("name")), data.get("state")))
     return jsonify(status="saved")
 
 

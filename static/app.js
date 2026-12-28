@@ -70,6 +70,7 @@ const EMPTY = {
   '/boards?horizon=today': {singles: [], multis: [], best: [], rail: [], operators: [], commission: 0},
   '/futures': {markets: [], book: [], owner: false, stake_range: [10, 15]},
   '/competitions': {competitions: [], owner: false},
+  '/tracks': {unmatched: [], owner: false},
   '/agents/data': {agents: [], providers: [], switched_off: [], notes: [], proposals: [], used_today: 0, cap: 0, owner: false, throttled: false},
   '/me': {}, '/version': {commit: '', mode: ''}
 };
@@ -567,6 +568,20 @@ async function competitionBox(d) {
     note('Every name the feed has returned. Only those switched on are loaded, from the next fetch.'),
     ...(found.competitions.length ? found.competitions.map(line) : [note('None returned yet.')]), said);
 }
+// Tracks the feed returned whose time zone cannot say the state. Nothing is locked there until one is picked.
+async function trackBox() {
+  const found = await api('/tracks');
+  const said = el('p', 'muted small', '');
+  const line = name => row(name.replace(/\b\w/g, m => m.toUpperCase()), el('div', 'tabs', ...['NSW', 'VIC', 'TAS'].map(state => {
+    const b = el('button', 'secondary-button small-button', state);
+    b.disabled = !found.owner;
+    b.onclick = () => act(said, b, () => send('/tracks', {name, state}));
+    return b;
+  })));
+  return el('details', 'card disclosure', el('summary', '', 'Tracks to match (' + found.unmatched.length + ')'),
+    note('Racing on these cannot lock until you say which state they are in.'),
+    ...(found.unmatched.length ? found.unmatched.map(line) : [note('All matched.')]), said);
+}
 async function boardsScreen() {
   const d = await api('/boards?horizon=' + view_.horizon);
   const rows = d[view_.board].filter(r => !view_.sport || (r.sports || [r.sport]).includes(view_.sport));
@@ -583,7 +598,7 @@ async function boardsScreen() {
     })),
     toggles(view_.board, [['singles', 'Singles'], ['multis', 'Multis'], ['best', 'Best 20']], v => { view_.board = v; }),
     ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(note(why))]),
-    slipBox(d), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
+    slipBox(d), searchBox(), await trackBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
 }
 async function futuresScreen() {
   const d = await api('/futures');
@@ -799,7 +814,7 @@ const screens = {
       more,
       box(head('AI agents on this pick'), ...(contributors(c).length
         ? contributors(c).map(a => row(agentName(a.agent), 'v' + a.version + ' \u2022 ' + (a.provider === 'rules' ? 'plain rules' : a.provider)))
-        : [note(marketOnly(c) ? 'None. Prices only: there is no data for this sport.' : 'None. Made from the racecard rules and the market only.')])),
+        : [note(marketOnly(c) ? 'None. Prices only: there is no form data for it.' : 'None. Made from the racecard rules and the market only.')])),
       await newsBox(c),
       box(item('card', 'Full Analysis', 'Price movement and model', null, '#analytics/' + at),
         item('evidence', 'Gate results', 'Evidence gates', null, '#gates/' + at),

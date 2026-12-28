@@ -59,7 +59,7 @@ class Scheduler:
         try:
             if not self.looked:
                 self.looked = True
-                if not conn.execute("SELECT 1 FROM competition LIMIT 1").fetchone():
+                if not conn.execute("SELECT 1 FROM track LIMIT 1").fetchone():
                     return "cycle"
             return locker.due_kind(conn)
         finally:

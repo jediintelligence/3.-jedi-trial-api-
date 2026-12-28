@@ -10,7 +10,7 @@ TEMPORARY = ("HRN",)  # until World Championships is named
 EVENT_TYPES = {"Australian Rules": "AFL", "Rugby League": "NRL", "Basketball": "NBA", "Tennis": "TENNIS",
                "Cricket": "CRICKET", "Boxing": "COMBAT", "Mixed Martial Arts": "COMBAT"}
 # Every name the feed returns is kept. These five start switched on; all else starts off.
-SEEDED = {"NBA": r"^NBA( 20\d\d.*)?$", "CRICKET": r"(Big Bash|\bBBL\b)", "COMBAT": r"\bUFC\b",
+SEEDED = {"AFL": r"^AFL$", "NRL": r"^NRL$", "NBA": r"^NBA( 20\d\d.*)?$", "CRICKET": r"(Big Bash|\bBBL\b)", "COMBAT": r"\bUFC\b",
           # The summer events and the Slams carry no ATP or WTA in their names. Recheck before January.
           "TENNIS": r"\b(ATP|WTA)\b|Australian Open|French Open|Roland Garros|Wimbledon|US Open|United Cup|"
                     r"Brisbane|Sydney|Adelaide|Melbourne Summer"}
@@ -21,6 +21,8 @@ def seeded(sport, name):
     return bool(sport in SEEDED and re.search(SEEDED[sport], name, re.I) and not re.search(NOT_SEEDED, name, re.I))
 
 
+NEEDS_FORM = ("GRY",)  # no form source yet: price arithmetic only until one exists
+FUTURES_ONLY = ("AFL", "NRL")
 MATCH_CODES = ["MATCH_ODDS"]
 LINE_CODES = ["HANDICAP"]
 FUTURES_CODES = ["OUTRIGHT_WINNER", "WINNER", "TOURNAMENT_WINNER"]

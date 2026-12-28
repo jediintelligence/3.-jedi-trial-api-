@@ -6,6 +6,7 @@ sqlite3.IntegrityError are raised as that.
 import os
 import re
 import sqlite3
+import time
 from pathlib import Path
 
 import psycopg
@@ -72,8 +73,15 @@ class Cursor:
         return self
 
     def executemany(self, sql, rows):
-        for row in rows:
-            self.execute(sql, row)
+        rows = list(rows)
+        if not rows:
+            return self
+        if sql.lstrip().split(None, 1)[0].upper() in ("INSERT", "UPDATE", "DELETE"):
+            self.conn.begin()
+        try:  # psycopg sends these down one pipeline
+            self.raw.executemany(translate(sql, rows[0]), [_adapt(row) for row in rows])
+        except (psycopg.IntegrityError, psycopg.DataError) as exc:
+            raise sqlite3.IntegrityError(exc.diag.message_primary or type(exc).__name__) from None
         return self
 
     def fetchone(self):
@@ -100,7 +108,7 @@ class Connection:
     def __init__(self, target, keep=False):
         """target is a connection string, or a dict of psycopg connect arguments.
         A kept connection survives close(), which only drops an open transaction."""
-        self.keep = keep
+        self.keep, self.checked = keep, time.monotonic()
         url, parts = ("", target) if isinstance(target, dict) else (target, {})
         try:
             self.raw = psycopg.connect(url, autocommit=True, connect_timeout=10, **parts)

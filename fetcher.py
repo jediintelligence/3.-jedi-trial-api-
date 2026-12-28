@@ -21,7 +21,7 @@ import fusion
 import hard_gates
 import racecard
 import weather
-from backend import markets as markets_config, racing_authorities, signals, sports
+from backend import market_only, markets as markets_config, pool, racing_authorities, signals, sports
 
 LOGIN_URL = "https://identitysso.betfair.com.au/api/login"  # Australia / NZ login
 API = "https://api.betfair.com/exchange/betting/rest/v1.0/"
@@ -151,11 +151,10 @@ def collect(client, now):
         "marketProjection": ["EVENT", "EVENT_TYPE", "MARKET_START_TIME", "RUNNER_DESCRIPTION"],
         "sort": "FIRST_TO_START", "maxResults": 1000})
     ids = [m["marketId"] for m in catalogue if _is_au(m)]
-    books = []
-    for i in range(0, len(ids), 40):  # Betfair's data limit for best offers
-        books += client.call("listMarketBook", {
-            "marketIds": ids[i:i + 40], "priceProjection": {"priceData": ["EX_BEST_OFFERS"]}})
-    return {"catalogue": catalogue, "books": books}
+    chunks = [ids[i:i + 40] for i in range(0, len(ids), 40)]  # Betfair's data limit for best offers
+    books = pool.fetch(lambda chunk: client.call("listMarketBook", {
+        "marketIds": chunk, "priceProjection": {"priceData": ["EX_BEST_OFFERS"]}}), chunks)
+    return {"catalogue": catalogue, "books": [b for part in books for b in part]}
 
 
 def _is_wa(market):
@@ -266,6 +265,26 @@ def fetch_sports(conn, client, now):
         print(f"[sports] FAILED ({type(exc).__name__})", flush=True)
 
 
+def has_form(sport, market_id, cards):
+    try:
+        return any(r["form_record"] for r in racecard.runners(sport, cards[market_id]))
+    except Exception:
+        return False
+
+
+def price_ticket(runners):
+    """A market-only ticket: the favourite, gated on price arithmetic alone."""
+    prices = {r[1]: r[3] for r in runners if r[3]}
+    if len(prices) < 2 or len(prices) < len(runners):
+        return None
+    runner = min(prices, key=lambda r: (prices[r], r))
+    found = market_only.gates(prices, runner)
+    return {"selection": runner, "fused_price": prices[runner], "source": "FAVOURITE",
+            "confidence": found["p"], "floor_price": found["floor"], "stake": fusion.PAPER_STAKE,
+            "failed": found["failed"], "flags": found["flags"], "checked": runner, "stub": 0,
+            "ratios": {}, "field": len(prices), "case": None, "veto_reason": None, "agents": "[]"}
+
+
 def parse(payload, now, reader=None, cards=None, agents=None):
     """(markets, tickets). One ticket per open market."""
     reader = reader or reader_for(payload, cards or {}, {})
@@ -291,6 +310,11 @@ def parse(payload, now, reader=None, cards=None, agents=None):
                    for r in book["runners"]
                    if r.get("status") == "ACTIVE" and r["selectionId"] in names]
         sport = markets[-1]["sport"]
+        if sport in markets_config.NEEDS_FORM and not has_form(sport, market_id, cards or {}):
+            ticket = price_ticket(runners)
+            if ticket:
+                tickets.append({"ticket_id": f"BF-{market_id}", "market_id": market_id, **ticket})
+            continue
         vetoes = agents.vetoes(market_id) if agents else {}
         ticket = choose(market_id, sport, runners, reader, now, vetoes)
         if ticket and agents and ticket["source"] == "FUSION" and agents.skeptic(market_id, ticket["selection"]):
@@ -345,16 +369,14 @@ def report_separation(tickets):
 
 def store_markets(conn, markets):
     with conn:
-        for m in markets:
-            conn.execute(MARKET_SQL, m)
+        conn.executemany(MARKET_SQL, markets)
 
 
 def store_states(conn, payload):
     with conn:
-        for m in payload["catalogue"]:
-            if _is_au(m):
-                racing_authorities.remember(conn, m["marketId"], m.get("event", {}).get("timezone"),
-                                            m.get("event", {}).get("venue"))
+        racing_authorities.remember_all(conn, [
+            (m["marketId"], m.get("event", {}).get("timezone"), m.get("event", {}).get("venue"))
+            for m in payload["catalogue"] if _is_au(m)])
 
 
 MARKET_SQL = ("INSERT INTO market (market_id, sport, market_type, event_start_utc, "
@@ -371,31 +393,30 @@ def store(conn, markets, tickets, now):
     with conn:
         conn.execute("CREATE TABLE IF NOT EXISTS quote (ticket_id TEXT PRIMARY KEY, "
                      "fused_price REAL NOT NULL, fetched_at_utc TEXT NOT NULL)")
-        for m in markets:
-            conn.execute(MARKET_SQL, m)
-        written = 0
-        for t in tickets:
-            # chain_seq is set only by lock_ticket, so a locked row is left alone.
-            changed = conn.execute(
-                "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, "
-                "selection, stake, selection_source, confidence, floor_price, stub, gates_failed, gates_pick, gates_flags, agents, veto_reason) "
-                "VALUES (?, ?, 'MATCH', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(ticket_id) DO UPDATE SET selection = excluded.selection, "
-                "selection_source = excluded.selection_source, stake = excluded.stake, "
-                "confidence = excluded.confidence, floor_price = excluded.floor_price, "
-                "stub = excluded.stub, gates_failed = excluded.gates_failed, "
-                "gates_pick = excluded.gates_pick, gates_flags = excluded.gates_flags, "
-                "agents = excluded.agents, veto_reason = excluded.veto_reason "
-                "WHERE trial_ticket.chain_seq IS NULL",
-                (t["ticket_id"], t["market_id"], OPERATOR, t["selection"], t.get("stake", STAKE),
-                 t["source"], t.get("confidence"), t.get("floor_price"), t.get("stub", 0),
-                 ",".join(t["failed"]) if "failed" in t else None, t.get("checked"), ",".join(t.get("flags") or []),
-                 t.get("agents"), t.get("veto_reason"))).rowcount
-            if changed:
-                written += 1
-                conn.execute("INSERT OR REPLACE INTO quote VALUES (?, ?, ?)",
-                             (t["ticket_id"], t["fused_price"], now.strftime(UTC_FORMAT)))
-    return written
+        conn.executemany(MARKET_SQL, markets)
+        # chain_seq is set only by lock_ticket, so a locked row is left alone.
+        locked = {r[0] for r in conn.execute(
+            "SELECT ticket_id FROM trial_ticket WHERE chain_seq IS NOT NULL").fetchall()}
+        open_ = [t for t in tickets if t["ticket_id"] not in locked]
+        conn.executemany(
+            "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, "
+            "selection, stake, selection_source, confidence, floor_price, stub, gates_failed, gates_pick, gates_flags, agents, veto_reason) "
+            "VALUES (?, ?, 'MATCH', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(ticket_id) DO UPDATE SET selection = excluded.selection, "
+            "selection_source = excluded.selection_source, stake = excluded.stake, "
+            "confidence = excluded.confidence, floor_price = excluded.floor_price, "
+            "stub = excluded.stub, gates_failed = excluded.gates_failed, "
+            "gates_pick = excluded.gates_pick, gates_flags = excluded.gates_flags, "
+            "agents = excluded.agents, veto_reason = excluded.veto_reason "
+            "WHERE trial_ticket.chain_seq IS NULL",
+            [(t["ticket_id"], t["market_id"], OPERATOR, t["selection"], t.get("stake", STAKE),
+              t["source"], t.get("confidence"), t.get("floor_price"), t.get("stub", 0),
+              ",".join(t["failed"]) if "failed" in t else None, t.get("checked"), ",".join(t.get("flags") or []),
+              t.get("agents"), t.get("veto_reason")) for t in open_])
+        stamp = now.strftime(UTC_FORMAT)
+        conn.executemany("INSERT OR REPLACE INTO quote VALUES (?, ?, ?)",
+                         [(t["ticket_id"], t["fused_price"], stamp) for t in open_])
+    return len(open_)
 
 
 def store_history(conn, payload, markets, now):
@@ -436,7 +457,9 @@ def prepare_agents(conn, payload, cards, now):
             print(f"[field] FAILED ({type(exc).__name__})", flush=True)
         if hard_gates.stub_allowed():
             return None
-        return signals.Cycle(markets, now)
+        no_form = {m["market_id"] for m in markets if m["sport"] in markets_config.NEEDS_FORM
+                   and not has_form(m["sport"], m["market_id"], cards)}
+        return signals.Cycle([m for m in markets if m["market_id"] not in no_form], now)
     except Exception as exc:
         print(f"[agents] FAILED ({type(exc).__name__}); picks made without them", flush=True)
         return None
@@ -447,6 +470,7 @@ last_governor = None  # the governor's answer to the latest run(), as given
 
 def run(conn, client, now=None, now_epoch=None):
     """Return (ok, message). One governor cycle covers every Betfair request."""
+    began = time.monotonic()
     now = now or datetime.now(timezone.utc)
     got = {}
 
@@ -476,7 +500,8 @@ def run(conn, client, now=None, now_epoch=None):
     try:
         reader = reader_for(got["payload"], got["cards"], forecasts(got["payload"]["catalogue"]))
         agents = prepare_agents(conn, got["payload"], got["cards"], now)
-        markets, tickets = parse(got["payload"], now, agents.reader(reader) if agents else reader, agents=agents)
+        markets, tickets = parse(got["payload"], now, agents.reader(reader) if agents else reader,
+                                 got["cards"], agents=agents)
         report_agents(got["payload"], reader, markets)
         report_separation(tickets)
         for t in tickets:
@@ -485,10 +510,6 @@ def run(conn, client, now=None, now_epoch=None):
         written = store(conn, markets, tickets, now)
         store_states(conn, got["payload"])
         fetch_sports(conn, client, now)
-        try:
-            print(f"[quotes] {store_history(conn, got['payload'], markets, now)} runner prices kept", flush=True)
-        except Exception as exc:  # the lines are extra; never cost the tickets
-            print(f"[quotes] HISTORY_FAILED ({type(exc).__name__})", flush=True)
         for m in got["payload"]["catalogue"]:
             if _is_wa(m):  # public market data only, to check the venue filter
                 event = m.get("event", {})
@@ -505,6 +526,7 @@ def run(conn, client, now=None, now_epoch=None):
               f"{fired} FUSION, {len(tickets) - fired} FAVOURITE; stopped by {stopped}; "
               f"stopped by mode alone {only_mode}", flush=True)
         print(f"[quotes] venue and race stored for {named} of {len(markets)} markets", flush=True)
+        print(f"[quotes] FETCH TOOK {time.monotonic() - began:.0f} s", flush=True)
     except Exception as exc:
         return False, f"STORE_FAILED:{type(exc).__name__}"
     return True, f"{len(markets)} AU racing markets, {written} tickets written"

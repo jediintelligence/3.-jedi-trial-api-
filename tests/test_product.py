@@ -11,7 +11,7 @@ import engine
 import fetcher
 import fusion
 from app import app
-from backend import boards, clv, markets, ondemand, racing_authorities, signals, sports, store
+from backend import boards, clv, markets, ondemand, pool, racing_authorities, signals, sports, store
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 
@@ -25,6 +25,7 @@ def own_database(monkeypatch, tmp_path):
     monkeypatch.setenv("JEDI_PHASE4_DB", str(tmp_path / "p.sqlite"))
     db.init_db()
     sports.reset()
+    monkeypatch.setattr(markets, "FUTURES_ONLY", ())  # most tests here use AFL and NRL matches
 
 
 def market(market_id, event, competition, prices, code="MATCH_ODDS", hours=3, betting="ODDS"):
@@ -183,10 +184,10 @@ def test_authorities_are_listed_for_every_sport():
 
 def test_only_the_five_seeded_start_switched_on():
     load(tick=False)
-    assert set(kinds()) == {"5.1", "6.1", "7.1"}  # Australian Open, Big Bash and UFC are in this feed
+    assert set(kinds()) == {"2.1", "2.3", "2.9", "5.1", "6.1", "7.1"}  # AFL is on too; NRL Premiership is not "NRL"
     for sport, name, on in (("NBA", "NBA", True), ("TENNIS", "ATP Brisbane 2027", True), ("TENNIS", "WTA Adelaide", True),
                             ("TENNIS", "ATP Challenger Tour", False), ("CRICKET", "Women's Big Bash League", False),
-                            ("COMBAT", "Boxing Matches", False), ("AFL", "AFL", False), ("NBA", "Australian NBL", False)):
+                            ("COMBAT", "Boxing Matches", False), ("AFL", "AFL Reserves", False), ("NBA", "Australian NBL", False)):
         assert markets.seeded(sport, name) is on, name
     names = {(c["sport"], c["name"]) for c in store.run(sports.competitions)}
     assert ("AFL", "AFL Reserves") in names and ("NBA", "Australian NBL") in names
@@ -282,7 +283,7 @@ def test_a_result_must_come_from_the_meetings_own_state():
         c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc) VALUES ('v1','TB','MATCH',?)", (iso(1),))
         c.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake) "
                   "VALUES ('v','v1','MATCH','betfair_au','X',1)")
-        racing_authorities.remember(c, "v1", "Australia/Sydney", "Ballarat")
+        racing_authorities.remember(c, "v1", "Australia/Melbourne")
     store.run(add)
     store.run(lambda c: racing_authorities.check(c, "v", "https://www.racing.com/results"))
     with pytest.raises(ValueError, match="racing.com"):
@@ -362,17 +363,48 @@ def test_boards_show_the_days_lock_ceiling():
     assert taps == {"used": 0, "limit": 6}
 
 
-def test_victoria_is_told_apart_from_new_south_wales():
-    from backend.racing_authorities import state_of
-    for venue in ("Ballarat", "Charlton", "Sandown Park", "Stony Creek", "Warrnambool", "Yarra Valley"):
-        assert state_of("Australia/Sydney", venue) == "VIC", venue
-    for venue in ("Bowraville", "Corowa", "Dubbo", "Gosford", "Grafton", "Lismore", "Maitland", "Sapphire Coast"):
-        assert state_of("Australia/Sydney", venue) == "NSW", venue
-    assert state_of("Australia/Sydney", "Nowhere Park") is None and state_of("Australia/Perth", "x") == "WA"
-
+def test_tracks_come_from_the_feed_and_eastern_ones_wait_for_a_state():
     def add(c):
-        c.execute("INSERT INTO market (market_id, sport, market_type, venue) VALUES ('wrong','TB','MATCH','Stony Creek')")
-        c.execute("INSERT INTO market_state (market_id, state) VALUES ('wrong','NSW')")
+        for mid, venue in (("b1", "Ballarat"), ("p1", "Pinjarra")):
+            c.execute("INSERT INTO market (market_id, sport, market_type, venue) VALUES (?,'TB','MATCH',?)", (mid, venue))
+        racing_authorities.remember_all(c, [("b1", "Australia/Sydney", "Ballarat"), ("p1", "Australia/Perth", "Pinjarra")])
     store.run(add)
-    store.run(racing_authorities.correct)
-    assert store.run(lambda c: c.execute("SELECT state FROM market_state WHERE market_id='wrong'").fetchone()) == ("VIC",)
+    assert store.run(racing_authorities.unmatched) == ["ballarat"]
+    assert not store.run(lambda c: racing_authorities.lockable(c, "b1"))
+    assert store.run(lambda c: racing_authorities.lockable(c, "p1"))
+    client, head = app.test_client(), owner_headers()
+    assert client.post("/tracks", json={"name": "typed", "state": "VIC"}, headers=head).status_code == 400
+    assert client.post("/tracks", json={"name": "ballarat", "state": "VIC"}, headers=head).status_code == 200
+    assert client.get("/tracks", headers=head).get_json()["unmatched"] == []
+    assert store.run(lambda c: c.execute("SELECT state FROM market_state WHERE market_id='b1'").fetchone()) == ("VIC",)
+
+
+
+def test_afl_and_nrl_load_futures_only(monkeypatch):
+    monkeypatch.setattr(markets, "FUTURES_ONLY", ("AFL", "NRL"))
+    assert markets.seeded("AFL", "AFL") and markets.seeded("NRL", "NRL") and not markets.seeded("AFL", "Brownlow Medal 2027")
+    load()
+    assert kinds()["2.9"] == "FUTURES" and not {"2.1", "2.3", "3.1"} & set(kinds())
+    board = app.test_client().get("/futures", headers=owner_headers()).get_json()
+    assert [m["market_id"] for m in board["markets"]] == ["2.9"]
+
+
+def test_greyhounds_without_form_are_market_only():
+    runners = [(1, "1. Fast", 2.3, 2.2), (2, "2. Slow", 5.0, 4.8), (3, "3. Other", 6.0, 5.8)]
+    ticket = fetcher.price_ticket(runners)
+    assert ticket["selection"] == "1. Fast" and ticket["flags"][0] == "MARKET_ONLY" and ticket["failed"] == []
+    assert not fetcher.has_form("GRY", "none", {})
+
+
+def test_the_pool_is_bounded_and_drops_a_slow_item_alone():
+    live, peak = [], []
+    def work(n, gone):
+        live.append(n)
+        peak.append(len(live))
+        time.sleep(0.4 if n == 3 else 0.02)
+        live.remove(n)
+        return n
+    out = pool.run(work, range(20), deadline=5, per_item=0.2)
+    assert max(peak) <= 8 and out[3][0] is False and [v for ok, v in out if ok] == [n for n in range(20) if n != 3]
+    late = pool.run(lambda n, gone: time.sleep(0.2), range(40), deadline=0.1)
+    assert not any(ok for ok, _ in late)
