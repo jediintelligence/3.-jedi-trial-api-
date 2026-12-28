@@ -17,7 +17,8 @@ import scheduler
 
 STATIC = Path(__file__).parent / "static"
 SHELL_FILES = ("index.html", "app.css", "app.js", "sw.js", "manifest.json",
-               "icon-192.png", "icon-512.png", "glove.webp", "inter.woff2", "hero-harness.webp", "head-horse.webp", "head-greyhound.webp", "hero-card.webp",
+               "icon-192.png", "icon-512.png", "glove.webp", "inter.woff2", "hero-harness.webp", "head-horse.webp", "head-greyhound.webp",
+               "d-top.webp", "d-panels.webp", "d-divider.webp", "d-tile-horse.webp", "d-tile-hound.webp", "d-nav.webp", "hero-card.webp",
                "hero-ledger.webp", "hero-horse.webp", "hero-greyhound.webp", "hero-boxing.png")
 # Served without a token: none of these carries data.
 PUBLIC_PATHS = frozenset({"/", "/health"} | {f"/{name}" for name in SHELL_FILES})

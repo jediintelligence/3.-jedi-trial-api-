@@ -300,29 +300,78 @@ function settleForm(r, who) {
   return el('div', 'settle', ...parts);
 }
 
+// Today is the owner's own picture, cut into pieces, with live figures laid on it.
+// Numbers below are pixel positions in that 1152 x 2048 picture.
+function piece(src, x0, y0, width, height) {
+  const node = el('div', 'piece', image(src));
+  node.put = (content, x, y, size, cls) => {
+    const item = el('span', 'on ' + (cls || ''), content);
+    item.style.left = (x - x0) / width * 100 + '%';
+    item.style.top = (y - y0) / height * 100 + '%';
+    item.style.fontSize = size / width * 100 + 'cqw';
+    node.append(item);
+    return item;
+  };
+  node.tap = (label, hash, x, y, w, h) => {
+    const a = link('tap', hash);
+    a.setAttribute('aria-label', label);
+    a.style.left = (x - x0) / width * 100 + '%';
+    a.style.top = (y - y0) / height * 100 + '%';
+    a.style.width = w / width * 100 + '%';
+    a.style.height = h / height * 100 + '%';
+    node.append(a);
+  };
+  return node;
+}
+const money = v => v ? dollars(v) : dash;
+function todayArt(data) {
+  const cards = data.cards.filter(ahead);
+  const c = cards.find(x => x.selection_source === 'FUSION') || cards[0];
+  const top = piece('/d-top.webp', 22, 72, 1108, 946);
+  top.put(cards.length + (cards.length === 1 ? ' RACE' : ' RACES'), 490, 954, 25, 'chip');
+  top.tap('Known issues', '#feedback', 58, 105, 94, 84);
+  top.tap('Profile', '#profile', 1004, 103, 96, 86);
+  if (!c) {
+    return [top, box(head('No race to run'), el('p', 'muted',
+      'Next meeting: ' + (data.next_meeting_utc ? when(data.next_meeting_utc) : 'none loaded')))];
+  }
+  const locked = Boolean(c.price_taken);
+  const panels = piece('/d-panels.webp', 22, 1018, 1108, 402);
+  panels.put(locked ? 'LOCKED PRICE (AUD)' : 'PRICE NOW (AUD)', 308, 1157, 22);
+  const figure = panels.put(money(locked ? c.price_taken : c.price), 298, 1211, 66, 'gold');
+  if (locked) figure.dataset.count = c.price_taken;
+  panels.put(money(c.floor_price), 190, 1334, 40, 'gold');
+  panels.put(c.confidence ? (c.confidence * 100).toFixed(1) + '%' : dash, 857, 1177, 56, 'gold');
+  panels.put('UNCALIBRATED', 857, 1250, 20);
+  panels.put(c.stake ? c.stake.toFixed(1) + '% OF BANK' : dash, 672, 1345, 28, 'gold left');
+  if (c.confidence) {
+    const arc = svg('svg', {viewBox: '0 0 100 100', class: 'arc'}, svg('circle', {cx: 50, cy: 50, r: 45,
+      pathLength: 100, 'stroke-dasharray': c.confidence * 100 + ' 100', transform: 'rotate(-90 50 50)'}));
+    panels.put(arc, 697, 1187, 102);
+    const fill = panels.put('', 766, 1224, 10, 'fill left');
+    fill.style.width = c.confidence * 259 / 1108 * 100 + '%';
+  }
+  panels.tap('Open the card for ' + raceName(c), cardHash(c), 68, 1036, 1018, 344);
+  const tiles = cards.map(x => {
+    const hound = x.sport === 'GRY';
+    const t = piece(hound ? '/d-tile-hound.webp' : '/d-tile-horse.webp', 64, 1496, 500, 314);
+    t.put((SPORTS[x.sport] || x.sport).toUpperCase() + (x.race_no ? ' \u2013 RACE #' + x.race_no : ''), 313, 1616, 30);
+    t.put(x.price_taken ? 'LOCKED PRICE' : 'PRICE NOW', 196, 1676, 21);
+    t.put(money(x.price_taken || x.price), 200, 1714, 38, 'gold');
+    t.put(money(x.floor_price), 427, 1714, 38, 'gold');
+    t.tap(raceName(x), cardHash(x), 64, 1496, 500, 314);
+    return t;
+  });
+  const divider = piece('/d-divider.webp', 22, 1420, 1108, 74);
+  return [top, panels, divider, el('div', 'tiles', ...tiles),
+    el('div', 'under', cta(premium() ? 'View Full Card' : 'View Full Card with PREMIUM, AUD $49/month', raceName(c), cardHash(c)))];
+}
+
 const screens = {
   async today() {
     if (!navigator.onLine) return offlineScreen();
     const data = await api('/cards');
-    const cards = data.cards.filter(ahead);
-    const featured = cards.find(x => x.selection_source === 'FUSION') || cards[0];
-    const top = [masthead(), splash(featured,
-      el('div', 'badges', badge('WA racing'), badge(cards.length + (cards.length === 1 ? ' race' : ' races') + ' to run')),
-      micro('Track intel'))];
-    if (!cards.length) {
-      return [...top, box(head('No race to run'), el('p', 'muted',
-        'Next meeting: ' + (data.next_meeting_utc ? when(data.next_meeting_utc) : 'none loaded')))];
-    }
-    const c = featured;
-    return [...top,
-      grid('', box(pillHead('PRICE MODEL'),
-          cell(c.price_taken ? 'Locked price (AUD)' : 'Price now (AUD)', c.price_taken ? lockedPrice(c) : price(c.price), atIssue(c), 'price big'),
-          strip(cell('Floor price', price(c.floor_price)), cell('Odds basis', 'Decimal', 'AUD', 'num'))),
-        box(pillHead('CONFIDENCE'), ring(c.confidence), el('div', 'micro center', 'Model \u2022 Uncalibrated'),
-          cell('Paper stake', c.stake ? c.stake.toFixed(2) + '%' : dash, 'of bank', 'num'))),
-      el('div', 'divider', el('span', 'pill', 'TODAY\u2019S SELECTIONS')),
-      grid('', ...cards.map(tile)),
-      cta(premium() ? 'View Full Card' : 'View Full Card with PREMIUM, AUD $49/month', raceName(c), cardHash(c))];
+    return todayArt(data);
   },
   async locked(id) {
     if (!id) return screens.today();
@@ -655,6 +704,7 @@ async function render(quiet) {
     a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile'}[screen] || screen)
       ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   let content;
+  document.body.dataset.screen = screen;
   try { content = await screens[screen](decodeURIComponent(rest.join('/'))); }
   catch (e) {
     content = navigator.onLine ? [brand(), box(head('Unavailable'), el('p', 'muted', e.message)), primary('Profile', '#profile')]
