@@ -67,6 +67,7 @@ const EMPTY = {
     chain: {status: 'EMPTY', tickets_checked: 0, results_checked: 0, failures: []}},
   '/self-test': {gates: ['mode', 'quorum', 'slope', 'psi', 'band', 'fresh', 'veto', 'skeptic', 'coverage'], extra_checks: ['separation', 'floor'],
     calibration_exists: false, stub_mode: false, constitution: null, playbook_hash: null},
+  '/agents/data': {agents: [], providers: [], switched_off: [], notes: [], proposals: [], used_today: 0, cap: 0, owner: false, throttled: false},
   '/me': {}, '/version': {commit: '', mode: ''}
 };
 let signedOut = false;
@@ -388,6 +389,138 @@ function todayScreen(data) {
       premium() ? '#operators/' + encodeURIComponent(c.ticket_id) : cardHash(c)))];
 }
 
+// The AI engine pages. The server holds the sheets; only the owner can change one.
+const sportName = code => ({...SPORTS, AFL: 'AFL', NRL: 'NRL', NBA: 'NBA', TENNIS: 'Tennis', CRICKET: 'One-day cricket', COMBAT: 'UFC and boxing', SHARED: 'Every sport'}[code] || code);
+const agentName = name => {
+  const [code, kind] = name.split('_');
+  const word = w => w.charAt(0) + w.slice(1).toLowerCase();
+  return kind ? sportName(code) + ' \u2013 ' + word(kind) : word(code);
+};
+const noteRow = n => el('div', 'note-row', micro(sportName(n.sport) + (n.structural ? ' \u2022 STRUCTURAL' : '')), el('p', 'small', n.note), note('Card ' + n.ticket_id));
+const coachNotes = notes => box(head('Coach notes'), ...(notes.length ? notes.map(noteRow) : [note('No notes yet. The coach writes one for each wrong pick once results are in.')]));
+const changeRow = p => row(agentName(p.agent || '') + ' \u2022 ' + p.field.replace('_', ' '), {SHADOW: 'In shadow', WATCH: 'Being watched', PROMOTED: 'Promoted', REJECTED: 'Not better', CLOSED: 'Closed', DEMOTE_PENDING: 'Needs your call'}[p.status] || p.status);
+function providerCard(p, owner, said) {
+  const trains = {YES: 'Trains on free data', NO: 'Does not train', DEPENDS: 'Some models may train'}[p.privacy.trains];
+  const source = link('secondary-button small-button', p.privacy.source, 'Their terms');
+  source.target = '_blank';
+  source.rel = 'noopener noreferrer';
+  const parts = [head(p.name, badge(p.on ? 'On' : 'Off', null, p.on ? '' : 'off')),
+    p.on ? null : note('Off: ' + p.why + '.'),
+    p.missing.length ? note('Missing in Render: ' + p.missing.join(', ')) : null,
+    row('Calls so far', String(p.calls || 0)), row('Times refused as too fast', String(p.rate_limited || 0)),
+    row('Seconds resting', String(p.breaker_s || 0)),
+    row('Daily limit', p.limit ? String(p.limit.rpd) : 'Not measured'), badge(trains, null, p.privacy.trains === 'NO' ? '' : 'off'),
+    note(p.privacy.says), source];
+  if (owner) {
+    const field = (text, type) => {
+      const i = el('input', 'field');
+      i.type = type;
+      i.placeholder = text;
+      i.setAttribute('aria-label', p.name + ': ' + text);
+      return i;
+    };
+    const model = field('Model name from the account', 'text');
+    const rpm = field('Requests per minute', 'number');
+    const rpd = field('Requests per day', 'number');
+    const save = el('button', 'secondary-button', 'Save limits');
+    save.onclick = () => act(said, save, () => send('/agents/providers', {provider: p.id, model: model.value.trim(), rpm: Number(rpm.value), rpd: Number(rpd.value)}));
+    parts.push(el('details', '', el('summary', '', 'Enter limits'), model, rpm, rpd, save));
+  }
+  return box(...parts);
+}
+async function act(said, button, work) {
+  button.disabled = true;
+  try {
+    await work();
+    render();
+  } catch (e) {
+    said.textContent = e.message;
+  } finally { button.disabled = false; }
+}
+async function agentList() {
+  const d = await api('/agents/data');
+  const said = el('p', 'muted small', '');
+  const groups = new Map();
+  d.agents.forEach(a => groups.set(a.sport, [...(groups.get(a.sport) || []), a]));
+  const exportIt = el('button', 'secondary-button', 'Export the record (CSV)');
+  exportIt.onclick = async () => {
+    const res = await fetch('/agents/telemetry.csv', {headers: {Authorization: 'Bearer ' + token()}});
+    if (!res.ok) { said.textContent = 'Export failed.'; return; }
+    const a = el('a', '');
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = 'agents.csv';
+    a.click();
+  };
+  return [brand(), title('Agents'), note('Advice only. Agents never change a locked pick, and the app runs without them.'),
+    d.throttled ? badge('AGENTS THROTTLED', null, 'loss') : null,
+    box(row('AI calls today', d.used_today + ' of ' + d.cap)),
+    ...[...groups].sort((a, b) => (a[0] === 'SHARED') - (b[0] === 'SHARED')).map(([sport, list]) => box(head(sportName(sport)),
+      ...list.map(a => item('self-test', agentName(a.name), 'Version ' + a.version + ' \u2022 ' + a.calls + ' calls', el('span', 'muted', '\u203a'), '#agents/' + a.name)))),
+    coachNotes(d.notes),
+    box(head('Changes waiting'), ...(d.proposals.length ? d.proposals.map(changeRow) : [note('None.')])),
+    head('Providers'), note('What each does with what it is sent, read from its own pages on ' + (d.read_on || 'no date') + '.'),
+    ...d.providers.map(p => providerCard(p, d.owner, said)),
+    box(head('Switched off'), note('Paid, so never called: ' + d.switched_off.join(', ') + '.')),
+    said, d.owner ? exportIt : null];
+}
+async function agentSheet(name) {
+  const d = await api('/agents/data/' + encodeURIComponent(name));
+  const s = d.sheet;
+  const path = '/agents/data/' + encodeURIComponent(name);
+  const said = el('p', 'muted small', '');
+  const button = (text, work) => {
+    const b = el('button', 'secondary-button', text);
+    b.onclick = () => act(said, b, work);
+    return b;
+  };
+  const out = [brand(), title(agentName(name)), note('Version ' + s.version + ' \u2022 ' + sportName(s.scope)),
+    box(head('Job'), el('p', 'small', s.exact_role), micro('Method'), el('p', 'small', s.guiding_method),
+      micro('May look at'), note(s.plugins.map(p => p.replace('get_', '').replace('run_', '').replace(/_/g, ' ')).join(', ')),
+      micro('Provider order'), note(s.chain.join(', then ') + ', then plain rules'),
+      micro('If it fails'), note(s.failure_mode)),
+    box(head('Record'), row('AI calls', String(d.stats.calls)), row('Failures', String(d.stats.failures)), row('Tokens', String(d.stats.tokens)),
+      row('Average time', d.stats.latency_ms === null ? none : d.stats.latency_ms + ' ms'),
+      row('Shadow wins', String(d.proposals.filter(p => p.status === 'PROMOTED').length)),
+      ...s.promotion_record.map(r => note('Version ' + r.version + ': ' + r.reason))),
+    box(head('Changes'), ...(d.proposals.length ? d.proposals.map(p => el('div', '', changeRow(p), note(p.reason + ' \u2022 ' + p.sample + ' of ' + d.needed + ' settled picks'))) : [note('None.')])),
+    s.scope !== 'SHARED' || name === 'COACH' ? coachNotes(d.notes) : null];
+  if (d.owner) {
+    const method = el('textarea', 'field');
+    method.value = s.guiding_method;
+    method.setAttribute('aria-label', 'Guiding method');
+    const listed = (value, label) => {
+      const i = el('input', 'field');
+      i.value = value.join(', ');
+      i.setAttribute('aria-label', label);
+      return i;
+    };
+    const plugins = listed(s.plugins, 'Plugins');
+    const chain = listed(s.chain, 'Provider order');
+    const items = i => i.value.split(',').map(v => v.trim()).filter(Boolean);
+    const propose = (field, value) => () => send(path, {action: 'propose', field, value: value()});
+    out.push(box(head('Edit'), note('A change runs in shadow first and goes live only if it scores better.'),
+      method, button('Trial this method', propose('guiding_method', () => method.value)),
+      plugins, button('Trial these plugins', propose('plugins', () => items(plugins))),
+      chain, button('Trial this order', propose('chain', () => items(chain))),
+      s.version > 1 ? button('Revert to the previous version', () => send(path, {action: 'revert'})) : null,
+      d.proposals.some(p => p.status === 'DEMOTE_PENDING') ? button('Keep this version', () => send(path, {action: 'keep'})) : null, said));
+    if (d.cards.length) {
+      const which = el('select', 'field', ...d.cards.map(c => {
+        const o = el('option', '', c.selection + (c.venue ? ' \u2013 ' + c.venue : ''));
+        o.value = c.ticket_id;
+        return o;
+      }));
+      which.setAttribute('aria-label', 'Card');
+      const question = el('textarea', 'field');
+      question.maxLength = 500;
+      question.placeholder = 'Ask this agent about the card';
+      question.setAttribute('aria-label', 'Question');
+      out.push(box(head('Ask'), which, question, button('Ask', () => send(path + '/ask', {ticket_id: which.value, question: question.value})),
+        ...d.thread.map(m => el('div', 'note-row', el('p', 'small', m.question), el('p', 'muted small', m.answer)))));
+    } else out.push(box(head('Ask'), note('No upcoming card to ask about.')));
+  }
+  return [...out, secondary('All agents', '#agents')];
+}
 const screens = {
   async today() {
     if (!navigator.onLine) return offlineScreen();
@@ -662,6 +795,7 @@ const screens = {
       box(head('Settings'), item('issues', 'Notifications', 'Selections and results', planned()),
         item('ledger', 'Odds Format', 'Decimal (AUD)'), item('feedback', 'Language', 'English (AU)'),
         item('settings', 'Appearance', 'Dark only'), item('lock', 'Data & Privacy', 'Your information, your control', planned())),
+      box(head('AI engine'), item('self-test', 'Agents', 'Who checks each sport, and the coach\u2019s notes', null, '#agents')),
       box(head('Health & support'), item('feedback', 'Contact Support', 'Send feedback', null, '#feedback'),
         item('health', 'Your Wellbeing', 'Limits and help', null, '#support')),
       box(head('Safer gambling'), item('today', 'Reality Check', 'Reminders as you play', planned()),
@@ -676,6 +810,9 @@ const screens = {
       out.push(el('div', 'extra', note('Version ' + version.commit + ' \u00b7 ' + version.mode)));
     } catch (e) { out.push(note(e.message)); }
     return out;
+  },
+  async agents(name) {
+    return name ? agentSheet(name) : agentList();
   },
   async offline() { return offlineScreen(); }
 };
@@ -747,7 +884,7 @@ async function render(quiet) {
   const mine = ++latest;
   document.body.classList.toggle('simple', screen === 'profile' && stored('detail') !== '1');
   document.querySelectorAll('nav a').forEach(a =>
-    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile'}[screen] || screen)
+    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile'}[screen] || screen)
       ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   const arg = decodeURIComponent(rest.join('/'));
   const draw = async memory => {

@@ -1,0 +1,20 @@
+{
+  "name": "PRICE",
+  "scope": "SHARED",
+  "model_role": "price",
+  "exact_role": "Read the price and the market.",
+  "guiding_method": "Remove the bookmaker margin before comparing prices.",
+  "plugins": [
+    "get_live_odds",
+    "run_price_blockers"
+  ],
+  "output_schema": {
+    "probabilities": "runner name to win probability, 0 to 1; only listed runners",
+    "veto": "list of runner names",
+    "note": "one or two plain sentences"
+  },
+  "failure_mode": "Fall back to the margin-free market share.",
+  "rules_path": "market",
+  "version": 1,
+  "promotion_record": []
+}

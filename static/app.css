@@ -441,3 +441,10 @@ body[data-screen=today] #uncal{display:none}
 .chips3>span{display:inline-flex;align-items:center;gap:5px;font-size:9px;font-weight:700;letter-spacing:.06em;padding:7px 8px;box-shadow:0 2px 6px rgba(0,0,0,.7),inset 0 1px 0 rgba(243,223,162,.35)}
 .c-live .dot{background:var(--ink);width:7px;height:7px;flex:none}
 .c-dark,.c-line{background:linear-gradient(180deg,#1A1A1B,#101011) padding-box,var(--gold-gradient) border-box!important}
+
+/* Agents pages */
+.note-row{display:flex;flex-direction:column;gap:4px;padding:8px 0;border-bottom:1px solid var(--line)}
+.note-row:last-child{border-bottom:0}
+.note-row p{margin:0;overflow-wrap:anywhere}
+.card details .field,.card details button{margin-top:8px}
+a.small-button{align-self:flex-start}

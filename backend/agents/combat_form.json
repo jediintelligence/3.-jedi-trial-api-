@@ -1,0 +1,21 @@
+{
+  "name": "COMBAT_FORM",
+  "scope": "COMBAT",
+  "model_role": "sport",
+  "exact_role": "Judge recent form in UFC and boxing.",
+  "guiding_method": "Use recent results only. Never infer a result that is not in the data.",
+  "plugins": [
+    "get_live_odds",
+    "get_runner_profile",
+    "get_similar_past_runs"
+  ],
+  "output_schema": {
+    "probabilities": "runner name to win probability, 0 to 1; only listed runners",
+    "veto": "list of runner names",
+    "note": "one or two plain sentences"
+  },
+  "failure_mode": "No read. The rules path answers instead.",
+  "rules_path": "market",
+  "version": 1,
+  "promotion_record": []
+}

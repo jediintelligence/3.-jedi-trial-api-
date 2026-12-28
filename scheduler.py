@@ -11,6 +11,7 @@ import db
 import fetcher
 import locker
 import monitor
+from backend import runner
 
 TICK_SECONDS = 60
 _busy = threading.Lock()
@@ -44,6 +45,8 @@ class Scheduler:
             log(message)
             self.last = message
         self._watch(message)
+        if os.getenv("RENDER") and "pytest" not in sys.modules:
+            runner.after_tick(message)
         return message
 
     def _paced(self):
@@ -119,5 +122,6 @@ def start():
     if _started.is_set() or not os.getenv("RENDER") or "pytest" in sys.modules:
         return False
     _started.set()
+    runner.report_missing()
     threading.Thread(target=_loop, name="quotes", daemon=True).start()
     return True

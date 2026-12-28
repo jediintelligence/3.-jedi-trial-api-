@@ -1,0 +1,188 @@
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import db
+from app import app
+from backend import coach, dispatch, providers, sheets, store, upgrade
+from backend.plugins import registry
+
+LATER = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+NAMES = [n for p in providers.FREE for n in providers.FREE[p]["env"]]
+OPERATOR = db.operator_id(db.OPERATORS[0]["name"])
+
+
+@pytest.fixture(autouse=True)
+def clean(monkeypatch, tmp_path):
+    """Its own database file, so nothing here reaches the other tests."""
+    monkeypatch.setenv("JEDI_PHASE4_DB", str(tmp_path / "ai.sqlite"))
+    for name in NAMES:
+        monkeypatch.delenv(name, raising=False)
+    db.init_db()
+    dispatch.reset()
+    registry.reset()
+
+
+def market(market_id="ai-1", sport="AFL"):
+    def add(conn):
+        conn.execute("INSERT OR IGNORE INTO market (market_id, sport, market_type, event_start_utc) "
+                     "VALUES (?,?,'MATCH',?)", (market_id, sport, LATER))
+        conn.execute("INSERT OR IGNORE INTO trial_ticket (ticket_id, market_id, market_type, operator_id, "
+                     "selection, stake, selection_source) VALUES (?,?,'MATCH',?,'Home',1,'FUSION')",
+                     (f"t-{market_id}", market_id, OPERATOR))
+        for runner, price in (("Home", 1.8), ("Away", 2.1)):
+            conn.execute("INSERT OR IGNORE INTO quote_history VALUES (?,?,?,?)", (market_id, runner, price, LATER))
+    store.run(add)
+
+
+def keys(monkeypatch, rpd=100):
+    for name in NAMES:
+        monkeypatch.setenv(name, "x" * 20)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for provider in providers.FREE:
+        model = "m:free" if provider == "openrouter" else "m"
+        store.run(lambda c: c.execute("INSERT INTO provider_limit VALUES (?,?,?,?,?)",
+                                      (provider, model, 50, rpd, now)))
+
+
+def answer(*names):
+    return json.dumps({"agents": {n: {"probabilities": {"Home": 0.6}, "veto": [], "note": "ok"} for n in names}})
+
+
+def fake(monkeypatch, fail=()):
+    calls = []
+
+    def call(provider, model, system, user):
+        calls.append(provider)
+        if provider in fail:
+            raise providers.Failed(429)
+        names = [w.split(":")[0] for w in system.split("Agent ")[1:]]
+        return answer(*names), 10
+
+    monkeypatch.setattr(providers, "call", call)
+    return calls
+
+
+def sources():
+    return {r[0]: r[1] for r in store.run(lambda c: c.execute("SELECT agent, source FROM agent_read").fetchall())}
+
+
+def test_roster_and_sheets():
+    assert len(sheets.BASE) == 23 and len(sheets.SPORTS) == 9
+    with pytest.raises(TypeError):
+        sheets.BASE["COACH"]["name"] = "x"
+    with pytest.raises(PermissionError):
+        registry.run("get_ledger_row", "ai-1", ["get_live_odds"])
+
+
+def test_every_provider_dead_still_reads_every_sport(monkeypatch):
+    """Item 26, first half: no keys, rules only."""
+    monkeypatch.setattr(providers, "call", lambda *a: pytest.fail("no call may be made"))
+    for number, sport in enumerate(sheets.SPORTS):
+        market(f"ai-{number}", sport)
+    assert dispatch.run_cycle("c1") == 9
+    assert set(sources().values()) == {"rules"}
+    assert app.test_client().get("/health").status_code == 200
+
+
+def test_forced_429_advances_the_chain(monkeypatch):
+    """Item 26, second half."""
+    keys(monkeypatch)
+    calls = fake(monkeypatch, fail={"gemini"})
+    market()
+    dispatch.run_market("ai-1", "AFL", "c1")
+    assert calls == ["gemini", "groq"] and sources()["AFL_FORM"] == "groq"
+    dispatch.run_market("ai-1", "AFL", "c1")  # inside the cache window: no call
+    assert calls == ["gemini", "groq"]
+    market("ai-2")
+    dispatch.run_market("ai-2", "AFL", "c2")  # gemini is resting, one call only
+    assert calls == ["gemini", "groq", "groq"]
+
+
+def test_all_refusing_falls_back_to_rules(monkeypatch):
+    keys(monkeypatch)
+    calls = fake(monkeypatch, fail=set(providers.FREE))
+    market()
+    dispatch.run_market("ai-1", "AFL", "c1")
+    assert len(calls) == 4 and sources()["AFL_FORM"] == "rules"
+
+
+def test_caps(monkeypatch):
+    keys(monkeypatch, rpd=10)
+    calls = fake(monkeypatch)
+    for number in range(40):
+        market(f"ai-{number}")
+        dispatch.run_market(f"ai-{number}", "AFL", "c")
+    assert len(calls) == 32  # each provider leaves every chain at 80% of its own limit
+    with app.test_request_context():
+        assert store.run(dispatch.throttled)
+
+
+def test_no_measured_limit_no_call(monkeypatch):
+    for name in NAMES:
+        monkeypatch.setenv(name, "x" * 20)
+    calls = fake(monkeypatch)
+    market()
+    dispatch.run_market("ai-1", "AFL", "c1")
+    assert calls == []
+    with pytest.raises(ValueError):
+        providers.check_limits("openrouter", "paid-model", 1, 1)
+    with pytest.raises(ValueError):
+        providers.check_limits("openai", "x", 1, 1)
+
+
+def test_a_bad_answer_is_not_used(monkeypatch):
+    keys(monkeypatch)
+    monkeypatch.setattr(providers, "call",
+                        lambda *a: ('{"agents": {"AFL_FORM": {"probabilities": {"Nobody": 2}}}}', 1))
+    market()
+    dispatch.run_market("ai-1", "AFL", "c1")
+    assert sources()["AFL_FORM"] == "rules"
+
+
+def settle(ticket, outcome):
+    def add(conn):
+        conn.execute("UPDATE market SET event_start_utc = '2026-01-01T00:00:00Z' WHERE market_id LIKE 'ai-%'")
+        conn.execute("INSERT INTO trial_result (result_id, ticket_id, market_type, outcome, official_source_url, "
+                     "entered_by, entered_at_utc, confirm_status, settlement_hash) "
+                     "VALUES (?,?,'MATCH',?,'u','m','2026-01-01T00:00:00Z','UNCONFIRMED','h')",
+                     (f"r-{ticket}", ticket, outcome))
+    store.run(add)
+
+
+def test_the_change_that_scores_better_is_the_only_one_promoted():
+    made = store.run(lambda c: upgrade.propose(c, "AFL_FORM", "guiding_method", "New method.", "test"))
+    assert store.run(lambda c: sheets.current(c, "AFL_FORM"))["version"] == 1
+    assert upgrade.score(datetime.now(timezone.utc) + timedelta(days=30)) == []  # no sample, no promotion
+    with pytest.raises(ValueError):
+        store.run(lambda c: upgrade.propose(c, "AFL_FORM", "name", "X", "test"))
+    assert made
+    version = store.run(lambda c: sheets.new_version(c, "AFL_FORM", "guiding_method", "New.", "t", LATER))
+    assert version == 2 and store.run(lambda c: sheets.revert(c, "AFL_FORM")) == 1
+
+
+def test_members_read_only():
+    client = app.test_client()
+    assert client.get("/agents/data").status_code == 401
+    token = client.post("/join", json={"device": "d-ai"}).get_json().get("token")
+    if token:
+        head = {"Authorization": f"Bearer {token}"}
+        assert client.get("/agents/data", headers=head).status_code == 200
+        assert client.post("/agents/data/COACH", json={"action": "revert"}, headers=head).status_code == 403
+        assert client.post("/agents/providers", json={}, headers=head).status_code == 403
+
+
+def test_coach_writes_one_note_per_wrong_pick_and_flags_repeats(monkeypatch):
+    market("ai-1")
+    market("ai-2")
+    store.run(lambda c: c.execute("UPDATE trial_ticket SET chain_seq = CASE ticket_id WHEN 't-ai-1' THEN 1 "
+                                  "ELSE 2 END, gates_flags = 'skeptic'"))
+    settle("t-ai-1", "LOSS")
+    assert coach.daily() == 0  # not until the last one is settled
+    settle("t-ai-2", "LOSS")
+    assert coach.daily() == 2 and coach.daily() == 0
+    notes = store.run(coach.notes)
+    assert {n["ticket_id"] for n in notes} == {"t-ai-1", "t-ai-2"} and all(n["structural"] for n in notes)
+    assert coach.weekly() == ["AFL_FORM"] and coach.weekly() == []
+    assert store.run(lambda c: sheets.current(c, "AFL_FORM"))["version"] == 1  # it only proposes

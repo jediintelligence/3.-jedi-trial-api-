@@ -1,0 +1,20 @@
+{
+  "name": "COACH",
+  "scope": "SHARED",
+  "model_role": "coach",
+  "exact_role": "Review settled results and write one lesson per wrong pick.",
+  "guiding_method": "Name the check that should have caught it. Propose changes; never apply them.",
+  "plugins": [
+    "get_ledger_row",
+    "get_gate_results"
+  ],
+  "output_schema": {
+    "probabilities": "runner name to win probability, 0 to 1; only listed runners",
+    "veto": "list of runner names",
+    "note": "one or two plain sentences"
+  },
+  "failure_mode": "Write the rule-based note.",
+  "rules_path": "coach",
+  "version": 1,
+  "promotion_record": []
+}

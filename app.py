@@ -14,6 +14,7 @@ import auth
 import db
 import engine
 import scheduler
+from backend.api import agents
 from views import PUBLIC_PATHS, views
 
 app = Flask(__name__)
@@ -21,6 +22,7 @@ app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
 
 db.init_db()
 app.register_blueprint(views)
+app.register_blueprint(agents)
 scheduler.start()
 
 TOKEN_LIFETIME = timedelta(hours=24)

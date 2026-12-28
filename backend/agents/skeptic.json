@@ -1,0 +1,21 @@
+{
+  "name": "SKEPTIC",
+  "scope": "SHARED",
+  "model_role": "skeptic",
+  "exact_role": "Argue against the shortlisted pick.",
+  "guiding_method": "Start from the market and ask what the pick's supporters are missing.",
+  "plugins": [
+    "get_live_odds",
+    "get_gate_results",
+    "run_price_blockers"
+  ],
+  "output_schema": {
+    "probabilities": "runner name to win probability, 0 to 1; only listed runners",
+    "veto": "list of runner names",
+    "note": "one or two plain sentences"
+  },
+  "failure_mode": "The market share stands as the case against.",
+  "rules_path": "skeptic",
+  "version": 1,
+  "promotion_record": []
+}

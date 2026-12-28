@@ -1,0 +1,81 @@
+"""What each agent says with no model: plain rules, same shape as a model's answer."""
+import agent_read
+import fusion
+
+from backend.plugins import registry
+
+
+def _answer(probabilities=None, veto=(), note=""):
+    return {"probabilities": probabilities or {}, "veto": list(veto), "note": note}
+
+
+def _plugin(sheet, name, market_id):
+    return registry.run(name, market_id, sheet["plugins"])
+
+
+def _prices(sheet, market_id):
+    return {r: v["price"] for r, v in _plugin(sheet, "get_live_odds", market_id).get("runners", {}).items()}
+
+
+def _market(sheet, market_id):
+    prices = _prices(sheet, market_id)
+    book = fusion.devig(prices)[0] if prices else None
+    if not book:
+        return _answer(note="No usable prices, so no read.")
+    return _answer({r: round(p, 4) for r, p in book.items()}, note="Market share with the margin removed.")
+
+
+def _racecard(sheet, market_id, scorers):
+    rows = _plugin(sheet, "get_runner_profile", market_id).get("runners", [])
+    rows = [{**r, "form_record": _form(r["form_record"])} for r in rows]
+    read = agent_read._probabilities(rows, scorers) if rows else None
+    if not read:
+        return _answer(note="Not enough racecard data, so no read.")
+    names = {r["selection_id"]: r["name"] for r in rows}
+    return _answer({names[s]: round(p, 4) for s, p in read.items()}, note="Racecard rule, not yet tested.")
+
+
+def _form(stored):
+    import json
+    try:
+        return json.loads(stored) if stored else None
+    except ValueError:
+        return None
+
+
+def _structure(sheet, market_id):
+    return _racecard(sheet, market_id, agent_read.RULES[sheet["name"]])
+
+
+def _weather(sheet, market_id):
+    sky = _plugin(sheet, "get_weather_track", market_id).get("conditions")
+    scorers = []
+    if sky and sky["wet"] and _sport(market_id) == "TB":
+        scorers.append(agent_read._weight)
+    if sky and sky["windy"] and _sport(market_id) in ("TB", "HRN", "GRY"):
+        scorers.append(agent_read._barrier)
+    if not scorers:
+        return _answer(note="Calm, dry or unknown: nothing to separate the field.")
+    return _racecard(sheet, market_id, scorers)
+
+
+def _sport(market_id):
+    from backend import store
+    row = store.run(lambda c: c.execute("SELECT sport FROM market WHERE market_id = ?", (market_id,)).fetchone())
+    return row[0] if row else None
+
+
+def _scratchings(sheet, market_id):
+    return _answer(note="No scratchings source is connected, so nothing is ruled out.")
+
+
+def _coach(sheet, market_id):
+    return _answer(note="The coach reads results after they are settled.")
+
+
+PATHS = {"structure": _structure, "form": _structure, "market": _market, "skeptic": _market,
+         "weather": _weather, "scratchings": _scratchings, "coach": _coach}
+
+
+def read(sheet, market_id):
+    return PATHS[sheet["rules_path"]](sheet, market_id)

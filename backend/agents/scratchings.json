@@ -1,0 +1,20 @@
+{
+  "name": "SCRATCHINGS",
+  "scope": "SHARED",
+  "model_role": "scratchings",
+  "exact_role": "Watch for scratchings and late mail.",
+  "guiding_method": "Veto only a contender the data shows as withdrawn.",
+  "plugins": [
+    "get_scratchings",
+    "get_news_window"
+  ],
+  "output_schema": {
+    "probabilities": "runner name to win probability, 0 to 1; only listed runners",
+    "veto": "list of runner names",
+    "note": "one or two plain sentences"
+  },
+  "failure_mode": "No veto. Say the source is missing.",
+  "rules_path": "scratchings",
+  "version": 1,
+  "promotion_record": []
+}
