@@ -48,6 +48,9 @@ def entries(conn, horizon, now, commission):
         "SELECT t.market_id, t.selection, t.confidence FROM trial_ticket t JOIN market m ON m.market_id = "
         "t.market_id WHERE m.event_start_utc > ? AND m.event_start_utc <= ? AND t.selection_source = 'FUSION' "
         "AND COALESCE(t.gates_failed, '') = '' AND COALESCE(t.stub, 0) = 0", (start, end)).fetchall()}
+    tickets = {(r[0], r[1]): r[2] for r in conn.execute(
+        "SELECT t.market_id, t.selection, t.ticket_id FROM trial_ticket t JOIN market m ON m.market_id = "
+        "t.market_id WHERE m.event_start_utc > ? AND m.event_start_utc <= ?", (start, end)).fetchall()}
     out = []
     for market_id, (row, prices, at) in latest_prices(conn, start, end).items():
         if len(prices) < 2:
@@ -60,7 +63,7 @@ def entries(conn, horizon, now, commission):
             p, market_only = (1 / prices[runner]) / sum(1 / v for v in prices.values()), True
         price = prices[runner]
         where = f"{row['venue'] or ''}{' R' + str(row['race_no']) if row['race_no'] else ''}".strip()
-        out.append({"market_id": market_id, "sport": row["sport"], "sports": [row["sport"]],
+        out.append({"market_id": market_id, "ticket_id": tickets.get((market_id, runner)), "sport": row["sport"], "sports": [row["sport"]],
                     "event": where, "market": row["market_name"], "market_type": row["market_type"],
                     "two_way": len(prices) == 2, "start_utc": row["event_start_utc"], "priced_utc": at,
                     "runner": runner, "p": p, "price": price, "ev": p * net(price, commission) - 1,

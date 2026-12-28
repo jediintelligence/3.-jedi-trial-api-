@@ -14,6 +14,7 @@ import hard_gates
 import locker
 import probe
 import scheduler
+from backend import racing_authorities
 
 STATIC = Path(__file__).parent / "static"
 SHELL_FILES = ("index.html", "app.css", "app.js", "sw.js", "manifest.json",
@@ -149,8 +150,8 @@ def cards():
         upcoming = conn.execute(
             "SELECT MIN(event_start_utc) FROM market WHERE event_start_utc > ?",
             (engine.now_utc(),)).fetchone()[0]
-        found = _rows(conn, CARD_SQL + OPEN + " AND t.market_type <> 'FUTURES' AND (t.chain_seq IS NOT NULL OR "
-                      "m.event_start_utc IS NULL OR m.event_start_utc > ?)"
+        found = _rows(conn, CARD_SQL + OPEN + " AND t.market_type <> 'FUTURES' AND (t.chain_seq IS NOT NULL OR ("
+                      "(m.sport IN ('TB','HRN','GRY')) AND (m.event_start_utc IS NULL OR m.event_start_utc > ?)))"
                       " ORDER BY COALESCE(t.event_start_utc, m.event_start_utc)", (engine.now_utc(),))
         now = engine.now_utc()
         for row in found:  # price lines only for races still to run
@@ -207,7 +208,7 @@ def blockers(rows, state, chain, now):
 @views.get("/ledger")
 def ledger():
     def query(conn):
-        rows = _rows(conn, """SELECT r.result_id, t.ticket_id, t.selection, t.operator_id,
+        rows = _rows(conn, """SELECT r.result_id, t.ticket_id, t.market_id, t.selection, t.operator_id,
             t.price_taken, t.closing_price, t.lock_time_utc, t.stake, r.outcome, r.confirm_status, r.entered_at_utc, r.entered_by, r.void_reason, t.market_type, m.sport,
             (SELECT a.official_domain FROM settlement_authority a
              WHERE a.sport = m.sport AND a.market_type = t.market_type) AS authority,
@@ -218,6 +219,10 @@ def ledger():
             LEFT JOIN trial_result r ON r.ticket_id = t.ticket_id AND r.superseded_by IS NULL
             WHERE t.chain_seq IS NOT NULL OR r.result_id IS NOT NULL
             ORDER BY COALESCE(t.event_start_utc, m.event_start_utc) DESC""")
+        for row in rows:  # racing: the meeting's own state
+            domains = racing_authorities.domains_for(conn, row.pop("market_id"), row["sport"])
+            if domains:
+                row["authority"] = domains[0]
         for row in rows:
             if row.pop("self_confirmed") and row["confirm_status"] == "UNCONFIRMED":
                 row["confirm_status"] = "SELF-CONFIRMED"

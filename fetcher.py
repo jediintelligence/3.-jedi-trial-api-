@@ -21,7 +21,7 @@ import fusion
 import hard_gates
 import racecard
 import weather
-from backend import markets as markets_config, signals, sports
+from backend import markets as markets_config, racing_authorities, signals, sports
 
 LOGIN_URL = "https://identitysso.betfair.com.au/api/login"  # Australia / NZ login
 API = "https://api.betfair.com/exchange/betting/rest/v1.0/"
@@ -349,6 +349,13 @@ def store_markets(conn, markets):
             conn.execute(MARKET_SQL, m)
 
 
+def store_states(conn, payload):
+    with conn:
+        for m in payload["catalogue"]:
+            if _is_au(m):
+                racing_authorities.remember(conn, m["marketId"], m.get("event", {}).get("timezone"))
+
+
 MARKET_SQL = ("INSERT INTO market (market_id, sport, market_type, event_start_utc, "
               "venue, race_no, market_name) VALUES (:market_id, :sport, 'MATCH', "
               ":event_start_utc, :venue, :race_no, :market_name) "
@@ -475,6 +482,7 @@ def run(conn, client, now=None, now_epoch=None):
             if t.get("case"):
                 print(f"[skeptic] {t['market_id']} {t['checked']}: {t['case']}", flush=True)
         written = store(conn, markets, tickets, now)
+        store_states(conn, got["payload"])
         fetch_sports(conn, client, now)
         try:
             print(f"[quotes] {store_history(conn, got['payload'], markets, now)} runner prices kept", flush=True)

@@ -57,24 +57,12 @@ def test_closing_price_is_the_last_quote_between_lock_and_jump(conn):
     assert views.verify_chain(conn)["status"] == "VERIFIED"
 
 
-def test_nine_set_times_and_three_targeted(conn):
-    assert len(locker.SLOTS) == 9 and locker.TARGETED_A_DAY == 3
+def test_six_set_times(conn):
+    assert locker.SLOTS == ("09:00", "11:00", "12:30", "15:00", "17:30", "19:30")
     nine_am = datetime(2027, 1, 2, 1, 5, tzinfo=timezone.utc)  # 09:05 in Perth
     assert locker.due_kind(conn, nine_am) == "cycle"
     conn.execute("UPDATE quote_governor SET last_poll_epoch = ? WHERE id = 1", (nine_am.timestamp(),))
     conn.commit()
     assert locker.due_kind(conn, nine_am + timedelta(minutes=5)) is None
-    assert locker.due_kind(conn, nine_am + timedelta(hours=4, minutes=15)) is None  # between set times
+    assert locker.due_kind(conn, nine_am + timedelta(hours=1)) is None
     assert conn.execute("SELECT daily_budget FROM quote_governor").fetchone() == (12,)
-
-
-def test_a_locked_pick_gets_a_fetch_two_minutes_out_three_times_a_day(conn):
-    add(conn, "SOON", 2)
-    now = datetime.now(timezone.utc)
-    assert not locker.targeted_due(conn, now)  # not locked
-    conn.execute("UPDATE trial_ticket SET chain_seq = 1")
-    conn.commit()
-    assert locker.targeted_due(conn, now)
-    for n in range(3):
-        locker.log_fetch(conn, "targeted", now + timedelta(seconds=n))
-    assert not locker.targeted_due(conn, now)

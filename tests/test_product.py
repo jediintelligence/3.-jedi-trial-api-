@@ -11,7 +11,7 @@ import engine
 import fetcher
 import fusion
 from app import app
-from backend import boards, markets, signals, sports, store
+from backend import boards, markets, ondemand, racing_authorities, signals, sports, store
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 
@@ -69,8 +69,13 @@ class Client:
         return [books[i] for i in payload["marketIds"]]
 
 
-def load():
+def load(tick=True):
     conn = db.connect()
+    if tick:  # the owner switches names on after the feed has returned them
+        for sport, name in (("AFL", "AFL"), ("NRL", "NRL Premiership"), ("TENNIS", "Australian Open 2027"),
+                            ("CRICKET", "Big Bash League")):
+            conn.execute("INSERT OR IGNORE INTO competition VALUES (?,?,1,?)", (sport, name, iso(0)))
+        conn.commit()
     fetcher.fetch_sports(conn, Client(), NOW)
     conn.close()
 
@@ -95,7 +100,8 @@ def test_only_mapped_types_and_allowed_competitions_are_stored():
                        "6.1": "MATCH", "7.1": "MATCH"}
     counts = {r["id"]: r["markets"] for r in store.run(lambda c: boards.counts(c, NOW))}
     assert counts["AFL"] == 2 and counts["NBA"] == 0 and counts["COMBAT"] == 1
-    assert store.run(lambda c: c.execute("SELECT COUNT(*) FROM trial_ticket").fetchone()[0]) == 0
+    made = store.run(lambda c: c.execute("SELECT market_id FROM trial_ticket ORDER BY 1").fetchall())
+    assert [r[0] for r in made] == ["2.1", "2.3", "3.1", "5.1", "6.1", "7.1"]  # real tickets, none for futures
 
 
 def test_two_way_separation_band():
@@ -173,3 +179,112 @@ def test_authorities_are_listed_for_every_sport():
     for sport in ("AFL", "NRL", "NBA", "CRICKET", "TENNIS", "COMBAT"):
         assert (sport, "MATCH") in rows and (sport, "LINE") in rows
     assert sum(1 for r in rows if r[1] == "FUTURES") == 2
+
+
+def test_nothing_is_loaded_until_a_returned_name_is_switched_on():
+    load(tick=False)
+    assert set(kinds()) == {"7.1"}  # combat takes every competition
+    names = {(c["sport"], c["name"]) for c in store.run(sports.competitions)}
+    assert ("AFL", "AFL Reserves") in names and ("NBA", "Australian NBL") in names
+    client, head = app.test_client(), owner_headers()
+    body = {"sport": "AFL", "name": "AFL", "allowed": True}
+    assert client.post("/competitions", json={**body, "name": "Typed Guess"}, headers=head).status_code == 400
+    assert client.post("/competitions", json=body, headers=head).status_code == 200
+    load(tick=False)
+    assert "2.1" in kinds() and "2.2" not in kinds()
+
+
+def ticket(ticket_id):
+    return store.run(lambda c: store.rows(c, "SELECT * FROM trial_ticket WHERE ticket_id = ?", (ticket_id,)))[0]
+
+
+def test_a_non_racing_ticket_locks_and_settles():
+    load()
+    held = ticket("BF-2.1")
+    assert held["selection"] == "Lions" and held["gates_failed"] == "" and held["gates_flags"].startswith("MARKET_ONLY")
+    assert held["agents"] == "[]" and 0.625 < held["confidence"] < 0.75
+    assert "separation" in ticket("BF-3.1")["gates_failed"]  # a near-even match does not pass
+    conn = db.connect()
+    soon = NOW + timedelta(hours=2, minutes=40)
+    store.run(lambda c: c.execute("UPDATE market SET event_start_utc = ? WHERE market_id = '2.1'",
+                                  ((datetime.now(timezone.utc) + timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ"),)))
+    import locker
+    assert locker.lock_due(conn) == ["BF-2.1"] and soon
+    done = engine.settle_ticket(conn, result_id="R1", ticket_id="BF-2.1", outcome="WIN",
+                                official_source_url="https://www.afl.com.au/match/1", entered_by="M-a")
+    conn.close()
+    assert done and ticket("BF-2.1")["price_taken"] == 1.5
+
+
+class Tapped(Client):
+    def __init__(self, fail=0, price=1.45):
+        self.fail, self.price, self.calls = fail, price, 0
+
+    def call(self, method, payload):
+        if method == "listMarketCatalogue" and "marketIds" in payload["filter"]:
+            self.calls += 1
+            if self.calls <= self.fail:
+                raise fetcher.FetchError("TRANSPORT", 0)
+            return [LISTED["a"][0][0]]
+        if method == "listMarketBook":
+            book = dict(LISTED["a"][0][1])
+            book["runners"] = [{"selectionId": i, "status": "ACTIVE", "ex": {"availableToBack": [{"price": p}]}}
+                               for i, p in ((1, self.price), (2, 3.0))]
+            return [book]
+        return super().call(method, payload)
+
+
+def test_a_tapped_lock_fetches_inside_the_spacing_and_counts():
+    load()
+    stamp = time.time()  # a set cycle has only just run
+    store.run(lambda c: c.execute("UPDATE quote_governor SET last_poll_epoch = ?, last_reset_date_utc = ?, "
+                                  "daily_cycles_used = 1", (stamp, engine.today_utc())))
+    api = Tapped(fail=2)
+    conn = db.connect()
+    done = ondemand.lock(conn, "BF-2.1", api=api)
+    conn.close()
+    assert api.calls == 3 and done["price_taken"] == 1.45 and done["chain_seq"] == 1
+    row = store.run(lambda c: c.execute("SELECT daily_cycles_used, last_poll_epoch FROM quote_governor").fetchone())
+    assert row == (2, stamp)  # counted, and the next set cycle is not pushed back
+
+
+def test_three_failures_report_no_price_and_lock_nothing():
+    load()
+    api = Tapped(fail=9)
+    conn = db.connect()
+    with pytest.raises(ondemand.NoPrice, match="No price"):
+        ondemand.lock(conn, "BF-2.1", api=api)
+    with pytest.raises(ValueError, match="fails"):
+        ondemand.lock(conn, "BF-2.1", api=Tapped(price=2.9))  # moved: no longer passes
+    with pytest.raises(ValueError, match="did not pass"):
+        ondemand.lock(conn, "BF-3.1", api=Tapped())
+    conn.close()
+    assert api.calls == 3 and ticket("BF-2.1")["chain_seq"] is None
+
+
+def test_only_six_taps_a_day():
+    load()
+    import locker
+    conn = db.connect()
+    for n in range(6):
+        locker.log_fetch(conn, "ondemand", datetime.now(timezone.utc) + timedelta(microseconds=n))
+    with pytest.raises(ondemand.NoPrice, match="six"):
+        ondemand.lock(conn, "BF-2.1", api=Tapped())
+    conn.close()
+
+
+def test_a_result_must_come_from_the_meetings_own_state():
+    def add(c):
+        c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc) VALUES ('v1','TB','MATCH',?)", (iso(1),))
+        c.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake) "
+                  "VALUES ('v','v1','MATCH','betfair_au','X',1)")
+        racing_authorities.remember(c, "v1", "Australia/Melbourne")
+    store.run(add)
+    store.run(lambda c: racing_authorities.check(c, "v", "https://www.racing.com/results"))
+    with pytest.raises(ValueError, match="racing.com"):
+        store.run(lambda c: racing_authorities.check(c, "v", "https://racingwa.com.au/r"))
+    pattern = store.run(lambda c: c.execute("SELECT url_pattern FROM settlement_authority WHERE sport='TB'").fetchone()[0])
+    import re
+    for domain in ("racingnsw.com.au", "racing.com", "racingqueensland.com.au", "tasracing.com.au", "trnt.org.au"):
+        assert re.match(pattern, f"https://www.{domain}/x")
+    assert not re.match(pattern, "https://example.com/x")

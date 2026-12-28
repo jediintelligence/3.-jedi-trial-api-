@@ -9,7 +9,7 @@ import threading
 
 import engine
 from operators import OPERATORS
-from backend import markets
+from backend import markets, racing_authorities
 
 
 TABLES = ("operator_registry", "operator_market_type", "settlement_authority", "market",
@@ -18,7 +18,7 @@ TABLES = ("operator_registry", "operator_market_type", "settlement_authority", "
           "members", "invite_code", "self_confirm", "schema_migrations",
           "provider_limit", "agent_call", "agent_read", "coach_note", "agent_version",
           "agent_proposal", "shadow_read", "plugin_log", "agent_message", "signal",
-          "agent_veto", "field_snapshot", "scratching", "card_note", "fetch_log")
+          "agent_veto", "field_snapshot", "scratching", "card_note", "fetch_log", "market_state", "competition")
 
 
 def postgres_target():
@@ -68,6 +68,7 @@ def init_db():
             with conn:
                 seed_operators(conn)
                 markets.seed_authorities(conn)
+                racing_authorities.seed(conn)
             report(conn)
             return
         engine.apply_migrations(conn)
@@ -114,6 +115,7 @@ def init_db():
                 conn.execute("ALTER TABLE runner ADD COLUMN form_record TEXT")
             seed_operators(conn)
             markets.seed_authorities(conn)
+            racing_authorities.seed(conn)
             # The quote table is otherwise made by the first fetch.
             conn.execute("CREATE TABLE IF NOT EXISTS quote (ticket_id TEXT PRIMARY KEY, "
                          "fused_price REAL NOT NULL, fetched_at_utc TEXT NOT NULL)")

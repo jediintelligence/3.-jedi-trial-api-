@@ -14,6 +14,7 @@ import auth
 import db
 import engine
 import scheduler
+from backend import racing_authorities
 from backend.api import agents
 from backend.product import product
 from views import PUBLIC_PATHS, views
@@ -291,6 +292,8 @@ def settle(conn, data):
     _text(d, *d)
     has_legs = conn.execute("SELECT 1 FROM ticket_leg WHERE ticket_id = ?", (d["ticket_id"],)).fetchone()
     _require(not has_legs, "ticket has legs: use /settle-multi")
+    racing_authorities.check(conn, d["ticket_id"], d["official_source_url"])
+    conn.commit()
     return engine.settle_ticket(conn, entered_by=g.token_name, **d)
 
 

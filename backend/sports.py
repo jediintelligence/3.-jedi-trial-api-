@@ -1,7 +1,7 @@
 """Markets outside racing: prices only. No telemetry, so no tickets and no model."""
 from datetime import timedelta
 
-from backend import markets
+from backend import market_only, markets, store as db_store
 
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _types = {}  # Betfair event type id -> sport, read once per process
@@ -32,6 +32,22 @@ def _catalogue(client, ids, codes, window=None):
                              "RUNNER_DESCRIPTION"]})
 
 
+def allowed(conn, sport, name, now):
+    """Note the name as the feed gave it, and say whether it has been ticked."""
+    if sport in markets.EVERY_COMPETITION:
+        return True
+    if not name:
+        return False
+    conn.execute("INSERT OR IGNORE INTO competition (sport, name, allowed, seen_at_utc) VALUES (?,?,0,?)",
+                 (sport, name, now.strftime(FORMAT)))
+    return bool(conn.execute("SELECT allowed FROM competition WHERE sport = ? AND name = ?",
+                             (sport, name)).fetchone()[0])
+
+
+def competitions(conn):
+    return db_store.rows(conn, "SELECT sport, name, allowed, seen_at_utc FROM competition ORDER BY sport, name")
+
+
 def collect(client, now):
     """(catalogue, books) for allowed competitions. One sport failing drops only itself."""
     found, window = {}, {"from": now.strftime(FORMAT),
@@ -47,18 +63,22 @@ def collect(client, now):
         except Exception as exc:
             print(f"[sports] {sport} FETCH_FAILED ({type(exc).__name__})", flush=True)
             continue
-        refused = set()
-        for market, futures in listed:
-            competition = (market.get("competition") or {}).get("name")
-            if not markets.allowed(sport, competition):
-                refused.add(competition)
-                continue
-            # A line market's numbers are the line, not odds.
-            if (market.get("description") or {}).get("bettingType") == "LINE":
-                continue
-            found[market["marketId"]] = {**market, "sport": sport, "futures": futures}
-        if refused:
-            print(f"[sports] {sport}: not on the allowlist: {sorted(map(str, refused))[:12]}", flush=True)
+        unticked = set()
+
+        def keep(conn):
+            for market, futures in listed:
+                competition = (market.get("competition") or {}).get("name")
+                if not allowed(conn, sport, competition, now):
+                    unticked.add(competition)
+                    continue
+                # A line market's numbers are the line, not odds.
+                if (market.get("description") or {}).get("bettingType") == "LINE":
+                    continue
+                found[market["marketId"]] = {**market, "sport": sport, "futures": futures}
+
+        db_store.run(keep)
+        if unticked:
+            print(f"[sports] {sport}: unmatched: {sorted(map(str, unticked))}", flush=True)
     books = []
     ids = list(found)
     for i in range(0, len(ids), 40):
@@ -111,6 +131,8 @@ def store(conn, catalogue, books, price_of, now):
                 "event_start_utc = excluded.event_start_utc, venue = excluded.venue, "
                 "market_name = excluded.market_name", row)
             rows += [(market["marketId"], name, price, stamp) for name, price in prices]
+            if row["market_type"] != "FUTURES":
+                market_only.write(conn, market["marketId"], row["market_type"], dict(prices), stamp)
             if row["market_type"] != "FUTURES":
                 counts[row["sport"]] = counts.get(row["sport"], 0) + 1
         conn.executemany("INSERT OR IGNORE INTO quote_history VALUES (?, ?, ?, ?)", rows)

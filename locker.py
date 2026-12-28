@@ -11,11 +11,9 @@ import engine
 # for one more quote between the lock and the jump.
 LOCK_LEAD_SECONDS = 35 * 60
 MAX_QUOTE_AGE_SECONDS = 35 * 60  # an older price is not one that could be taken
-# Twelve fetches a day: nine at set Perth times, three two minutes before a jump.
-SLOTS = ("09:00", "10:00", "11:00", "12:30", "14:00", "15:30", "17:00", "18:30", "20:00")
+# Twelve fetches a day: six at set Perth times, six when a lock is tapped.
+SLOTS = ("09:00", "11:00", "12:30", "15:00", "17:30", "19:30")
 SLOT_GRACE_SECONDS = 20 * 60
-TARGETED_A_DAY = 3
-TARGET_SECONDS = 150             # how close to the jump a targeted fetch fires
 PERTH = timezone(timedelta(hours=8))
 UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -35,27 +33,13 @@ def slot_start(now):
     return None
 
 
-def targeted_due(conn, now):
-    """A locked pick is about to jump with no closing price, and one of the three is left."""
-    day = now.astimezone(PERTH).strftime("%Y-%m-%d")
-    used = conn.execute("SELECT COUNT(*) FROM fetch_log WHERE day_awst = ? AND kind = 'targeted'", (day,)).fetchone()[0]
-    if used >= TARGETED_A_DAY:
-        return False
-    return conn.execute(
-        "SELECT 1 FROM trial_ticket t JOIN market m ON m.market_id = t.market_id WHERE t.chain_seq IS NOT NULL "
-        "AND t.closing_price IS NULL AND m.event_start_utc > ? AND m.event_start_utc <= ?",
-        (_stamp(now), _stamp(now + timedelta(seconds=TARGET_SECONDS)))).fetchone() is not None
-
-
 def due_kind(conn, now=None):
-    """'cycle', 'targeted' or None. The governor still has the last word."""
+    """'cycle' or None. The governor still has the last word."""
     now = now or datetime.now(timezone.utc)
     row = conn.execute("SELECT last_poll_epoch FROM quote_governor WHERE id = 1").fetchone()
     last = row[0] if row and row[0] else 0
     start = slot_start(now)
-    if start and last < start.timestamp():
-        return "cycle"
-    return "targeted" if targeted_due(conn, now) else None
+    return "cycle" if start and last < start.timestamp() else None
 
 
 def paced(conn, now=None):
@@ -77,11 +61,12 @@ def lock_due(conn, now=None):
         "SELECT t.ticket_id, q.fused_price, q.fetched_at_utc, m.event_start_utc "
         "FROM trial_ticket t JOIN market m ON m.market_id = t.market_id "
         "JOIN quote q ON q.ticket_id = t.ticket_id "
-        "WHERE t.chain_seq IS NULL AND t.selection_source = 'FUSION' AND t.gates_failed = '' "
+        "WHERE t.chain_seq IS NULL AND (t.selection_source = 'FUSION' OR t.gates_flags LIKE ?) "
+        "AND t.gates_failed = '' "
         "AND COALESCE(t.stub, 0) = 0 AND m.event_start_utc > ? AND m.event_start_utc <= ? "
         "AND NOT EXISTS (SELECT 1 FROM agent_veto v WHERE v.market_id = t.market_id AND v.runner = t.selection "
         "AND v.agent = 'SKEPTIC')",
-        (_stamp(now), _stamp(now + timedelta(seconds=LOCK_LEAD_SECONDS)))).fetchall()
+        ("MARKET_ONLY%", _stamp(now), _stamp(now + timedelta(seconds=LOCK_LEAD_SECONDS)))).fetchall()
     conn.commit()
     locked = []
     for ticket_id, price, fetched, start in due:

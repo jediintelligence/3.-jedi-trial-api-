@@ -8,7 +8,7 @@ import db
 import engine
 from operators import BUTTONS, OPERATORS
 
-from backend import boards, markets, store
+from backend import boards, markets, ondemand, sports, store
 
 product = Blueprint("product", __name__)
 COMMISSION = next(o["commission"] for o in OPERATORS if o["name"] == "Betfair AU")
@@ -28,9 +28,43 @@ def board():
 
     def query(conn):
         return {**boards.build(conn, horizon, now, COMMISSION), "rail": boards.counts(conn, now),
+                "unmatched": sum(not c["allowed"] for c in sports.competitions(conn)),
                 "commission": COMMISSION, "operators": BUTTONS}
 
     return jsonify(store.run(query))
+
+
+@product.get("/competitions")
+def competitions():
+    """Every name the feed has returned, ticked or unmatched."""
+    return jsonify(competitions=store.run(sports.competitions),
+                   owner=bool(g.member and g.member.get("owner")))
+
+
+@product.post("/competitions")
+def tick():
+    if not (g.member and g.member.get("owner")):
+        return jsonify(error="only the owner can do this"), 403
+    data = request.get_json(silent=True) or {}
+    sport, name, allow = data.get("sport"), data.get("name"), data.get("allowed")
+    if not isinstance(allow, bool):
+        raise ValueError("allowed must be true or false")
+    changed = store.run(lambda c: c.execute("UPDATE competition SET allowed = ? WHERE sport = ? AND name = ?",
+                                            (int(allow), str(sport), str(name))).rowcount)
+    if not changed:
+        raise ValueError("the feed has not returned that name")
+    return jsonify(status="saved")
+
+
+@product.post("/cards/<ticket_id>/lock")
+def tap_lock(ticket_id):
+    if not (g.member and g.member.get("owner")):
+        return jsonify(error="only the owner can do this"), 403
+    conn = db.connect()
+    try:
+        return jsonify(ondemand.lock(conn, ticket_id))
+    finally:
+        conn.close()
 
 
 @product.get("/search")

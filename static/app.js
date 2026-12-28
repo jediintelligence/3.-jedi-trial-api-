@@ -69,6 +69,7 @@ const EMPTY = {
     calibration_exists: false, stub_mode: false, constitution: null, playbook_hash: null},
   '/boards?horizon=today': {singles: [], multis: [], best: [], rail: [], operators: [], commission: 0},
   '/futures': {markets: [], book: [], owner: false, stake_range: [10, 15]},
+  '/competitions': {competitions: [], owner: false},
   '/agents/data': {agents: [], providers: [], switched_off: [], notes: [], proposals: [], used_today: 0, cap: 0, owner: false, throttled: false},
   '/me': {}, '/version': {commit: '', mode: ''}
 };
@@ -142,7 +143,14 @@ const asAt = c => c.fetched_at_utc ? 'Price at ' + clock(c.fetched_at_utc) : 'No
 
 // Per gate, from what the fetch stored for this race. An unmeasured or
 // uncalibrated gate passes, and says so on its row.
+const marketOnly = c => Boolean(c && (c.gates_flags || '').includes('MARKET_ONLY'));
 function gateStates(d, c) {
+  if (marketOnly(c)) {  // price arithmetic only: the AI gates do not apply
+    const out = (c.gates_failed || '').split(',');
+    const used = ['band', 'fresh'];
+    return {state: n => !used.concat('separation').includes(n) ? 'NOT APPLIED' : out.includes(n) ? 'FAIL' : 'PASS',
+      passed: used.filter(n => !out.includes(n)).length, flagged: 0, total: used.length};
+  }
   const failed = c && c.gates_failed !== null && c.gates_failed !== 'no reads' ? c.gates_failed.split(',') : null;
   const flags = (c && c.gates_flags) || '';
   const open = !d.calibration_exists && !d.stub_mode;
@@ -200,7 +208,8 @@ const masthead = () => el('header', 'mast full',
 // Centred header: analytics, profile, support and feedback pictures.
 const crest = () => el('header', 'mast', image('/glove.webp'), el('div', 'wordmark', 'JEDI'), micro('Sports Intelligence'), liveMark());
 const hero = (src, alt, ...caption) => el('div', 'hero', image(src, alt), caption.length ? el('div', 'shade', ...caption) : null);
-const edgeHero = c => el('div', 'hero edge', art(c.sport), el('div', 'shade',
+// Sports with no artwork get a plain heading, not an empty picture frame.
+const edgeHero = c => !ART[c.sport] ? box(micro(SPORTS[c.sport] || c.sport), el('h1', '', 'EDGE CARD'), note(raceName(c))) : el('div', 'hero edge', art(c.sport), el('div', 'shade',
   el('div', 'grow', micro('Today\u2019s'), el('h1', '', 'EDGE CARD'), el('div', 'small', raceName(c))),
   el('div', 'card-no', micro('Card no.'), el('span', 'small num', c.market_id))));
 // Boxing takes the whole splash when it is the featured card. Otherwise horse and greyhound.
@@ -352,7 +361,7 @@ function settleForm(r, who) {
 const dock = (...children) => el('div', 'dock', ...children);
 const chip = (text, cls) => el('span', 'chip ' + (cls || ''), text);
 function todayScreen(data) {
-  const cards = data.cards.filter(ahead);
+  const cards = data.cards.filter(x => ['TB', 'HRN', 'GRY'].includes(x.sport) && ahead(x));
   const c = cards.find(x => x.selection_source === 'FUSION') || cards[0];
   const header = el('header', 'today-head',
     el('div', 'tools', round('bell', '#feedback', 'Known issues'), round('profile', '#profile', 'Profile')),
@@ -401,6 +410,25 @@ function todayScreen(data) {
       premium() ? '#operators/' + encodeURIComponent(c.ticket_id) : cardHash(c)))];
 }
 
+// A tapped lock: the server fetches this one market again, then locks at that price.
+async function lockBox(c) {
+  if (c.price_taken || !ahead(c) || c.gates_failed !== '' || c.veto_reason || !(marketOnly(c) || c.selection_source === 'FUSION')) return null;
+  const owner = token() ? await api('/me').then(w => w.owner).catch(() => false) : false;
+  if (!owner) return null;
+  const said = el('p', 'muted small', '');
+  const lock = el('button', 'primary-button', 'Lock at the live price');
+  lock.onclick = async () => {
+    lock.disabled = true;
+    lock.textContent = 'Getting the price\u2026';
+    try { await send('/cards/' + encodeURIComponent(c.ticket_id) + '/lock', {}); if (window.caches) await caches.delete(DATA_CACHE); render(true); }
+    catch (e) {
+      said.textContent = e.message;
+      lock.textContent = e.message.startsWith('No price') ? 'No price' : 'Lock at the live price';
+      lock.disabled = false;
+    }
+  };
+  return box(head('Paper lock'), note('Records this pick at a fresh price. No bet is placed.'), lock, said);
+}
 const contributors = c => { try { return JSON.parse(c.agents || '[]'); } catch (e) { return []; } };
 // Late news is typed by hand: there is no feed.
 async function newsBox(c) {
@@ -469,7 +497,7 @@ function boardRow(r, n, commission) {
       el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, kindWords(l), when(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
     el('div', 'head', value, el('span', 'muted small num', (p * 100).toFixed(1) + '% chance')),
     el('div', 'tabs marks', r.market_only ? badge('MARKET-ONLY', null, 'off') : null, badge('UNCALIBRATED', null, 'off')),
-    shop, add);
+    shop, add, ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
 }
 function slipBox(d) {
   const legs = [...slip.values()];
@@ -524,6 +552,21 @@ function searchBox() {
   text.onkeydown = e => { if (e.key === 'Enter') go.click(); };
   return box(text, go, found);
 }
+// Only names the feed has returned can be ticked. Nothing is typed in.
+async function competitionBox(d) {
+  const found = await api('/competitions');
+  const said = el('p', 'muted small', '');
+  const line = c => {
+    const b = el('button', c.allowed ? 'primary-button small-button' : 'secondary-button small-button', c.allowed ? 'On' : 'Off');
+    b.disabled = !found.owner;
+    b.setAttribute('aria-label', c.name + (c.allowed ? ': on' : ': off'));
+    b.onclick = () => act(said, b, () => send('/competitions', {sport: c.sport, name: c.name, allowed: !c.allowed}));
+    return row((SPORTS[c.sport] || c.sport) + ' \u2022 ' + c.name, b);
+  };
+  return el('details', 'card disclosure', el('summary', '', 'Competitions (' + (d.unmatched || 0) + ' unmatched)'),
+    note('Every name the feed has returned. Only those switched on are loaded, from the next fetch.'),
+    ...(found.competitions.length ? found.competitions.map(line) : [note('None returned yet.')]), said);
+}
 async function boardsScreen() {
   const d = await api('/boards?horizon=' + view_.horizon);
   const rows = d[view_.board].filter(r => !view_.sport || (r.sports || [r.sport]).includes(view_.sport));
@@ -539,7 +582,7 @@ async function boardsScreen() {
     })),
     toggles(view_.board, [['singles', 'Singles'], ['multis', 'Multis'], ['best', 'Best 20']], v => { view_.board = v; }),
     ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(note(why))]),
-    slipBox(d), searchBox(), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
+    slipBox(d), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
 }
 async function futuresScreen() {
   const d = await api('/futures');
@@ -729,7 +772,7 @@ const screens = {
     const [data, d] = await Promise.all([getData(id), api('/self-test')]);
     const c = data.card, at = encodeURIComponent(c.ticket_id), g = gateStates(d, c);
     const top = edgeHero(c);
-    top.classList.add('bleed');
+    if (ART[c.sport]) top.classList.add('bleed');
     const locked = Boolean(c.price_taken);
     const figure = el('span', 'price locked-price', locked ? dollars(c.price_taken) : c.price ? dollars(c.price) : dash);
     if (locked) { top.dataset.locked = '1'; figure.dataset.count = c.price_taken; }
@@ -740,20 +783,21 @@ const screens = {
         el('span', 'small state ' + tone, state));
     };
     const more = el('details', 'card disclosure', el('summary', '', 'Falsifier and gate results (' + gateCount(g) + ')'),
-      noFalsifier(), note(flaggedWords(g)), ...d.gates.map(gateRow), c.lock_hash ? row('Lock hash', c.lock_hash.slice(0, 12)) : null);
+      noFalsifier(), note(flaggedWords(g)), ...d.gates.map(gateRow), marketOnly(c) ? gateRow('separation', d.gates.length) : null, c.lock_hash ? row('Lock hash', c.lock_hash.slice(0, 12)) : null);
     return [brand(badge(locked ? 'Locked card' : 'Not locked', 'lock')), top,
       el('div', 'head', link('', '#today', '\u2039 Back to Today'), micro(c.lock_time_utc ? 'Issued ' + clock(c.lock_time_utc) : 'Not issued')),
       el('div', 'center', micro(locked ? 'Locked price (AUD)' : 'Price now (AUD)'), figure,
         el('div', 'values num', ['Floor ' + (c.floor_price ? dollars(c.floor_price) : dash),
-          'Confidence ' + (c.confidence ? (c.confidence * 100).toFixed(1) + '%' : dash),
-          'Stake ' + (c.stake ? c.stake.toFixed(1) + '%' : dash)].join(' \u2022 ')), chip('Uncalibrated', 'flag')),
+          (marketOnly(c) ? 'Market share ' : 'Confidence ') + (c.confidence ? (c.confidence * 100).toFixed(1) + '%' : dash),
+          'Stake ' + (c.stake ? c.stake.toFixed(1) + '%' : dash)].join(' \u2022 ')), chip('Uncalibrated', 'flag'), marketOnly(c) ? chip('Market-only', 'flag') : null),
+      await lockBox(c),
       box(head(c.selection), note(raceName(c) + ' \u2022 ' + about(c)),
         note(c.closing_price ? 'Closing price ' + dollars(c.closing_price) : asAt(c)), spark(c.points)),
       c.veto_reason ? box(head('Blocked', badge('Vetoed', null, 'loss')), note(c.veto_reason)) : null,
       more,
       box(head('AI agents on this pick'), ...(contributors(c).length
         ? contributors(c).map(a => row(agentName(a.agent), 'v' + a.version + ' \u2022 ' + (a.provider === 'rules' ? 'plain rules' : a.provider)))
-        : [note('None. Made from the racecard rules and the market only.')])),
+        : [note(marketOnly(c) ? 'None. Prices only: there is no data for this sport.' : 'None. Made from the racecard rules and the market only.')])),
       await newsBox(c),
       box(item('card', 'Full Analysis', 'Price movement and model', null, '#analytics/' + at),
         item('evidence', 'Gate results', 'Evidence gates', null, '#gates/' + at),

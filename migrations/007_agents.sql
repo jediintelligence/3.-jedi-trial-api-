@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.card_note (
     at_utc TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS __SCHEMA__.fetch_log (
     at_epoch DOUBLE PRECISION PRIMARY KEY, day_awst TEXT NOT NULL, kind TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS __SCHEMA__.market_state (market_id TEXT PRIMARY KEY, state TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS __SCHEMA__.competition (
+    sport TEXT NOT NULL, name TEXT NOT NULL, allowed INTEGER NOT NULL DEFAULT 0, seen_at_utc TEXT NOT NULL,
+    PRIMARY KEY (sport, name));
 ALTER TABLE __SCHEMA__.trial_ticket ADD COLUMN IF NOT EXISTS agents TEXT;
 ALTER TABLE __SCHEMA__.trial_ticket ADD COLUMN IF NOT EXISTS veto_reason TEXT;
 UPDATE __SCHEMA__.quote_governor SET daily_budget = 12;
