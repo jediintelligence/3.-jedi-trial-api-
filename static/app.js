@@ -60,7 +60,18 @@ const premium = () => stored('premiumPreview') !== '0';
 // Last answer to each request, so a tapped tab draws at once.
 const seen = new Map();
 let fromMemory = false;
+// What a screen is drawn from when nobody is signed in: its shape, no data.
+const EMPTY = {
+  '/cards': {cards: []},
+  '/ledger': {rows: [], blockers: ['Sign in to see what is outstanding.'], trial_state: 'PENDING', unconfirmed_count: 0,
+    chain: {status: 'EMPTY', tickets_checked: 0, results_checked: 0, failures: []}},
+  '/self-test': {gates: ['mode', 'quorum', 'slope', 'psi', 'band', 'fresh', 'veto', 'skeptic', 'coverage'], extra_checks: ['separation', 'floor'],
+    calibration_exists: false, stub_mode: false, constitution: null, playbook_hash: null},
+  '/me': {}, '/version': {commit: '', mode: ''}
+};
+let signedOut = false;
 async function api(path) {
+  if (signedOut && EMPTY[path]) return EMPTY[path];
   if (fromMemory && seen.has(path)) return seen.get(path);
   const reply = await load(path);
   seen.set(path, reply);
@@ -164,7 +175,7 @@ let status = null;
 function paintLive(node) {
   const busy = Boolean(status && status.fetching);
   node.classList.toggle('on', busy);
-  node.lastChild.textContent = !status ? ''
+  node.lastChild.textContent = !status ? 'No status'
     : status.last_fetch_utc ? 'Updated ' + new Date(status.last_fetch_utc).toLocaleTimeString('en-AU',
       {timeZone: 'Australia/Perth', hour: 'numeric', minute: '2-digit'}) : 'No fetch yet';
 }
@@ -743,11 +754,16 @@ async function render(quiet) {
     const made = screens[screen](arg);
     try { return await made; }
     catch (e) {
+      if (!navigator.onLine) return offlineScreen();
+      signedOut = true;
+      let shape = [];
+      try { shape = await screens[screen](''); } catch (err) { shape = [crest()]; }
+      finally { signedOut = false; }
       const again = el('button', 'primary-button', 'Try again');
       again.onclick = async () => { await join(); render(); };
-      return navigator.onLine ? [crest(), box(head(/sign in/i.test(e.message) ? 'Signing you in' : 'Unavailable'),
-        el('p', 'muted', e.message)), again]
-        : await offlineScreen();
+      const block = el('div', 'auth', box(head(/sign in/i.test(e.message) ? 'Signing you in' : 'Unavailable'),
+        el('p', 'muted', e.message), again));
+      return [...shape.filter(n => n && !n.classList.contains('dock') && !n.classList.contains('sheet')), block];
     } finally { fromMemory = false; }
   };
   const show = (content, fresh) => {
@@ -757,6 +773,7 @@ async function render(quiet) {
     const foot = n => n.classList && n.classList.contains('dock');
     document.getElementById('dock').replaceChildren(...parts.filter(foot));
     view.replaceChildren(...parts.filter(n => !foot(n)));
+    view.classList.toggle('dimmed', parts.some(n => n.classList && n.classList.contains('auth')));
     ticked();
     if (fresh) { view.scrollTop = 0; enter(); }
   };

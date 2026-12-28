@@ -121,3 +121,13 @@ def test_the_service_token_cannot_write(client):
     assert client.post("/settle", headers=service, json={}).status_code == 400
     for path, body in (("/settle", {"result_id": "R"}), ("/market", {}), ("/confirm", {})):
         assert client.post(path, headers=service, json=body).status_code == 403
+
+
+def test_the_owner_phone_never_lapses(client):
+    token = member(client, PHONE)["token"]
+    sql("UPDATE members SET expires_at_utc = '2020-01-01T00:00:00Z'")
+    assert client.get("/me", headers=head(token)).status_code == 401
+    sql("UPDATE members SET owner = 1")
+    assert client.get("/me", headers=head(token)).get_json()["owner"] is True
+    back = client.post("/join", json={"device": PHONE}).get_json()
+    assert client.get("/me", headers=head(back["token"])).get_json()["owner"] is True

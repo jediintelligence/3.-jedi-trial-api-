@@ -70,7 +70,7 @@ def find(conn, token, now=None):
     now = now or datetime.now(timezone.utc)
     row = conn.execute("SELECT member_id, can_settle, expires_at_utc, owner FROM members WHERE token_hash = ?",
                        (_hash(token),)).fetchone()
-    if not row or row[2] <= _stamp(now):
+    if not row or (not row[3] and row[2] <= _stamp(now)):  # the owner's phone never lapses
         return None
     expires, renewed = row[2], _stamp(now + timedelta(days=LIFE_DAYS))
     if expires < _stamp(now + timedelta(days=LIFE_DAYS) - RENEW_AFTER):

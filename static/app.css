@@ -410,3 +410,18 @@ body[data-screen=today] #uncal{display:none}
 /* 5: floor, confidence and stake on one line. */
 .values{font-size:clamp(10px,3.1vw,13px);white-space:nowrap}
 .model .values{white-space:normal}
+.dimmed>:not(.auth){opacity:.35;pointer-events:none}
+.auth{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(360px,calc(100% - 32px));z-index:15}
+.auth .card{animation:none}
+/* 9: 4px between the wordmark and SPORTS INTELLIGENCE, everywhere. */
+.brand .wordmark,.mast .wordmark,.band .wordmark{display:block;line-height:1;margin:0}
+.brand .micro,.mast .micro,.band .micro{margin-top:4px;line-height:1.2}
+.live:has(+.badge){display:none}
+/* 11: the last flat gold found by checking every screen. */
+.alert{border-bottom:1px solid;border-image:var(--hair) 1}
+.choice[aria-pressed="true"],.card.best{border:1px solid transparent;background:var(--card-fill) padding-box,var(--gold-gradient) border-box}
+.badge.off{border:1px solid transparent;background:var(--card-fill) padding-box,var(--hair) border-box}
+.spark .axis,.ring .track{stroke:rgba(154,145,135,.25)}
+.mark,.mark .glyph{color:var(--value)}
+.tickmark{color:inherit}
+.state.flag .tickmark{color:var(--flag)}

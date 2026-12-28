@@ -21,7 +21,7 @@ import android.webkit.WebViewClient;
 public class MainActivity extends Activity {
     private static final String HOST = "jedi-trial-api.onrender.com";
     private static final String HOME = "https://" + HOST + "/";
-    private static final int BUILD = 3;           // matches versionCode
+    private static final int BUILD = 4;           // matches versionCode
     private static final long STALE_MS = 60000;   // away this long: load the screens again
     private WebView view;
     private long leftAt;
