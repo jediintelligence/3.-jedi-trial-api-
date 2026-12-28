@@ -90,7 +90,7 @@ def map_track(conn, name, state):
     if not conn.execute("UPDATE track SET state = ? WHERE name = ?", (state, name)).rowcount:
         raise ValueError("the feed has not returned that track")
     for (market_id,) in conn.execute("SELECT market_id FROM market WHERE sport IN ('TB','HRN','GRY') "
-                                     "AND LOWER(venue) = ?", (name,)).fetchall():
+                                     "AND LOWER(TRIM(venue)) = ?", (name,)).fetchall():
         conn.execute("INSERT INTO market_state (market_id, state) VALUES (?,?) "
                      "ON CONFLICT (market_id) DO UPDATE SET state = excluded.state", (market_id, state))
 

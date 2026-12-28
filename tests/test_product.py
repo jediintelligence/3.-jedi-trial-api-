@@ -316,7 +316,7 @@ def test_the_top_three_locks_get_a_closing_sample():
 def test_a_market_only_ticket_names_the_gates_it_skipped():
     load()
     card = app.test_client().get("/cards/BF-6.1", headers=owner_headers()).get_json()["card"]
-    assert card["gate_line"].startswith("3 of 9, AI layer absent. Run: Mode PASS, Band PASS, Fresh PASS.")
+    assert card["gate_line"].startswith("3 of 9, AI layer absent. Run: Mode PASS, flagged, uncalibrated; Band PASS; Fresh PASS.")
     assert "Skipped: Quorum, Slope, PSI, Veto, Skeptic, Coverage." in card["gate_line"]
 
 
@@ -433,8 +433,9 @@ def test_board_three_cannot_be_all_greyhounds():
             for runner, price in (("a", 1.5), ("b", 3.0)):
                 c.execute("INSERT INTO quote_history VALUES (?,?,?,?)", (f"g{n}", runner, price, iso(0)))
     store.run(add)
-    best = store.run(lambda c: boards.build(c, "48h", NOW, 0.05))["best"]
-    assert sum("GRY" in r["sports"] for r in best) == boards.PER_SPORT == 3
+    built = store.run(lambda c: boards.build(c, "48h", NOW, 0.05))
+    assert sum("GRY" in r["sports"] for r in built["singles"]) == boards.PER_SPORT == 3  # board one unchanged
+    assert sum("GRY" in r["sports"] for r in built["best"]) == 1  # all market-only, so one
 
 
 def test_the_ceiling_probe_stops_at_the_first_refusal():
@@ -454,4 +455,28 @@ def test_the_ceiling_probe_stops_at_the_first_refusal():
 def test_a_model_ticket_shows_all_nine_gates():
     from backend import market_only
     text = market_only.model_line("HRN", "", "", '[{"agent":"HRN_FORM","version":1,"provider":"rules"}]')
-    assert text.startswith("9 of 9 run, model-backed by HRN_FORM v1 (rules). Mode PASS, Quorum PASS")
+    assert text.startswith("9 of 9 run, model-backed by HRN_FORM v1 (rules). Mode PASS, flagged, uncalibrated; Quorum PASS")
+    assert "Slope PASS, flagged, unmeasured; PSI PASS, flagged, unmeasured" in text and "Slope PASS;" not in text
+    assert text.endswith("Mode, Slope, PSI, Veto.")
+
+
+def test_market_only_rows_on_the_best_board_are_one_a_sport_and_four_in_all():
+    def row(sport, only, n):
+        return {"sports": [sport], "legs": [{"sport": sport, "market_only": only}], "n": n}
+    model = [row("TB", False, 0)]
+    spare = [row(s, True, i) for i, s in enumerate(("GRY", "GRY", "TB", "HRN", "CRICKET", "NBA"), 1)]
+    out = boards._fill(model, spare)
+    assert [r["n"] for r in out] == [0, 1, 3, 4, 5]
+
+
+def test_a_tapped_track_rewrites_the_state_on_every_stored_race():
+    def add(c):
+        for market_id, venue in (("a", "Ballarat"), ("b", "ballarat "), ("c", "BALLARAT")):
+            c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc, venue) "
+                      "VALUES (?,'GRY','MATCH',?,?)", (market_id, iso(-1), venue))
+        c.execute("INSERT INTO market_state (market_id, state) VALUES ('a','NSW')")
+        racing_authorities.remember(c, "c", "Australia/Sydney", "Ballarat")
+        racing_authorities.map_track(c, "ballarat", "VIC")
+        return c.execute("SELECT market_id, state FROM market_state WHERE market_id IN ('a','b','c') "
+                         "ORDER BY market_id").fetchall()
+    assert [tuple(r) for r in store.run(add)] == [("a", "VIC"), ("b", "VIC"), ("c", "VIC")]

@@ -149,22 +149,23 @@ function gateStates(d, c) {
   if (marketOnly(c)) {  // price arithmetic only: the AI gates do not apply
     const out = (c.gates_failed || '').split(',');
     const used = ['mode', 'band', 'fresh'];
-    return {state: n => !used.concat('separation').includes(n) ? 'NOT APPLIED' : out.includes(n) ? 'FAIL' : 'PASS',
-      passed: used.filter(n => !out.includes(n)).length, flagged: 0, total: used.length, short: '3 of 9, AI layer absent'};
+    const soft = n => !d.calibration_exists && !d.stub_mode && n === 'mode';
+    return {state: n => !used.concat('separation').includes(n) ? 'NOT APPLIED' : out.includes(n) ? 'FAIL' : soft(n) ? 'PASS \u2022 FLAGGED, UNCALIBRATED' : 'PASS',
+      passed: used.filter(n => !out.includes(n)).length, flagged: used.filter(n => soft(n) && !out.includes(n)).length, total: used.length, short: '3 of 9, AI layer absent'};
   }
   const failed = c && c.gates_failed !== null && c.gates_failed !== 'no reads' ? c.gates_failed.split(',') : null;
   const flags = (c && c.gates_flags) || '';
   const open = !d.calibration_exists && !d.stub_mode;
   const flag = n => open && n === 'mode' ? 'UNCALIBRATED' : open && (n === 'slope' || n === 'psi') ? 'UNMEASURED'
-    : !d.stub_mode && n === 'veto' ? 'NO DATA' : n === 'quorum' && flags.includes('DEGRADED') ? 'DEGRADED'
+    : !d.stub_mode && n === 'veto' ? 'UNMEASURED' : n === 'quorum' && flags.includes('DEGRADED') ? 'DEGRADED'
     : n === 'floor' && flags.includes('BELOW_FLOOR') ? 'BELOW FLOOR' : open && n === 'floor' ? 'UNCALIBRATED' : '';
-  const state = n => !failed ? 'NOT RUN' : failed.includes(n) ? 'FAIL' : flag(n) ? 'PASS \u2022 ' + flag(n) : 'PASS';
+  const state = n => !failed ? 'NOT RUN' : failed.includes(n) ? 'FAIL' : flag(n) ? 'PASS \u2022 FLAGGED, ' + flag(n) : 'PASS';
   const passed = failed ? d.gates.filter(n => !failed.includes(n)).length : null;
   const flagged = failed ? d.gates.filter(n => !failed.includes(n) && flag(n)).length : 0;
   return {state, passed, flagged, total: d.gates.length};
 }
 const gateCount = g => g.passed === null ? 'Not run' : g.short || g.passed + '/' + g.total;
-const flaggedWords = g => g.passed === null ? 'Not run for this race' : g.flagged ? g.flagged + ' passed flagged' : 'None flagged';
+const flaggedWords = g => g.passed === null ? 'Not run for this race' : g.flagged ? g.flagged + ' passed flagged, not measured' : 'None flagged';
 
 const image = (src, alt) => { const i = el('img'); i.src = src; i.alt = alt || ''; return i; };
 const link = (cls, hash, ...children) => { const a = el('a', cls, ...children); a.href = hash; return a; };

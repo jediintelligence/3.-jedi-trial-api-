@@ -57,13 +57,26 @@ class Cycle:
         horizon = (now + HORIZON).strftime(FORMAT)
         due = [m for m in sorted(markets, key=lambda m: m["event_start_utc"])
                if m["sport"] in sheets.SPORTS and self.cycle < m["event_start_utc"] <= horizon]
-        results = pool.run(lambda m, gone: dispatch.run_market(m["market_id"], m["sport"], self.cycle, True, gone),
-                           due, deadline=DEADLINE, per_item=MARKET_SECONDS)
-        for m, (done, value) in zip(due, results):
+        def attempt(batch, seconds):
+            return list(zip(batch, pool.run(
+                lambda m, gone: dispatch.run_market(m["market_id"], m["sport"], self.cycle, True, gone),
+                batch, deadline=seconds, per_item=MARKET_SECONDS)))
+
+        again = []
+        for m, (done, value) in attempt(due, DEADLINE):
             if done:
                 self.signals[m["market_id"]] = value
-            else:  # the message could echo a secret
-                print(f"[agents] {m['market_id']} dropped ({type(value).__name__})", flush=True)
+            else:
+                again.append(m)
+        if again:  # one retry, after everyone else has had a turn
+            dropped = 0
+            for m, (done, value) in attempt(again, max(MARKET_SECONDS, DEADLINE - (time.monotonic() - self.started))):
+                if done:
+                    self.signals[m["market_id"]] = value
+                else:  # the message could echo a secret
+                    dropped += 1
+                    print(f"[agents] {m['market_id']} dropped ({type(value).__name__})", flush=True)
+            print(f"[agents] retried {len(again)}, dropped {dropped}", flush=True)
         # Read once, not once per market.
         self.held_vetoes, self.fields = {}, {}
         try:

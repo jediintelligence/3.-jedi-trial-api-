@@ -13,23 +13,42 @@ NAMES = {"mode": "Mode", "quorum": "Quorum", "slope": "Slope", "psi": "PSI", "ba
          "veto": "Veto", "skeptic": "Skeptic", "coverage": "Coverage"}
 
 
+# A pass that nothing has measured never reads as a plain pass.
+FLAGGED = {"mode": "PASS, flagged, uncalibrated", "slope": "PASS, flagged, unmeasured",
+           "psi": "PASS, flagged, unmeasured", "veto": "PASS, flagged, unmeasured"}
+
+
+def verdict(name, out):
+    if name in out:
+        return f"{NAMES[name]} FAIL"
+    soft = not hard_gates.CALIBRATION_EXISTS and name in FLAGGED
+    return f"{NAMES[name]} {FLAGGED[name] if soft else 'PASS'}"
+
+
+def footer(names, out):
+    """How many of the passes are not measurements."""
+    soft = [NAMES[n] for n in names if n in FLAGGED and n not in out and not hard_gates.CALIBRATION_EXISTS]
+    return f" Passed flagged, unmeasured or uncalibrated: {', '.join(soft)}." if soft else ""
+
+
 def line(failed, flags=""):
     """What was run, what was not. Never a bare count."""
     out = (failed or "").split(",")
-    ran = ", ".join(f"{NAMES[g]} {'FAIL' if g in out else 'PASS'}" for g in RUN)
+    ran = "; ".join(verdict(g, out) for g in RUN)
     return (f"{len(RUN)} of {len(hard_gates.GATES)}, AI layer absent. Run: {ran}. "
             f"Skipped: {', '.join(NAMES[g] for g in SKIPPED)}. "
             f"Also checked: Separation {'FAIL' if 'separation' in out else 'PASS'}"
-            f"{', price below floor (flagged)' if 'BELOW_FLOOR' in (flags or '') else ''}.")
+            f"{', price below floor (flagged)' if 'BELOW_FLOOR' in (flags or '') else ''}."
+            f"{footer(RUN, out)}")
 
 
 def model_line(sport, failed, flags="", agents="[]"):
     """A racing ticket that had reads: all nine gates, and what backed them."""
     out = (failed or "").split(",")
-    ran = ", ".join(f"{NAMES[name]} {'FAIL' if name in out else 'PASS'}" for name, _ in hard_gates.GATES)
+    ran = "; ".join(verdict(name, out) for name, _ in hard_gates.GATES)
     used = json.loads(agents or "[]")
     backed = ", ".join(f"{a['agent']} v{a['version']} ({a['provider']})" for a in used) or "racecard rules"
-    notes = " Mode is uncalibrated; slope and PSI are not yet measured." if not hard_gates.CALIBRATION_EXISTS else ""
+    notes = footer([name for name, _ in hard_gates.GATES], out)
     extra = "".join(f", {name} FAIL" for name in ("separation", "floor") if name in out)
     return (f"9 of 9 run, model-backed by {backed}. {ran}{extra}"
             f"{', price below floor (flagged)' if 'BELOW_FLOOR' in (flags or '') else ''}.{notes}")

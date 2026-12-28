@@ -12,6 +12,7 @@ FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 PERTH = timezone(timedelta(hours=8))
 HORIZONS = ("today", "48h", "week")
 SIZE, PER_SPORT, LEGS, MULTI_FLOOR, LEG_COST = 20, 3, 2, 2.00, 0.02
+ONLY_PER_SPORT, ONLY_TOTAL = 1, 4  # market-only rows on the best board
 
 
 def end_of(horizon, now):
@@ -84,6 +85,27 @@ def _capped(rows, size=SIZE):
     return out
 
 
+def _fill(model, only):
+    """Market-only rows under their own cap: one per sport, four in all."""
+    used, short, out, added = {}, {}, list(model), 0
+    for row in model:
+        for s in row["sports"]:
+            used[s] = used.get(s, 0) + 1
+    for row in only:
+        if len(out) == SIZE or added == ONLY_TOTAL:
+            break
+        bare = [leg["sport"] for leg in row["legs"] if leg["market_only"]]
+        if any(used.get(s, 0) >= PER_SPORT for s in row["sports"]) or any(short.get(s, 0) >= ONLY_PER_SPORT for s in bare):
+            continue
+        for s in row["sports"]:
+            used[s] = used.get(s, 0) + 1
+        for s in bare:
+            short[s] = short.get(s, 0) + 1
+        out.append(row)
+        added += 1
+    return out
+
+
 def build(conn, horizon, now, commission):
     if horizon not in HORIZONS:
         raise ValueError("horizon must be today, 48h or week")
@@ -105,8 +127,7 @@ def build(conn, horizon, now, commission):
         row["score"] = row["ev"] * row["p"] - LEG_COST * len(row["legs"])
     union.sort(key=lambda r: (-r["score"], r["legs"][0]["market_id"], len(r["legs"])))
     best = _capped([r for r in union if not r["market_only"]])
-    if len(best) < SIZE:  # market-only rows come in only to fill the board
-        best = _capped(best + [r for r in union if r["market_only"]])
+    best = _fill(best, [r for r in union if r["market_only"]])  # only to fill, never ahead of a model row
     return {"horizon": horizon, "singles": singles, "multis": multis, "best": best}
 
 
