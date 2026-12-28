@@ -542,3 +542,10 @@ body::after{animation:none}
 .play-card.shadow{animation:breathe 2.4s ease-in-out infinite;box-shadow:0 0 10px var(--gold-500);border-color:var(--gold-300)}
 @keyframes breathe{50%{opacity:.72}}
 }
+/* Gold is light, never fill: lit from the top left, on dark metal. */
+.primary-button,.ribbon,.c-live{border:1px solid transparent;background:linear-gradient(150deg,#3A3424 0%,#201D14 34%,#121210 70%,#1A1813 100%) padding-box,var(--gold-gradient) border-box;color:var(--gold-100);-webkit-text-fill-color:currentColor;box-shadow:inset 1px 1px 0 rgba(247,231,180,.4)}
+.c-live .dot{background:var(--gold-300)}
+/* Large phone text must not break the name or push the menu off the screen. */
+.wordmark,.brand .wordmark{white-space:nowrap;font-size:22px;letter-spacing:3px}
+nav a{min-width:0;font-size:8.5px;letter-spacing:.2px;white-space:nowrap}
+nav .glyph{padding:3px 10px}
