@@ -335,50 +335,42 @@ function settleForm(r, who) {
 // A footer that stays above the nav.
 const dock = (...children) => el('div', 'dock', ...children);
 const chip = (text, cls) => el('span', 'chip ' + (cls || ''), text);
-function gateRail(d, c, hash) {
-  const g = gateStates(d, c);
-  return el('div', 'rail', ...d.gates.map(name => {
-    const state = g.state(name);
-    const tone = state === 'FAIL' ? 'fail' : state === 'PASS' ? 'pass' : state === 'NOT RUN' ? 'idle' : 'flag';
-    const words = state.startsWith('PASS \u2022 ') ? state.slice(7).toLowerCase() : '';
-    return link('chip state ' + tone, hash, (state.startsWith('PASS') ? '\u2713 ' : state === 'FAIL' ? '\u2717 ' : '') +
-      (GATE_LABELS[name] || name) + (words ? ' \u2022 ' + words : ''));
-  }));
-}
-function todayScreen(data, d) {
+function todayScreen(data) {
   const cards = data.cards.filter(ahead);
   const c = cards.find(x => x.selection_source === 'FUSION') || cards[0];
-  const top = el('div', 'today-hero', image('/today-hero.webp', 'JEDI Sports Intelligence: gold glove, horse and greyhound'),
-    el('div', 'tools', round('issues', '#feedback', 'Known issues'), round('profile', '#profile', 'Profile')));
+  const header = el('header', 'band', image('/t-mark.webp'), el('div', 'band-name', el('div', 'ruled', el('span', 'wordmark', 'JEDI')),
+    micro('Sports Intelligence')), liveMark());
+  const panel = el('div', 'panel', image('/t-hero.webp', 'A gold horse and greyhound running'),
+    el('div', 'chips3', el('span', 'c-live', 'Live racing'),
+      el('span', 'c-dark', cards.length + (cards.length === 1 ? ' race' : ' races') + ' to run'), el('span', 'c-line', 'Race day')));
+  const eyebrow = el('p', 'micro eyebrow', SPORTS_LINE);
   if (!c) {
-    return [top, box(head('No race to run'), el('p', 'muted',
+    return [header, panel, eyebrow, box(head('No race to run'), el('p', 'muted',
       'Next meeting: ' + (data.next_meeting_utc ? when(data.next_meeting_utc) : 'none loaded')))];
   }
-  const locked = Boolean(c.price_taken);
-  const value = locked ? c.price_taken : c.price;
-  const figure = el('span', 'price primary', value ? dollars(value) : dash);
-  figure.dataset.tick = 'top ' + c.ticket_id;
-  figure.dataset.price = value || '';
-  if (locked) figure.dataset.count = value;
-  const small = ['Floor ' + (c.floor_price ? dollars(c.floor_price) : dash),
-    'Confidence ' + (c.confidence ? (c.confidence * 100).toFixed(1) + '%' : dash),
-    'Stake ' + (c.stake ? c.stake.toFixed(1) + '%' : dash)].join(' \u2022 ');
-  const model = link('card model', cardHash(c),
-    el('div', 'head', micro(locked ? 'At locked price' : 'At price now'), chip('Uncalibrated', 'flag')),
-    figure, el('div', 'muted', raceName(c) + ' \u2022 ' + selection(c)), el('div', 'values num', small));
-  const rows = cards.map(x => {
-    const shown = x.price_taken || x.price;
-    const right = el('span', 'price side', shown ? dollars(shown) : dash);
-    right.dataset.tick = x.ticket_id;
-    right.dataset.price = shown || '';
-    return link('card pick', cardHash(x), headSlot(x.sport),
-      el('div', 'grow', el('strong', '', (SPORTS[x.sport] || x.sport) + (x.race_no ? ' \u2013 Race ' + x.race_no : '')),
-        el('span', 'muted small', [x.venue, clock(x.event_start_utc)].filter(Boolean).join(' \u2022 ')),
-        el('span', 'small', selection(x))),
-      el('div', 'end', right, micro(x.price_taken ? 'Locked' : 'Now')));
+  const big = (x, cls) => {
+    const value = x.price_taken || x.price;
+    const node = el('span', 'price ' + cls, value ? dollars(value) : dash);
+    node.dataset.tick = cls + ' ' + x.ticket_id;
+    node.dataset.price = value || '';
+    if (x.price_taken) node.dataset.count = value;
+    return node;
+  };
+  const model = link('glass', cardHash(c), el('span', 'pill', 'PRICE MODEL'),
+    micro(c.price_taken ? 'Locked price (AUD)' : 'Price now (AUD)'), big(c, 'big'), micro('WA racing'));
+  const confidence = link('glass', cardHash(c), el('span', 'pill', 'CONFIDENCE'), ring(c.confidence), micro('Model \u2022 Uncalibrated'));
+  const tiles = cards.map(x => {
+    const hound = x.sport === 'GRY';
+    const column = (label, node) => el('div', 'cell', micro(label), node);
+    return link('glass tile2' + (x.price_taken ? ' locked' : ''), cardHash(x),
+      image(hound ? '/t-hound.webp' : '/t-horse.webp'),
+      el('h3', 'center', (SPORTS[x.sport] || x.sport) + (x.race_no ? ' \u2013 Race #' + x.race_no : '')),
+      el('div', 'strip', column(x.price_taken ? 'Locked price' : 'Price now', big(x, 'side')),
+        column('Floor', el('span', 'price side', x.floor_price ? dollars(x.floor_price) : dash))),
+      el('div', 'small center', selection(x)));
   });
-  return [top, el('p', 'micro center', 'WA racing \u2022 ' + cards.length + (cards.length === 1 ? ' race' : ' races') + ' to run'),
-    model, gateRail(d, c, '#gates/' + encodeURIComponent(c.ticket_id)), micro('Today\u2019s selections'), ...rows,
+  return [header, panel, eyebrow, el('div', 'grid two', model, confidence),
+    el('div', 'divider', el('span', 'pill', 'TODAY\u2019S SELECTIONS')), el('div', 'grid two', ...tiles),
     dock(primary(premium() ? 'View Operator Rows' : 'View Full Card with PREMIUM, AUD $49/month',
       premium() ? '#operators/' + encodeURIComponent(c.ticket_id) : cardHash(c)))];
 }
@@ -386,8 +378,7 @@ function todayScreen(data, d) {
 const screens = {
   async today() {
     if (!navigator.onLine) return offlineScreen();
-    const [data, d] = await Promise.all([api('/cards'), api('/self-test')]);
-    return todayScreen(data, d);
+    return todayScreen(await api('/cards'));
   },
   async locked(id) {
     if (!id) return screens.today();
@@ -759,9 +750,12 @@ async function render(quiet) {
   const show = (content, fresh) => {
     if (mine !== latest) return;
     document.body.dataset.screen = screen;
-    view.replaceChildren(...content.filter(Boolean));
+    const parts = content.filter(Boolean);
+    const foot = n => n.classList && n.classList.contains('dock');
+    document.getElementById('dock').replaceChildren(...parts.filter(foot));
+    view.replaceChildren(...parts.filter(n => !foot(n)));
     ticked();
-    if (fresh) { scrollTo(0, 0); enter(); }
+    if (fresh) { view.scrollTop = 0; enter(); }
   };
   if (quiet === true) return show(await draw(false), false);
   // Never leave the previous tab's page under the new tab: blank it unless the answer is instant.
@@ -792,7 +786,7 @@ async function poll() {
 
 // Pull down at the top to fetch again: a gold line sweeps across.
 let pullFrom = null;
-addEventListener('touchstart', e => { pullFrom = scrollY === 0 ? e.touches[0].clientY : null; }, {passive: true});
+addEventListener('touchstart', e => { pullFrom = view.scrollTop === 0 ? e.touches[0].clientY : null; }, {passive: true});
 addEventListener('touchend', e => {
   if (pullFrom !== null && e.changedTouches[0].clientY - pullFrom > 90) {
     const line = el('div', 'sweep');

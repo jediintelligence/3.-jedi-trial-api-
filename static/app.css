@@ -360,3 +360,48 @@ a,.badge,.pill,.choice[aria-pressed="true"],details summary,.live.on,.sports{col
 .rail{scroll-padding:0 20px}
 .brand{height:auto;min-height:64px;flex-wrap:wrap;row-gap:6px}
 .brand .badge{margin-left:auto}
+
+/* ---- Restart list. ---- */
+/* 1: the page is a column. Only the middle scrolls, so nothing can sit under the footer or nav. */
+html,body{height:100%;overflow:hidden}
+body{display:flex;flex-direction:column;height:100dvh;min-height:0}
+.screen,body[data-screen=today] .screen{flex:1 1 0;min-height:0;width:100%;margin:0 auto;overflow-y:auto;overflow-x:hidden;padding:0 16px 16px!important;scroll-padding-bottom:16px}
+.screen>*{flex-shrink:0}
+#dock{flex:none;width:100%;max-width:430px;margin:0 auto}
+.dock{position:static;transform:none;padding:8px 16px;background:none;max-width:none}
+nav,body[data-screen=today] nav{position:static;transform:none;flex:none;margin:0 auto;height:calc(var(--nav-h) + env(safe-area-inset-bottom))}
+.alert{flex:none}
+/* 7: a 16px gutter everywhere. */
+.rail{margin:0 -16px;padding-left:16px;padding-right:16px}
+.hero.bleed,.today-hero{margin:0 -16px}
+/* 3: Today. */
+.band{display:flex;align-items:center;gap:10px;min-height:64px}
+.band>img{width:44px;height:48px;object-fit:contain}
+.band-name{flex:1;min-width:0;text-align:center}
+.ruled{display:flex;align-items:center;gap:10px}
+.ruled::before,.ruled::after{content:"";flex:1;height:1px;background:var(--hair)}
+.band .wordmark{font-size:28px;line-height:1}
+.band .micro{margin-top:4px;letter-spacing:.24em}
+.band .live{margin:0;display:inline-flex!important}
+.panel{position:relative;border:1px solid transparent;border-radius:16px;padding:0;background:var(--card-fill) padding-box,var(--gold-gradient) border-box;box-shadow:var(--lift);overflow:hidden}
+.panel img{display:block;width:100%;aspect-ratio:1050/465;object-fit:cover;border-radius:15px}
+.panel::after{content:"";position:absolute;left:0;right:0;bottom:0;height:34%;background:linear-gradient(180deg,transparent,rgba(5,5,5,.9))}
+.chips3{position:absolute;left:10px;right:10px;bottom:8px;display:flex;justify-content:space-between;gap:6px;z-index:1}
+.chips3 span{white-space:nowrap;border-radius:10px;padding:4px 8px;font-size:9px;letter-spacing:.1em;text-transform:uppercase;border:1px solid transparent}
+.c-live{background:var(--gold-gradient);color:var(--ink);font-weight:700}
+.c-dark{background:rgba(5,5,5,.86);color:var(--value)}
+.c-line{background:linear-gradient(rgba(5,5,5,.6),rgba(5,5,5,.6)) padding-box,var(--gold-gradient) border-box;color:var(--value)}
+.eyebrow{text-align:center;letter-spacing:.2em}
+.grid.two{gap:10px}
+.glass{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;padding:10px 6px;border-style:solid;border-width:10px;border-image:url(/t-card.webp) 30 fill stretch;color:inherit;text-decoration:none;text-align:center;filter:drop-shadow(0 8px 14px rgba(0,0,0,.55))}
+.glass>img{height:36px;width:auto}
+.glass .price.big{font-size:clamp(28px,9vw,36px)}
+.glass .price.side{font-size:clamp(17px,5.4vw,22px)}
+.glass .strip{align-self:stretch;flex-wrap:nowrap}
+.glass .strip .micro{font-size:8px;letter-spacing:.08em}
+.glass h3{font-size:12px;text-transform:uppercase}
+.tile2.locked{outline:2px solid #C9A227;outline-offset:-6px;border-radius:16px}
+body[data-screen=today] #uncal{display:none}
+.band{padding-top:10px}
+.band .micro{letter-spacing:.16em;white-space:nowrap}
+.band .live{font-size:9px}
