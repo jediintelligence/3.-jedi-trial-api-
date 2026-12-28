@@ -12,7 +12,11 @@ from backend import boards, markets, ondemand, racing_authorities, sports, store
 
 product = Blueprint("product", __name__)
 COMMISSION = next(o["commission"] for o in OPERATORS if o["name"] == "Betfair AU")
-BOOK_STAKE = (10, 15)  # percent of the futures book
+BOOK_STAKE = (2, 3)    # percent of the paper bank, per ticket
+BOOK_CAP = 10          # percent open across all futures: the safer end of 10 to 15
+OPEN_SQL = ("SELECT COALESCE(SUM(t.stake), 0) FROM trial_ticket t WHERE t.market_type = 'FUTURES' AND NOT EXISTS "
+            "(SELECT 1 FROM trial_result r WHERE r.ticket_id = t.ticket_id AND r.superseded_by IS NULL "
+            "AND r.outcome <> 'UNSETTLED')")
 FRESH = timedelta(hours=24)
 
 
@@ -118,7 +122,8 @@ def futures():
             if now_price and t["price_taken"] and at > t["lock_time_utc"]:
                 clv = round((t["price_taken"] / now_price - 1) * 100, 1)
             book.append({**t, "price_now": now_price, "clv": clv})
-        return {"markets": listed, "book": book, "stake_range": BOOK_STAKE,
+        return {"markets": listed, "book": book, "stake_range": BOOK_STAKE, "cap": BOOK_CAP,
+                "exposure": conn.execute(OPEN_SQL).fetchone()[0],
                 "owner": bool(g.member and g.member.get("owner"))}
 
     return jsonify(store.run(query))
@@ -145,6 +150,9 @@ def add_future():
         ticket_id = f"FUT-{market_id}-{hashlib.sha256(runner.encode()).hexdigest()[:8]}"
         if conn.execute("SELECT 1 FROM trial_ticket WHERE ticket_id = ?", (ticket_id,)).fetchone():
             raise ValueError("already in the futures book")
+        held = conn.execute(OPEN_SQL).fetchone()[0]
+        if held + stake > BOOK_CAP:
+            raise ValueError(f"futures are capped at {BOOK_CAP}% open: {held:g}% held, so {stake:g}% will not fit")
         with conn:
             conn.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, "
                          "stake) VALUES (?,?,'FUTURES','betfair_au',?,?)", (ticket_id, market_id, runner, stake))

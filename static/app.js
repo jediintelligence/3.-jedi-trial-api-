@@ -68,7 +68,7 @@ const EMPTY = {
   '/self-test': {gates: ['mode', 'quorum', 'slope', 'psi', 'band', 'fresh', 'veto', 'skeptic', 'coverage'], extra_checks: ['separation', 'floor'],
     calibration_exists: false, stub_mode: false, constitution: null, playbook_hash: null},
   '/boards?horizon=today': {singles: [], multis: [], best: [], rail: [], operators: [], commission: 0},
-  '/futures': {markets: [], book: [], owner: false, stake_range: [10, 15]},
+  '/futures': {markets: [], book: [], owner: false, stake_range: [2, 3], exposure: 0, cap: 10},
   '/competitions': {competitions: [], owner: false},
   '/tracks': {unmatched: [], owner: false},
   '/agents/data': {agents: [], providers: [], switched_off: [], notes: [], proposals: [], used_today: 0, cap: 0, owner: false, throttled: false},
@@ -361,7 +361,7 @@ function settleForm(r, who) {
 // A footer that stays above the nav.
 const dock = (...children) => el('div', 'dock', ...children);
 const chip = (text, cls) => el('span', 'chip ' + (cls || ''), text);
-function todayScreen(data) {
+function todayScreen(data, waitingTracks) {
   const cards = data.cards.filter(x => ['TB', 'HRN', 'GRY'].includes(x.sport) && ahead(x));
   const c = cards.find(x => x.selection_source === 'FUSION') || cards[0];
   const header = el('header', 'today-head',
@@ -406,6 +406,7 @@ function todayScreen(data) {
   const ornament = side => { const i = image('/t-side-' + side + '.webp'); i.className = 'side ' + side; return i; };
   return [header, panel, el('div', 'flank', ornament('l'), ornament('r'), el('div', 'grid two', model, confidence)),
     el('div', 'divider', el('span', 'pill', 'TODAY\u2019S SELECTIONS')), el('div', 'grid two', ...tiles),
+    waitingTracks ? secondary(waitingTracks + (waitingTracks === 1 ? ' track needs' : ' tracks need') + ' a state', '#boards') : null,
     secondary('Top 20 boards', '#boards'),
     dock(primary(premium() ? 'View Operator Rows' : 'View Full Card with PREMIUM, AUD $49/month',
       premium() ? '#operators/' + encodeURIComponent(c.ticket_id) : cardHash(c)))];
@@ -572,15 +573,17 @@ async function competitionBox(d) {
 async function trackBox() {
   const found = await api('/tracks');
   const said = el('p', 'muted small', '');
-  const line = name => row(name.replace(/\b\w/g, m => m.toUpperCase()), el('div', 'tabs', ...['NSW', 'VIC', 'TAS'].map(state => {
+  const line = name => row(name.replace(/\b\w/g, m => m.toUpperCase()), el('div', 'tabs', ...['NSW', 'VIC', 'QLD', 'WA', 'SA', 'TAS', 'NT'].map(state => {
     const b = el('button', 'secondary-button small-button', state);
     b.disabled = !found.owner;
     b.onclick = () => act(said, b, () => send('/tracks', {name, state}));
     return b;
   })));
-  return el('details', 'card disclosure', el('summary', '', 'Tracks to match (' + found.unmatched.length + ')'),
+  const block = el('details', 'card disclosure', el('summary', '', 'Tracks to match (' + found.unmatched.length + ')'),
     note('Racing on these cannot lock until you say which state they are in.'),
     ...(found.unmatched.length ? found.unmatched.map(line) : [note('All matched.')]), said);
+  block.open = found.unmatched.length > 0;
+  return block;
 }
 async function boardsScreen() {
   const d = await api('/boards?horizon=' + view_.horizon);
@@ -589,6 +592,7 @@ async function boardsScreen() {
     best: 'No open market in this window yet.'}[view_.board];
   return [brand(), title('Boards'), note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
     d.taps ? box(row('Tapped locks today', d.taps.used + ' of ' + d.taps.limit), note('Each tap spends one fetch. The count resets at midnight Perth time.')) : null,
+    await trackBox(),
     toggles(view_.horizon, [['today', 'Today'], ['48h', 'Next 48 hours'], ['week', 'Next week']], v => { view_.horizon = v; }),
     el('div', 'rail', ...[{id: '', name: 'All', markets: null}, ...d.rail].map(x => {
       const b = el('button', x.id === view_.sport ? 'primary-button small-button' : 'secondary-button small-button',
@@ -598,14 +602,14 @@ async function boardsScreen() {
     })),
     toggles(view_.board, [['singles', 'Singles'], ['multis', 'Multis'], ['best', 'Best 20']], v => { view_.board = v; }),
     ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(note(why))]),
-    slipBox(d), searchBox(), await trackBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
+    slipBox(d), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
 }
 async function futuresScreen() {
   const d = await api('/futures');
   const [low, high] = d.stake_range;
   const held = d.book.map(t => box(head(t.selection, badge(t.outcome || 'Open')), note((SPORTS[t.sport] || t.sport) + ' \u2022 ' + t.market_name),
     row('Locked price', dollars(t.price_taken)), row('Price now', t.price_now ? dollars(t.price_now) : dash),
-    row('Stake', t.stake + '% of the futures book'), row('CLV', t.clv === null ? dash : (t.clv > 0 ? '+' : '') + t.clv + '%')));
+    row('Stake', t.stake + '% of bank'), row('CLV', t.clv === null ? dash : (t.clv > 0 ? '+' : '') + t.clv + '%')));
   const offered = d.markets.map(m => {
     const parts = [head(m.market_name), note((SPORTS[m.sport] || m.sport) + ' \u2022 ' + m.venue)];
     parts.push(...m.runners.slice(0, 18).map(r => row(r.name, dollars(r.price))));
@@ -621,6 +625,7 @@ async function futuresScreen() {
     return box(...parts);
   });
   return [brand(), title('Futures book'), note('Long-range paper positions. Never shown on a daily board, and outside the 56-day window.'),
+    box(row('Open futures', (d.exposure || 0) + '% of ' + (d.cap || 10) + '% cap'), note('Each ticket is ' + low + ' to ' + high + '%.')),
     ...(held.length ? held : [box(note('Nothing held yet.'))]), head('Open futures markets'),
     ...(offered.length ? offered : [box(note('None loaded yet.'))]), secondary('Back to Ledger', '#ledger')];
 }
@@ -765,7 +770,8 @@ async function agentSheet(name) {
 const screens = {
   async today() {
     if (!navigator.onLine) return offlineScreen();
-    return todayScreen(await api('/cards'));
+    const found = await api('/tracks').catch(() => ({unmatched: [], owner: false}));
+    return todayScreen(await api('/cards'), found.owner ? found.unmatched.length : 0);
   },
   async locked(id) {
     if (!id) return screens.today();
@@ -799,7 +805,7 @@ const screens = {
         el('span', 'small state ' + tone, state));
     };
     const more = el('details', 'card disclosure', el('summary', '', 'Falsifier and gate results (' + gateCount(g) + ')'),
-      noFalsifier(), note(c.gate_line || flaggedWords(g)), ...d.gates.map(gateRow), marketOnly(c) ? gateRow('separation', d.gates.length) : null, c.lock_hash ? row('Lock hash', c.lock_hash.slice(0, 12)) : null);
+      noFalsifier(), note(marketOnly(c) && c.gate_line || flaggedWords(g)), ...d.gates.map(gateRow), marketOnly(c) ? gateRow('separation', d.gates.length) : null, c.lock_hash ? row('Lock hash', c.lock_hash.slice(0, 12)) : null);
     return [brand(badge(locked ? 'Locked card' : 'Not locked', 'lock')), top,
       el('div', 'head', link('', '#today', '\u2039 Back to Today'), micro(c.lock_time_utc ? 'Issued ' + clock(c.lock_time_utc) : 'Not issued')),
       el('div', 'center', micro(locked ? 'Locked price (AUD)' : 'Price now (AUD)'), figure,
@@ -807,7 +813,7 @@ const screens = {
           (marketOnly(c) ? 'Market share ' : 'Confidence ') + (c.confidence ? (c.confidence * 100).toFixed(1) + '%' : dash),
           'Stake ' + (c.stake ? c.stake.toFixed(1) + '%' : dash)].join(' \u2022 ')), chip('Uncalibrated', 'flag'), marketOnly(c) ? chip('Market-only', 'flag') : null),
       await lockBox(c),
-      c.gate_line ? box(head('Gates', badge('Market-only', null, 'off')), note(c.gate_line)) : null,
+      c.gate_line ? box(head('Gates', badge(marketOnly(c) ? 'Market-only' : 'Model-backed', null, 'off')), note(c.gate_line)) : null,
       box(head(c.selection), note(raceName(c) + ' \u2022 ' + about(c)),
         note(c.closing_price ? 'Closing price ' + dollars(c.closing_price) : asAt(c)), spark(c.points)),
       c.veto_reason ? box(head('Blocked', badge('Vetoed', null, 'loss')), note(c.veto_reason)) : null,

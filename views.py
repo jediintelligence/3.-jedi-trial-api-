@@ -56,6 +56,8 @@ OPEN = """ WHERE NOT EXISTS (SELECT 1 FROM trial_result r
 def _gate_line(row):
     if market_only.FLAG in (row.get("gates_flags") or ""):
         row["gate_line"] = market_only.line(row["gates_failed"], row["gates_flags"])
+    elif row.get("selection_source") == "FUSION" and row.get("gates_failed") is not None:
+        row["gate_line"] = market_only.model_line(row["sport"], row["gates_failed"], row["gates_flags"], row["agents"])
 
 
 def price_lines(conn, market_id):

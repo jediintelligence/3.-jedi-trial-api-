@@ -154,12 +154,12 @@ def test_search_finds_runner_meeting_and_sport():
 def test_futures_book_locks_at_the_price_and_stays_off_the_boards():
     load()
     client, head = app.test_client(), owner_headers()
-    body = {"market_id": "2.9", "runner": "Lions", "stake": 12}
-    assert client.post("/futures/add", json={**body, "stake": 5}, headers=head).status_code == 400
+    body = {"market_id": "2.9", "runner": "Lions", "stake": 2.5}
+    assert client.post("/futures/add", json={**body, "stake": 12}, headers=head).status_code == 400
     assert client.post("/futures/add", json=body, headers=head).get_json()["price_taken"] == 4.0
     store.run(lambda c: c.execute("INSERT INTO quote_history VALUES ('2.9','Lions',3.2,?)", (iso(1),)))
     held = client.get("/futures", headers=head).get_json()["book"][0]
-    assert held["stake"] == 12 and held["clv"] == 25.0
+    assert held["stake"] == 2.5 and held["clv"] == 25.0
     assert client.get("/cards", headers=head).get_json()["cards"] == []
     week = client.get("/boards?horizon=week", headers=head).get_json()
     assert "2.9" not in {r["market_id"] for r in week["singles"]}
@@ -369,13 +369,15 @@ def test_tracks_come_from_the_feed_and_eastern_ones_wait_for_a_state():
             c.execute("INSERT INTO market (market_id, sport, market_type, venue) VALUES (?,'TB','MATCH',?)", (mid, venue))
         racing_authorities.remember_all(c, [("b1", "Australia/Sydney", "Ballarat"), ("p1", "Australia/Perth", "Pinjarra")])
     store.run(add)
-    assert store.run(racing_authorities.unmatched) == ["ballarat"]
+    assert store.run(racing_authorities.unmatched) == ["ballarat", "pinjarra"]  # every new track asks
     assert not store.run(lambda c: racing_authorities.lockable(c, "b1"))
+    assert not store.run(lambda c: racing_authorities.lockable(c, "p1"))
+    store.run(lambda c: racing_authorities.remember(c, "p1", "Australia/Perth", ""))  # no venue: time zone
     assert store.run(lambda c: racing_authorities.lockable(c, "p1"))
     client, head = app.test_client(), owner_headers()
     assert client.post("/tracks", json={"name": "typed", "state": "VIC"}, headers=head).status_code == 400
     assert client.post("/tracks", json={"name": "ballarat", "state": "VIC"}, headers=head).status_code == 200
-    assert client.get("/tracks", headers=head).get_json()["unmatched"] == []
+    assert client.get("/tracks", headers=head).get_json()["unmatched"] == ["pinjarra"]
     assert store.run(lambda c: c.execute("SELECT state FROM market_state WHERE market_id='b1'").fetchone()) == ("VIC",)
 
 
@@ -408,3 +410,48 @@ def test_the_pool_is_bounded_and_drops_a_slow_item_alone():
     assert max(peak) <= 8 and out[3][0] is False and [v for ok, v in out if ok] == [n for n in range(20) if n != 3]
     late = pool.run(lambda n, gone: time.sleep(0.2), range(40), deadline=0.1)
     assert not any(ok for ok, _ in late)
+
+
+def test_futures_exposure_is_capped():
+    load()
+    client, head = app.test_client(), owner_headers()
+    def add(n, stake):
+        store.run(lambda c: (c.execute("INSERT INTO market (market_id, sport, market_type, scheduled_conclusion_utc) "
+                                       "VALUES (?, 'AFL', 'FUTURES', ?)", (f"f{n}", iso(2000))),
+                             c.execute("INSERT INTO quote_history VALUES (?, 'Lions', 4.0, ?)", (f"f{n}", iso(0)))))
+        return client.post("/futures/add", json={"market_id": f"f{n}", "runner": "Lions", "stake": stake}, headers=head)
+    assert [add(n, 3).status_code for n in range(4)] == [200, 200, 200, 400]  # 9% held, 12% would pass the cap
+    assert add(9, 1.5).status_code == 400 and add(5, 2).status_code == 400
+    assert client.get("/futures", headers=head).get_json()["exposure"] == 9
+
+
+def test_board_three_cannot_be_all_greyhounds():
+    def add(c):
+        for n in range(30):
+            c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc, venue) VALUES (?,'GRY','MATCH',?,'x')",
+                      (f"g{n}", iso(1)))
+            for runner, price in (("a", 1.5), ("b", 3.0)):
+                c.execute("INSERT INTO quote_history VALUES (?,?,?,?)", (f"g{n}", runner, price, iso(0)))
+    store.run(add)
+    best = store.run(lambda c: boards.build(c, "48h", NOW, 0.05))["best"]
+    assert sum("GRY" in r["sports"] for r in best) == boards.PER_SPORT == 3
+
+
+def test_the_ceiling_probe_stops_at_the_first_refusal():
+    class Held:
+        closed = 0
+        def close(self):
+            Held.closed += 1
+    made = []
+    def open_one():
+        if len(made) == 5:
+            raise RuntimeError("Postgres connect failed (OperationalError)")
+        made.append(Held())
+        return made[-1]
+    assert db.ceiling(open_one=open_one) == (5, "Postgres connect failed (OperationalError)") and Held.closed == 5
+
+
+def test_a_model_ticket_shows_all_nine_gates():
+    from backend import market_only
+    text = market_only.model_line("HRN", "", "", '[{"agent":"HRN_FORM","version":1,"provider":"rules"}]')
+    assert text.startswith("9 of 9 run, model-backed by HRN_FORM v1 (rules). Mode PASS, Quorum PASS")

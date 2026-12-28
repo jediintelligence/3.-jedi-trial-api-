@@ -49,7 +49,7 @@ def seed(conn):
                      "WHERE sport = ? AND market_type = 'MATCH'", ("racingwa.com.au", pattern(every(sport)), sport))
 
 
-# New South Wales and Victoria keep the same time, so it cannot say which a track is in.
+# A track's state is what the owner said it is. The time zone is used only when the feed names no track.
 UNSPLIT = ("Australia/Sydney", "Australia/Canberra", "Australia/ACT")
 
 
@@ -58,7 +58,7 @@ def zone_state(zone):
 
 
 def remember_all(conn, meetings):
-    """meetings: [(market_id, zone, venue)]. Keeps each new track, and states the markets on known ones."""
+    """meetings: [(market_id, zone, venue)]. A new track is kept without a state and asked about."""
     held = {r[0]: r[1] for r in conn.execute("SELECT name, state FROM track").fetchall()}
     new, stated = [], []
     for market_id, zone, venue in meetings:
@@ -67,8 +67,8 @@ def remember_all(conn, meetings):
             state = zone_state(zone)
         else:
             if name not in held:
-                held[name] = zone_state(zone)
-                new.append((name, zone, held[name], engine.now_utc()))
+                held[name] = None
+                new.append((name, zone, None, engine.now_utc()))
             state = held[name]
         if state:
             stated.append((market_id, state))
@@ -85,8 +85,8 @@ def remember(conn, market_id, zone, venue=None):
 
 def map_track(conn, name, state):
     """The owner says which state a returned track is in."""
-    if state not in ("NSW", "VIC", "TAS"):
-        raise ValueError("state must be NSW, VIC or TAS")
+    if state not in DOMAINS:
+        raise ValueError(f"state must be one of {', '.join(DOMAINS)}")
     if not conn.execute("UPDATE track SET state = ? WHERE name = ?", (state, name)).rowcount:
         raise ValueError("the feed has not returned that track")
     for (market_id,) in conn.execute("SELECT market_id FROM market WHERE sport IN ('TB','HRN','GRY') "

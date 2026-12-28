@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import agent_read
@@ -21,7 +22,7 @@ import fusion
 import hard_gates
 import racecard
 import weather
-from backend import market_only, markets as markets_config, pool, racing_authorities, signals, sports
+from backend import boards, market_only, markets as markets_config, pool, racing_authorities, signals, sports
 
 LOGIN_URL = "https://identitysso.betfair.com.au/api/login"  # Australia / NZ login
 API = "https://api.betfair.com/exchange/betting/rest/v1.0/"
@@ -438,6 +439,17 @@ def store_history(conn, payload, markets, now):
     return len(rows)
 
 
+def report_boards(conn, now):
+    try:
+        for horizon in boards.HORIZONS:
+            best = boards.build(conn, horizon, now, 0.05)["best"]
+            mix = Counter(s for row in best for s in row["sports"])
+            print(f"[boards] best {horizon}: {len(best)} rows, {sum(not r['market_only'] for r in best)} model; "
+                  f"{', '.join(f'{s} {n}' for s, n in sorted(mix.items())) or 'empty'}", flush=True)
+    except Exception as exc:
+        print(f"[boards] FAILED ({type(exc).__name__})", flush=True)
+
+
 def prepare_agents(conn, payload, cards, now):
     """Put what the agents read in place, then run them. None on any failure:
     the picks are then made without them."""
@@ -527,6 +539,7 @@ def run(conn, client, now=None, now_epoch=None):
               f"{fired} FUSION, {len(tickets) - fired} FAVOURITE; stopped by {stopped}; "
               f"stopped by mode alone {only_mode}", flush=True)
         print(f"[quotes] venue and race stored for {named} of {len(markets)} markets", flush=True)
+        report_boards(conn, now)
         print(f"[quotes] FETCH TOOK {time.monotonic() - began:.0f} s", flush=True)
     except Exception as exc:
         return False, f"STORE_FAILED:{type(exc).__name__}"

@@ -60,6 +60,10 @@ class Scheduler:
             if not self.looked:
                 self.looked = True
                 if not conn.execute("SELECT 1 FROM track LIMIT 1").fetchone():
+                    found = db.ceiling()
+                    if found:
+                        log(f"DB_CEILING {found[0]} connections held at once on top of this one; "
+                            f"{'refused after that: ' + found[1] if found[1] else 'test limit reached, none refused'}")
                     return "cycle"
             return locker.due_kind(conn)
         finally:

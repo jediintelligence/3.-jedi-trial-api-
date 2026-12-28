@@ -1,4 +1,5 @@
 """Tickets outside racing. No AI read: the gates are price arithmetic only."""
+import json
 import math
 
 import fusion
@@ -20,6 +21,18 @@ def line(failed, flags=""):
             f"Skipped: {', '.join(NAMES[g] for g in SKIPPED)}. "
             f"Also checked: Separation {'FAIL' if 'separation' in out else 'PASS'}"
             f"{', price below floor (flagged)' if 'BELOW_FLOOR' in (flags or '') else ''}.")
+
+
+def model_line(sport, failed, flags="", agents="[]"):
+    """A racing ticket that had reads: all nine gates, and what backed them."""
+    out = (failed or "").split(",")
+    ran = ", ".join(f"{NAMES[name]} {'FAIL' if name in out else 'PASS'}" for name, _ in hard_gates.GATES)
+    used = json.loads(agents or "[]")
+    backed = ", ".join(f"{a['agent']} v{a['version']} ({a['provider']})" for a in used) or "racecard rules"
+    notes = " Mode is uncalibrated; slope and PSI are not yet measured." if not hard_gates.CALIBRATION_EXISTS else ""
+    extra = "".join(f", {name} FAIL" for name in ("separation", "floor") if name in out)
+    return (f"9 of 9 run, model-backed by {backed}. {ran}{extra}"
+            f"{', price below floor (flagged)' if 'BELOW_FLOOR' in (flags or '') else ''}.{notes}")
 
 
 def gates(prices, runner, age=0):

@@ -68,6 +68,25 @@ def release():
         _kept.conn = None
 
 
+def ceiling(limit=24, open_one=None):
+    """How many connections the database will hold at once, up to `limit`. All are closed after."""
+    if open_one is None:
+        if backend() != "postgres":
+            return None
+        import pg
+        open_one = lambda: pg.Connection(postgres_target())
+    held, refused = [], None
+    try:
+        while len(held) < limit:
+            held.append(open_one())
+    except Exception as exc:  # pg.Connection already strips the connection string
+        refused = str(exc)
+    finally:
+        for conn in held:
+            conn.close()
+    return len(held), refused
+
+
 def operator_id(name):
     return name.lower().replace(" ", "_")
 
