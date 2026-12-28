@@ -387,7 +387,7 @@ nav,body[data-screen=today] nav{position:static;transform:none;flex:none;margin:
 .panel img{display:block;width:100%;aspect-ratio:1050/465;object-fit:cover;border-radius:15px}
 .panel::after{content:"";position:absolute;left:0;right:0;bottom:0;height:34%;background:linear-gradient(180deg,transparent,rgba(5,5,5,.9))}
 .chips3{position:absolute;left:10px;right:10px;bottom:8px;display:flex;justify-content:space-between;gap:6px;z-index:1}
-.chips3 span{white-space:nowrap;border-radius:10px;padding:4px 8px;font-size:9px;letter-spacing:.1em;text-transform:uppercase;border:1px solid transparent}
+.chips3>span{white-space:nowrap;border-radius:10px;padding:4px 8px;font-size:9px;letter-spacing:.1em;text-transform:uppercase;border:1px solid transparent}
 .c-live{background:var(--gold-gradient);color:var(--ink);font-weight:700}
 .c-dark{background:rgba(5,5,5,.86);color:var(--value)}
 .c-line{background:linear-gradient(rgba(5,5,5,.6),rgba(5,5,5,.6)) padding-box,var(--gold-gradient) border-box;color:var(--value)}
@@ -425,3 +425,19 @@ body[data-screen=today] #uncal{display:none}
 .mark,.mark .glyph{color:var(--value)}
 .tickmark{color:inherit}
 .state.flag .tickmark{color:var(--flag)}
+
+/* Repair 1: the picture's glove, side ornaments and chip weight. */
+.band{flex-direction:column;gap:0;position:relative;padding-top:4px}
+.band>img{width:118px;height:124px;margin-bottom:-6px}
+.band-name{align-self:stretch;flex:none}
+.band .live{position:absolute;top:10px;right:0}
+.band .wordmark{font-size:30px}
+.flank{position:relative}
+.flank>.grid{position:relative}
+.flank>.side{position:absolute;top:36%;width:52px;height:110%;object-fit:cover;pointer-events:none;mix-blend-mode:screen}
+.flank>.side.l{left:-16px;object-position:left}
+.flank>.side.r{right:-16px;object-position:right}
+.chips3{bottom:9px;left:9px;right:9px}
+.chips3>span{display:inline-flex;align-items:center;gap:5px;font-size:9px;font-weight:700;letter-spacing:.06em;padding:7px 8px;box-shadow:0 2px 6px rgba(0,0,0,.7),inset 0 1px 0 rgba(243,223,162,.35)}
+.c-live .dot{background:var(--ink);width:7px;height:7px;flex:none}
+.c-dark,.c-line{background:linear-gradient(180deg,#1A1A1B,#101011) padding-box,var(--gold-gradient) border-box!important}

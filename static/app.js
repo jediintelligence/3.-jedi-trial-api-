@@ -353,7 +353,7 @@ function todayScreen(data) {
   const header = el('header', 'band', image('/t-mark.webp'), el('div', 'band-name', el('div', 'ruled', el('span', 'wordmark', 'JEDI')),
     micro('Sports Intelligence')), liveMark());
   const panel = el('div', 'panel', image('/t-hero.webp', 'A gold horse and greyhound running'),
-    el('div', 'chips3', el('span', 'c-live', 'Live racing'),
+    el('div', 'chips3', el('span', 'c-live', el('span', 'dot'), 'Live racing'),
       el('span', 'c-dark', cards.length + (cards.length === 1 ? ' race' : ' races') + ' to run'), el('span', 'c-line', 'Race day')));
   const eyebrow = el('p', 'micro eyebrow', SPORTS_LINE);
   if (!c) {
@@ -381,7 +381,8 @@ function todayScreen(data) {
         column('Floor', el('span', 'price side', x.floor_price ? dollars(x.floor_price) : dash))),
       el('div', 'small center', selection(x)));
   });
-  return [header, panel, eyebrow, el('div', 'grid two', model, confidence),
+  const ornament = side => { const i = image('/t-side-' + side + '.webp'); i.className = 'side ' + side; return i; };
+  return [header, panel, eyebrow, el('div', 'flank', ornament('l'), ornament('r'), el('div', 'grid two', model, confidence)),
     el('div', 'divider', el('span', 'pill', 'TODAY\u2019S SELECTIONS')), el('div', 'grid two', ...tiles),
     dock(primary(premium() ? 'View Operator Rows' : 'View Full Card with PREMIUM, AUD $49/month',
       premium() ? '#operators/' + encodeURIComponent(c.ticket_id) : cardHash(c)))];
