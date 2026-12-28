@@ -19,7 +19,7 @@ TABLES = ("operator_registry", "operator_market_type", "settlement_authority", "
           "members", "invite_code", "self_confirm", "schema_migrations",
           "provider_limit", "agent_call", "agent_read", "coach_note", "agent_version",
           "agent_proposal", "shadow_read", "plugin_log", "agent_message", "signal",
-          "agent_veto", "field_snapshot", "scratching", "card_note", "fetch_log", "market_state", "competition", "clv_sample", "track")
+          "agent_veto", "field_snapshot", "scratching", "card_note", "fetch_log", "market_state", "competition", "clv_sample", "track", "afl_game", "afl_fetch")
 
 
 def postgres_target():

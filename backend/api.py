@@ -9,7 +9,7 @@ from flask import Blueprint, Response, g, jsonify, request
 import engine
 
 from backend import ondemand, reports
-from backend import coach, dispatch, evidence, privacy, providers, sheets, store, telemetry, upgrade
+from backend import afl, coach, dispatch, evidence, privacy, providers, sheets, store, telemetry, upgrade
 
 agents = Blueprint("agents", __name__)
 
@@ -44,7 +44,7 @@ def scores():
 
 @agents.get("/reports")
 def report():
-    return jsonify(store.run(lambda c: reports.build(c, datetime.now(timezone.utc))))
+    return jsonify(store.run(lambda c: {**reports.build(c, datetime.now(timezone.utc)), "afl": afl.report(c)}))
 
 
 @agents.get("/export.csv")

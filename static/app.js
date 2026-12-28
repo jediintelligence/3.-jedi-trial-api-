@@ -700,7 +700,7 @@ const HELP = [['What this app is', 'A paper journal for sports picks. It never p
   ['Stale', 'The price is too old to act on.'],
   ['18+', 'For adults. Gambling Help: 1800 858 858.']];
 const CREDITS = [['Prices and results', 'Betfair Exchange, delayed prices.'], ['Bookmaker prices', 'PuntersEdge, when connected.'],
-  ['Weather', 'Open-Meteo.com, CC BY 4.0.']];
+  ['Weather', 'Open-Meteo.com, CC BY 4.0.'], ['AFL fixtures and scores', 'Squiggle.']];
 async function helpScreen() {
   return [brand(), title('Help'), jediMenu('help'), ...HELP.map(([name, text]) => box(head(name), note(text))),
     box(head('What each sport rests on'), ...Object.entries(SPORT_BASIS).map(([id, text]) => el('div', 'note-row', el('strong', 'small', SPORTS[id] || id), el('span', 'muted small', text)))),
@@ -955,6 +955,7 @@ async function reportsScreen() {
   };
   return [brand(), title('Reports'), jediMenu('reports'), note('What the stored records show. None of this changes a pick.'),
     recordBox(scores.record),
+    aflBox(d.afl),
     part('Why picks were stopped', 'Nothing checked in the last two days.',
       [...(s.checked ? [line(s.passed + ' of ' + s.checked + ' passed', 'last two days')] : []), ...s.counts.map(([k, n]) => row(k, String(n))),
         ...s.latest.map(x => line(x.race + ' \u2022 ' + x.runner, x.why))]),
@@ -1072,6 +1073,19 @@ function recordBox(r) {
       row('Longest losing run', String(r.worst_run))] : []),
     note('No predictive advantage has been shown. These are exchange results, not official ones, and no money was bet.'),
     r.without_evidence ? note('Locked before the full inputs were saved, so they cannot be rebuilt: ' + r.without_evidence + '.') : null);
+}
+
+// AFL team ratings worked out on the server from scores alone. Shadow only: no pick uses them.
+function aflBox(a) {
+  if (!a) return null;
+  const top = head('AFL ratings', badge('SHADOW', null, 'off'));
+  if (!a.games) return box(top, note(a.on ? 'Loading past seasons.' : 'Off until a contact email is added for the free score service.'));
+  return box(top, row('Past games tested', String(a.games)), row('Winner picked', a.picked + '%'), row('Home team won', a.home_won + '%'),
+    row('Log loss (lower is better, a coin is 0.693)', String(a.log_loss)),
+    ...a.coming.map(g => row(g.home + ' v ' + g.away, g.home_chance + '% home')),
+    ...a.teams.map(([team, rating], i) => row((i + 1) + '. ' + team, String(rating))),
+    note('From scores only. No injuries, teams or prices. No pick uses this and it has not been compared with betting odds.'),
+    note('AFL fixture and score data sourced from Squiggle.'));
 }
 
 // How each way of reading a race has done, against the winners the exchange reported.

@@ -12,7 +12,7 @@ import db
 import fetcher
 import locker
 import monitor
-from backend import clv, evidence, markets, runner
+from backend import afl, clv, evidence, markets, runner
 
 TICK_SECONDS = 60
 _busy = threading.Lock()
@@ -49,6 +49,7 @@ class Scheduler:
             self._lock_due()
             self._sample_clv()
             self._record_results()
+            self._afl()
             _busy.release()
         if message != self.last:
             log(message)
@@ -125,6 +126,20 @@ class Scheduler:
                 conn.close()
         except Exception as exc:
             log(f"RESULTS_FAILED {type(exc).__name__}")
+
+    def _afl(self):
+        if not os.getenv("RENDER") or not afl.contact():
+            return
+        try:
+            conn = db.connect()
+            try:
+                found = afl.refresh(conn)
+                if found:
+                    log(f"AFL season {found[0]}: {found[1]} games")
+            finally:
+                conn.close()
+        except Exception as exc:  # the request carries an email address
+            log(f"AFL_FAILED {type(exc).__name__} {getattr(exc, 'code', '')}")
 
     def _lock_due(self):
         try:
