@@ -521,3 +521,16 @@ def test_no_event_sits_on_two_horizons():
     found = [{leg["market_id"] for row in built["singles"] + built["best"] for leg in row.get("legs", [row])}
              for built in (store.run(lambda c: boards.build(c, h, NOW, 0.05)) for h in boards.HORIZONS)]
     assert not (found[0] & found[1] or found[0] & found[2] or found[1] & found[2])
+
+
+def test_board_two_never_pairs_one_race_and_prefers_two_sports(monkeypatch):
+    def leg(market_id, sport, event, p):
+        return {"market_id": market_id, "sport": sport, "sports": [sport], "event": event,
+                "start_utc": iso(1), "runner": market_id, "p": p, "price": 1.8, "ev": -0.1, "market_only": False}
+    open_picks = [leg("a", "TB", "Ascot R1", 0.6), leg("b", "TB", "Ascot R1", 0.6),
+                  leg("c", "TB", "Ascot R2", 0.55), leg("d", "HRN", "Gloucester R1", 0.3)]
+    monkeypatch.setattr(boards, "entries", lambda *a: [dict(x) for x in open_picks])
+    multis = boards.build(None, "today", NOW, 0.05)["multis"]
+    pairs = [tuple(l["market_id"] for l in m["legs"]) for m in multis]
+    assert ("a", "b") not in pairs and ("a", "c") in pairs
+    assert [len(set(m["sports"])) for m in multis] == sorted((len(set(m["sports"])) for m in multis), reverse=True)

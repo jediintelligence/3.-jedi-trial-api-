@@ -6,7 +6,7 @@ import hard_gates
 
 OVERROUND_WARN = 1.30  # a full book above this is logged, never refused
 MIN_PRICED = 0.5       # share of runners priced before the market is used
-BETA = 0.25            # weight on the market when its book is usable
+BETA = 0.85            # weight on the market until a fitted sample exists
 KELLY_FRACTION = 0.25  # PROVISIONAL staking: quarter Kelly,
 MAX_STAKE = 1.0        # PROVISIONAL: never above this percent of bank
 
@@ -32,6 +32,17 @@ def devig(prices):
 def _logit(p):
     p = min(max(p, 1e-6), 1 - 1e-6)
     return math.log(p / (1 - p))
+
+
+def normalised(reads, runners):
+    """Each agent as a distribution over the runners, summing to 1. An agent that
+    did not read every runner has no such distribution and gets no vote."""
+    out = {}
+    for agent, read in reads.items():
+        total = sum(read.values())
+        if set(read) == set(runners) and total > 0:
+            out[agent] = {s: p / total for s, p in read.items()}
+    return out
 
 
 def pool(reads, q, beta, weights=None, drift=None):
@@ -60,7 +71,7 @@ def fuse(sport, prices, reads, now, taken=None):
     q, beta = devig(prices)
     seen = {a: {s: p for s, p in r.items() if s in prices} for a, r in reads.probs.items()
             if (reads.weights or {}).get(a, 1.0) > 0}
-    fused = pool(seen, q, beta, reads.weights, reads.drift)
+    fused = pool(normalised(seen, prices), q, beta, reads.weights, reads.drift)
     ranked = sorted((s for s in fused if taken.get(s)), key=lambda s: (-fused[s], str(s)))
     if not ranked:
         return None

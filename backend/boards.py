@@ -79,6 +79,11 @@ def entries(conn, horizon, now, commission):
     return out
 
 
+def _race(leg):
+    """Two markets on one race or match are still one race."""
+    return leg["sport"], leg["event"], leg["start_utc"]
+
+
 def _capped(rows, size=SIZE):
     used, out = {}, []
     for row in rows:
@@ -128,8 +133,8 @@ def build(conn, horizon, now, commission):
     every = entries(conn, horizon, now, commission)
     singles = _capped(sorted(every, key=lambda r: (-r["p"], r["market_id"])))
     multis = []
-    for legs in combinations(singles, LEGS):
-        if len({leg["sport"] for leg in legs}) != LEGS or sum(leg["market_only"] for leg in legs) > 1:
+    for legs in combinations(every, LEGS):  # all open picks, not board one
+        if len({_race(leg) for leg in legs}) != LEGS or sum(leg["market_only"] for leg in legs) > 1:
             continue
         price, p = 1.0, 1.0
         for leg in legs:
@@ -138,7 +143,8 @@ def build(conn, horizon, now, commission):
             continue
         multis.append({"legs": list(legs), "sports": [leg["sport"] for leg in legs], "price": price, "p": p,
                        "ev": p * net(price, commission) - 1, "market_only": any(leg["market_only"] for leg in legs)})
-    multis = sorted(multis, key=lambda r: (-r["p"], r["legs"][0]["market_id"]))[:SIZE]
+    multis = sorted(multis, key=lambda r: (len(set(r["sports"])) < LEGS, -r["p"],  # different sports first
+                                           r["legs"][0]["market_id"], r["legs"][1]["market_id"]))[:SIZE]
     pool = [{**e, "legs": [e]} for e in every] + [dict(m) for m in multis]  # not board one
     for row in pool:
         row["score"] = row["ev"] * row["p"] - LEG_COST * len(row["legs"])

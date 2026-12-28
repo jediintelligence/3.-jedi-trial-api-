@@ -44,6 +44,7 @@ NEEDS_FORM = ("GRY",)  # no form source yet: price arithmetic only until one exi
 FUTURES_ONLY = ("AFL", "NRL")
 MATCH_CODES = ["MATCH_ODDS"]
 LINE_CODES = ["HANDICAP"]
+NO_LINES = ("TENNIS",)  # its ladder is minus lines for both players: no two sides to pair
 FUTURES_CODES = ["OUTRIGHT_WINNER", "WINNER", "TOURNAMENT_WINNER"]
 # Futures only where an authority can settle them, with the season's last day.
 FUTURES = {"AFL": "2027-10-02T12:00:00Z", "NRL": "2027-10-03T12:00:00Z"}

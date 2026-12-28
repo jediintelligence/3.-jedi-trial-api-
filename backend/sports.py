@@ -118,6 +118,8 @@ def store(conn, catalogue, books, price_of, now):
     for market in catalogue:
         book = by_id.get(market["marketId"])
         row = _row(market, now)
+        if row["market_type"] == "LINE" and row["sport"] in markets.NO_LINES:
+            continue
         if not book or book.get("status") != "OPEN" or book.get("inplay"):
             continue
         if row["event_start_utc"] is not None and row["event_start_utc"] <= stamp:

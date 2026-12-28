@@ -47,7 +47,7 @@ def test_weather_reads_and_the_market_is_not_an_agent(monkeypatch):
 
 def test_devig_needs_half_the_field_and_normalises_any_book():
     q, beta = fusion.devig({1: 2.0, 2: 2.0, 3: None, 4: None})
-    assert beta == 0.25 and q == {1: 0.5, 2: 0.5}
+    assert beta == fusion.BETA and q == {1: 0.5, 2: 0.5}
     assert fusion.devig({1: 2.0, 2: None, 3: None}) == (None, 0.0)  # under half priced
     for book in ({1: 4.0, 2: 4.0}, {1: 1.4, 2: 1.4}):  # 0.50 and 1.43
         assert fusion.devig(book)[0] == {1: 0.5, 2: 0.5}

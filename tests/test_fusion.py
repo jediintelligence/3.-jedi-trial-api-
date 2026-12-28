@@ -13,6 +13,21 @@ PASSING = {"mode_ok": True, "sport_agents": 2, "shared_agents": 3, "slope": 1.0,
            "vetoed": False, "skeptic_p": 0.38, "coverage": 1.0}
 
 
+@pytest.fixture(autouse=True)
+def agents_can_lead(monkeypatch, request):
+    """The mechanics below need agents able to overrule the market."""
+    if "as_shipped" not in request.node.name:
+        monkeypatch.setattr(fusion, "BETA", 0.25)
+
+
+def test_as_shipped_the_market_leads_and_reads_are_distributions():
+    assert fusion.BETA == 0.85
+    raw = {"a": {1: 3.0, 2: 1.0}, "part": {1: 0.9}}
+    assert fusion.normalised(raw, {1: 2.0, 2: 2.0}) == {"a": {1: 0.75, 2: 0.25}}
+    reads = Fixed().read("1.1", "TB", [1, 2, 3], NOW)  # every agent likes the $3 runner
+    assert fusion.fuse("TB", {1: 3.0, 2: 2.0, 3: 5.0}, reads, NOW)["selection_id"] == 2
+
+
 def test_nine_gates_named_once():
     assert [n for n, _ in hard_gates.GATES] == [
         "mode", "quorum", "slope", "psi", "band", "fresh", "veto", "skeptic", "coverage"]
