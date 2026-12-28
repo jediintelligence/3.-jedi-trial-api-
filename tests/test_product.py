@@ -460,13 +460,40 @@ def test_a_model_ticket_shows_all_nine_gates():
     assert text.endswith("Mode, Slope, PSI, Veto.")
 
 
+def _pick(sport, only, score, n):
+    return {"sports": [sport], "legs": [{"sport": sport, "market_only": only, "market_id": str(n)}],
+            "market_only": only, "score": score, "n": n}
+
+
 def test_market_only_rows_on_the_best_board_are_one_a_sport_and_four_in_all():
-    def row(sport, only, n):
-        return {"sports": [sport], "legs": [{"sport": sport, "market_only": only}], "n": n}
-    model = [row("TB", False, 0)]
-    spare = [row(s, True, i) for i, s in enumerate(("GRY", "GRY", "TB", "HRN", "CRICKET", "NBA"), 1)]
-    out = boards._fill(model, spare)
-    assert [r["n"] for r in out] == [0, 1, 3, 4, 5]
+    model = [_pick("TB", False, -9, 0)]  # the worst price still ranks first
+    spare = [_pick(s, True, -i / 10, i) for i, s in enumerate(("GRY", "GRY", "TB", "HRN", "CRICKET", "NBA"), 1)]
+    assert [r["n"] for r in boards._best(spare + model)] == [0, 1, 3, 4, 5]
+
+
+def test_board_three_keeps_a_model_pick_for_every_sport_that_has_one():
+    crowd = [{"sports": ["TB", sport], "market_only": False, "score": 1, "n": n,
+              "legs": [{"sport": "TB", "market_only": False, "market_id": str(n)},
+                       {"sport": sport, "market_only": False, "market_id": str(n) + "b"}]}
+             for n, sport in enumerate(("GRY", "GRY", "GRY"))]
+    lone = _pick("HRN", False, -5, 9)
+    out = boards._best(crowd + [_pick("TB", False, 0, 7), _pick("GRY", False, -1, 8), lone])
+    assert {7, 8, 9} <= {r["n"] for r in out}
+
+
+def test_board_three_sees_a_model_pick_that_board_one_left_off():
+    def add(c):
+        for n in range(4):
+            c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc, venue) VALUES (?,'TB','MATCH',?,'x')",
+                      (f"t{n}", iso(1)))
+            for runner, price in (("a", 1.2), ("b", 6.0)):
+                c.execute("INSERT INTO quote_history VALUES (?,?,?,?)", (f"t{n}", runner, price, iso(0)))
+        c.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake, "
+                  "selection_source, confidence, gates_failed) VALUES ('mm','t3','MATCH','betfair_au','b',1,'FUSION',0.3,'')")
+    store.run(add)
+    built = store.run(lambda c: boards.build(c, "48h", NOW, 0.05))
+    assert "t3" not in {r["market_id"] for r in built["singles"]}
+    assert built["best"][0]["legs"][0]["market_id"] == "t3" and not built["best"][0]["market_only"]
 
 
 def test_a_tapped_track_rewrites_the_state_on_every_stored_race():

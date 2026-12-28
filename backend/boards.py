@@ -85,31 +85,41 @@ def _capped(rows, size=SIZE):
     return out
 
 
-def _fill(model, only):
-    """Market-only rows under their own cap: one per sport, four in all."""
-    used, short, out, added = {}, {}, list(model), 0
-    for row in model:
-        for s in row["sports"]:
-            used[s] = used.get(s, 0) + 1
-    for row in only:
-        if len(out) == SIZE or added == ONLY_TOTAL:
-            break
+def _best(pool):
+    """Board three. Model rows outrank market-only ones whatever the price, then the
+    market-only cap applies. Each sport with a model pick keeps at least one."""
+    ranked = sorted(pool, key=lambda r: (r["market_only"], -r["score"], r["legs"][0]["market_id"], len(r["legs"])))
+    used, short, out = {}, {}, []
+
+    def take(row):
         bare = [leg["sport"] for leg in row["legs"] if leg["market_only"]]
-        if any(used.get(s, 0) >= PER_SPORT for s in row["sports"]) or any(short.get(s, 0) >= ONLY_PER_SPORT for s in bare):
-            continue
+        if len(out) == SIZE or any(used.get(s, 0) >= PER_SPORT for s in row["sports"]):
+            return
+        if bare and (sum(r["market_only"] for r in out) == ONLY_TOTAL or any(short.get(s, 0) >= ONLY_PER_SPORT for s in bare)):
+            return
         for s in row["sports"]:
             used[s] = used.get(s, 0) + 1
         for s in bare:
             short[s] = short.get(s, 0) + 1
         out.append(row)
-        added += 1
-    return out
+
+    first = {}
+    for row in ranked:
+        if not row["market_only"] and len(row["legs"]) == 1:
+            first.setdefault(row["sports"][0], row)
+    for row in first.values():  # the guarantee, before anything can crowd a sport out
+        take(row)
+    for row in ranked:
+        if row not in out:
+            take(row)
+    return [row for row in ranked if row in out]
 
 
 def build(conn, horizon, now, commission):
     if horizon not in HORIZONS:
         raise ValueError("horizon must be today, 48h or week")
-    singles = _capped(sorted(entries(conn, horizon, now, commission), key=lambda r: (-r["p"], r["market_id"])))
+    every = entries(conn, horizon, now, commission)
+    singles = _capped(sorted(every, key=lambda r: (-r["p"], r["market_id"])))
     multis = []
     for legs in combinations(singles, LEGS):
         if len({leg["sport"] for leg in legs}) != LEGS or sum(leg["market_only"] for leg in legs) > 1:
@@ -122,12 +132,10 @@ def build(conn, horizon, now, commission):
         multis.append({"legs": list(legs), "sports": [leg["sport"] for leg in legs], "price": price, "p": p,
                        "ev": p * net(price, commission) - 1, "market_only": any(leg["market_only"] for leg in legs)})
     multis = sorted(multis, key=lambda r: (-r["p"], r["legs"][0]["market_id"]))[:SIZE]
-    union = [{**s, "legs": [s]} for s in singles] + multis
-    for row in union:
+    pool = [{**e, "legs": [e]} for e in every] + [dict(m) for m in multis]  # not board one
+    for row in pool:
         row["score"] = row["ev"] * row["p"] - LEG_COST * len(row["legs"])
-    union.sort(key=lambda r: (-r["score"], r["legs"][0]["market_id"], len(r["legs"])))
-    best = _capped([r for r in union if not r["market_only"]])
-    best = _fill(best, [r for r in union if r["market_only"]])  # only to fill, never ahead of a model row
+    best = _best(pool)
     return {"horizon": horizon, "singles": singles, "multis": multis, "best": best}
 
 
