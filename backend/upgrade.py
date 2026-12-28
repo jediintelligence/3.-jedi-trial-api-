@@ -1,12 +1,12 @@
-"""Propose, shadow, promote. An agent can only ever propose; promotion happens
-here, from scores, and a demotion waits for the owner."""
+"""Propose, shadow, score. An agent can only ever propose, and nothing is promoted
+or demoted without the owner."""
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import engine
 
-from backend import sheets, store
+from backend import evidence, sheets, store
 
 MIN_SAMPLE, WINDOW = 100, timedelta(days=14)
 RUNNING = ("SHADOW", "WATCH")
@@ -58,60 +58,63 @@ def shadow(active, names, incumbent, runners, market_id, cycle):
                                        json.dumps(answer[name]), engine.now_utc())))
 
 
-def results(conn, proposal_id):
-    """(sample, incumbent Brier, challenger Brier) over settled picks both read."""
+def paired(conn, proposal_id):
+    """[(incumbent Brier, challenger Brier)] over every runner, for each race with a
+    known winner that both read."""
     pairs = []
     for market_id, old, new in conn.execute(
             "SELECT market_id, incumbent, challenger FROM shadow_read WHERE proposal_id = ?",
             (proposal_id,)).fetchall():
-        settled = conn.execute(
-            "SELECT t.selection, r.outcome FROM trial_ticket t JOIN trial_result r ON r.ticket_id = t.ticket_id "
-            "AND r.superseded_by IS NULL WHERE t.market_id = ? AND r.outcome IN ('WIN','LOSS') "
-            "ORDER BY t.ticket_id LIMIT 1", (market_id,)).fetchone()
-        if not settled:
+        winner = evidence.winner_of(conn, market_id)
+        if not winner:
             continue
-        p_old = json.loads(old)["probabilities"].get(settled[0])
-        p_new = json.loads(new)["probabilities"].get(settled[0])
-        if p_old is None or p_new is None:
+        p_old, p_new = json.loads(old)["probabilities"], json.loads(new)["probabilities"]
+        if set(p_old) != set(p_new) or winner not in p_old:
             continue
-        won = 1.0 if settled[1] == "WIN" else 0.0
-        pairs.append(((p_old - won) ** 2, (p_new - won) ** 2))
+        pairs.append((evidence.brier(p_old, winner), evidence.brier(p_new, winner)))
+    return pairs
+
+
+def results(conn, proposal_id):
+    """(sample, incumbent Brier, challenger Brier)."""
+    pairs = paired(conn, proposal_id)
     if not pairs:
         return 0, None, None
     return len(pairs), sum(a for a, _ in pairs) / len(pairs), sum(b for _, b in pairs) / len(pairs)
 
 
+def gain(pairs):
+    """(mean improvement, low end of its 95% interval). Positive favours the challenger."""
+    d = [a - b for a, b in pairs]
+    mean = sum(d) / len(d)
+    spread = sum((x - mean) ** 2 for x in d) / max(len(d) - 1, 1)
+    return mean, mean - 1.96 * (spread / len(d)) ** 0.5
+
+
 def score(now=None):
-    """Promote or reject what has run long enough on enough settled picks."""
+    """Sort what has run long enough on enough races. Nothing goes live here: a
+    change that is clearly better waits for the owner."""
     now = now or datetime.now(timezone.utc)
 
     def decide(conn):
         done = []
         for p in store.rows(conn, "SELECT * FROM agent_proposal WHERE status IN ('SHADOW','WATCH')"):
             made = datetime.strptime(p["made_at_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-            sample, incumbent, challenger = results(conn, p["proposal_id"])
-            if now - made >= WINDOW and not sample and p["status"] == "SHADOW":
-                conn.execute("UPDATE agent_proposal SET status = ? WHERE proposal_id = ?", (MANUAL, p["proposal_id"]))
-                done.append((p["agent"], MANUAL))
+            pairs = paired(conn, p["proposal_id"])
+            if now - made >= WINDOW and not pairs and p["status"] == "SHADOW":
+                status = MANUAL
+            elif now - made < WINDOW or len(pairs) < MIN_SAMPLE:
                 continue
-            if now - made < WINDOW or sample < MIN_SAMPLE:
-                continue
-            better = incumbent > 0 and 1 - challenger / incumbent > 0
-            if p["status"] == "WATCH":  # the old version against the promoted one
-                status = "DEMOTE_PENDING" if better else "CLOSED"
-            elif better:
-                status = "PROMOTED"
-                before = sheets.current(conn, p["agent"]).get(p["field"])
-                sheets.new_version(conn, p["agent"], p["field"], json.loads(p["value"]), p["reason"],
-                                   engine.now_utc())
-                if before:
-                    conn.execute(
-                        "INSERT INTO agent_proposal (proposal_id, agent, field, value, reason, status, "
-                        "made_at_utc) VALUES (?,?,?,?,?,'WATCH',?)",
-                        (uuid.uuid4().hex, p["agent"], p["field"], json.dumps(before),
-                         "Previous version, watched against the new one", engine.now_utc()))
             else:
-                status = "REJECTED"
+                mean, low = gain(pairs)
+                if p["status"] == "WATCH":  # the old version against the promoted one
+                    status = "DEMOTE_PENDING" if low > 0 else "CLOSED"
+                elif low > 0:
+                    status = MANUAL
+                elif mean <= 0:
+                    status = "REJECTED"
+                else:
+                    continue  # ahead, but not clearly: keep collecting
             conn.execute("UPDATE agent_proposal SET status = ? WHERE proposal_id = ?", (status, p["proposal_id"]))
             done.append((p["agent"], status))
         return done
@@ -136,7 +139,13 @@ def decide_by_hand(conn, proposal_id, promote, member):
     text = (f"{'Promoted' if promote else 'Binned'} by hand by {member} at {now}: "
             f"{p['field']} ({p['reason']}); {record(conn, proposal_id)}")
     if promote:
+        before = sheets.current(conn, p["agent"]).get(p["field"])
+        scored = results(conn, proposal_id)[0]
         sheets.new_version(conn, p["agent"], p["field"], json.loads(p["value"]), text, now)
+        if scored and before:  # the version just replaced is watched against the new one
+            conn.execute("INSERT INTO agent_proposal (proposal_id, agent, field, value, reason, status, made_at_utc) "
+                         "VALUES (?,?,?,?,?,'WATCH',?)", (uuid.uuid4().hex, p["agent"], p["field"],
+                                                          json.dumps(before), "Previous version, watched", now))
     sheets.record_decision(conn, p["agent"], text, now)
     conn.execute("UPDATE agent_proposal SET status = ? WHERE proposal_id = ?",
                  ("PROMOTED" if promote else "BINNED", proposal_id))

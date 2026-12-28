@@ -80,9 +80,11 @@ def test_a_ticket_carries_who_contributed(monkeypatch):
     ticket = fetch()
     by = {a["agent"]: a for a in json.loads(ticket["agents"])}
     assert {"TB_FORM", "TB_STRUCTURE", "SKEPTIC"} <= set(by) and "PRICE" not in by
-    assert by["TB_FORM"]["provider"] == "gemini" and by["TB_FORM"]["version"] == 1
+    assert by["TB_FORM"]["provider"] == "rules" and by["TB_FORM"]["version"] == 1  # the rules give the numbers
     signal = store.run(lambda c: store.rows(c, "SELECT * FROM signal WHERE feature = 'TB_FORM.win_prob'"))
-    assert signal[0]["call_id"] == by["TB_FORM"]["call_id"] != "rules"
+    assert signal[0]["call_id"] == by["TB_FORM"]["call_id"] == "rules"
+    second = store.run(lambda c: store.rows(c, "SELECT * FROM signal WHERE feature = 'TB_FORM.ai_prob'"))
+    assert second  # the model's view is kept beside it
 
 
 def test_the_sport_agents_are_not_shown_prices(monkeypatch):
@@ -90,7 +92,11 @@ def test_the_sport_agents_are_not_shown_prices(monkeypatch):
     inner = stand_in()
     monkeypatch.setattr(providers, "call", lambda p, m, s, u: seen.append((s, u)) or inner(p, m, s, u))
     fetch()
-    assert seen[0][0].count("Agent ") == 4 and "get_live_odds" not in seen[0][1]
+    sport = [x for x in seen if "SKEPTIC" not in x[0]]
+    assert len(sport) == 4 and all(s.count("Agent ") == 1 for s, _ in sport)
+    assert all("get_live_odds" not in u for _, u in sport)
+    # typed notes reach the scratchings agent only, never the racing specialists
+    assert all("get_news_window" not in u for s, u in sport if "Agent TB_" in s)
 
 
 def test_a_skeptic_veto_blocks_the_lock_with_its_reason(monkeypatch):

@@ -121,4 +121,10 @@ def close_due(conn, now=None):
 
 
 def run(conn, now=None):
-    return lock_due(conn, now), close_due(conn, now)
+    locked = lock_due(conn, now)
+    try:  # a snapshot that fails never undoes or delays a lock
+        from backend import evidence
+        evidence.capture(conn, now)
+    except Exception as exc:
+        print(f"[evidence] FAILED ({type(exc).__name__})", flush=True)
+    return locked, close_due(conn, now)

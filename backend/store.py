@@ -4,7 +4,7 @@ from pathlib import Path
 
 import db
 
-FILES = [Path(__file__).parent.parent / "migrations" / n for n in ("007_agents.sql", "008_tracks.sql")]
+FILES = [Path(__file__).parent.parent / "migrations" / n for n in ("007_agents.sql", "008_tracks.sql", "010_evidence.sql")]
 
 
 def create(conn):

@@ -90,17 +90,14 @@ def test_every_provider_dead_still_reads_every_sport(monkeypatch):
 
 
 def test_forced_429_advances_the_chain(monkeypatch):
-    """Item 26, second half."""
+    """Item 26, second half. One call per agent, so each is its own answer."""
     keys(monkeypatch)
     calls = fake(monkeypatch, fail={"gemini"})
     market()
     dispatch.run_market("ai-1", "AFL", "c1")
-    assert calls == ["gemini", "groq"] and sources()["AFL_FORM"] == "groq"
+    assert calls == ["gemini", "groq", "groq", "groq", "groq"]  # gemini rests after its refusal
     dispatch.run_market("ai-1", "AFL", "c1")  # inside the cache window: no call
-    assert calls == ["gemini", "groq"]
-    market("ai-2")
-    dispatch.run_market("ai-2", "AFL", "c2")  # gemini is resting, one call only
-    assert calls == ["gemini", "groq", "groq"]
+    assert len(calls) == 5
 
 
 def test_all_refusing_falls_back_to_rules(monkeypatch):

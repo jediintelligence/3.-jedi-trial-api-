@@ -224,6 +224,7 @@ def publish(conn, market_id, cycle, signal):
     features = [(f"{name}.win_prob", runner, value) for runner, value in body["probabilities"].items()]
     features += [(f"{name}.veto", runner, 1.0) for runner in body["veto"]]
     features += [(f"{name}.drift", runner, value) for runner, value in body.get("drift", {}).items()]
+    features += [(f"{name}.ai_prob", runner, value) for runner, value in body.get("ai", {}).items()]
     conn.executemany(
             "INSERT INTO signal (signal_id, cycle, market_id, feature, runner, value, agent, version, provider, "
             "call_id, at_utc) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -254,17 +255,19 @@ def run_market(market_id, sport, cycle, call=True, abandoned=None):
                                  if not active[n].get("benched")) if s}
     called = [n for n in names if n in signals]
     runners = store.run(lambda c: live_runners(c, market_id))
-    if call and runners and called:
-        agent_sheets = [active[n] for n in called]
-        data = gather(agent_sheets, market_id)
-        user = json.dumps({"runners": sorted(runners), "data": data}, default=str)[:12000]
-        answer, provider, call_id = ask("+".join(called), "sport", chain_for(agent_sheets[0]),
-                                        system_prompt(agent_sheets), user,
-                                        reads_parser(called, runners), market_id, cycle)
-        if answer:
-            signals.update({n: _signal(active[n], answer[n], provider, call_id) for n in called})
-            from backend import upgrade
-            upgrade.shadow(active, called, answer, runners, market_id, cycle)
+    if call and runners:
+        for name in called:  # one call each: no agent sees another's data or answer
+            sheet = active[name]
+            user = json.dumps({"runners": sorted(runners), "data": gather([sheet], market_id)},
+                              default=str)[:12000]
+            answer, provider, call_id = ask(name, "sport", chain_for(sheet), system_prompt([sheet]), user,
+                                            reads_parser([name], runners), market_id, cycle)
+            if answer:
+                # The rules keep the numbers. The model's view is stored beside them and scored.
+                signals[name]["body"] = {**signals[name]["body"], "ai": answer[name]["probabilities"],
+                                         "ai_note": answer[name]["note"]}
+                from backend import upgrade
+                upgrade.shadow(active, [name], answer, runners, market_id, cycle)
     if not (abandoned and abandoned.is_set()):
         store.run(lambda c: [publish(c, market_id, cycle, s) for s in signals.values()])
     return signals

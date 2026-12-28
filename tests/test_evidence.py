@@ -1,0 +1,98 @@
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import db
+from backend import evidence, store, upgrade
+
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
+OPERATOR = db.operator_id(db.OPERATORS[0]["name"])
+
+
+def stamp(minutes):
+    return (NOW + timedelta(minutes=minutes)).strftime(evidence.FORMAT)
+
+
+@pytest.fixture(autouse=True)
+def clean(monkeypatch, tmp_path):
+    monkeypatch.setenv("JEDI_PHASE4_DB", str(tmp_path / "ev.sqlite"))
+    db.init_db()
+
+
+def race(market_id="1.1", start=-60):
+    def add(c):
+        c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc) VALUES (?,'TB','MATCH',?)",
+                  (market_id, stamp(start)))
+        evidence.keep_ids(c, market_id, {1: "Alpha", 2: "Bravo"})
+        for runner, price in (("Alpha", 1.8), ("Bravo", 2.1)):
+            c.execute("INSERT INTO quote_history (market_id, runner, price, fetched_at_utc) VALUES (?,?,?,?)",
+                      (market_id, runner, price, stamp(start - 5)))
+        for n, (runner, p) in enumerate((("Alpha", 0.3), ("Bravo", 0.7))):
+            c.execute("INSERT INTO signal (signal_id, cycle, market_id, feature, runner, value, agent, version, "
+                      "provider, call_id, at_utc) VALUES (?,?,?,?,?,?,?,1,'rules','rules',?)",
+                      (f"{market_id}-{n}", "c", market_id, "TB_FORM.win_prob", runner, p, "TB_FORM", stamp(start - 5)))
+    store.run(add)
+
+
+class Exchange:
+    def __init__(self):
+        self.calls = []
+
+    def call(self, method, payload):
+        self.calls.append(method)
+        return [{"marketId": m, "status": "CLOSED", "runners": [{"selectionId": 1, "status": "LOSER"},
+                {"selectionId": 2, "status": "WINNER"}]} for m in payload["marketIds"]]
+
+
+def record(client):
+    conn = db.connect()
+    try:
+        return evidence.record_results(conn, client, NOW)
+    finally:
+        conn.close()
+
+
+def test_winners_are_recorded_once_and_scored():
+    race()
+    client = Exchange()
+    assert record(client) == 1 and record(client) == 0 and client.calls == ["listMarketBook"]
+    board = store.run(evidence.scoreboard)
+    rows = {r["name"]: r for r in board["same_races"]}
+    assert board["recorded"] == 1
+    assert rows["Sporting only"]["top_pick_won"] == 100.0 and rows["Market only"]["top_pick_won"] == 0.0
+    assert rows["Sporting only"]["log_loss"] < rows["Blend in use"]["log_loss"] < rows["Market only"]["log_loss"]
+
+
+def test_a_race_not_yet_run_is_not_asked_about():
+    race(start=30)
+    client = Exchange()
+    assert record(client) == 0 and client.calls == []
+
+
+def test_a_better_change_waits_for_the_owner():
+    race()
+    record(Exchange())
+    made = store.run(lambda c: upgrade.propose(c, "TB_FORM", "guiding_method", "New.", "test"))
+
+    def reads(c):
+        c.execute("INSERT INTO shadow_read (proposal_id, market_id, incumbent, challenger, read_at_utc) "
+                  "VALUES (?,?,?,?,?)", (made, "1.1", json.dumps({"probabilities": {"Alpha": .6, "Bravo": .4}}),
+                                         json.dumps({"probabilities": {"Alpha": .4, "Bravo": .6}}), stamp(0)))
+    store.run(reads)
+    sample, old, new = store.run(lambda c: upgrade.results(c, made))
+    assert sample == 1 and new < old
+    assert upgrade.gain([(0.5, 0.2)] * 100)[1] > 0 > upgrade.gain([(0.5, 0.1), (0.1, 0.45)] * 50)[1]
+    version = store.run(lambda c: c.execute("SELECT COUNT(*) FROM agent_version WHERE agent = 'TB_FORM'").fetchone()[0])
+    upgrade.score(NOW + timedelta(days=30))
+    assert store.run(lambda c: c.execute("SELECT COUNT(*) FROM agent_version WHERE agent = 'TB_FORM'").fetchone()[0]) == version
+
+
+def test_the_verdict_says_what_it_does_not_know():
+    race(start=30)
+    store.run(lambda c: c.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, "
+                                  "selection, stake, selection_source) VALUES ('t','1.1','MATCH',?,'Alpha',1,'FUSION')",
+                                  (OPERATOR,)))
+    said = store.run(lambda c: evidence.verdict(c, "t"))
+    assert said["supporting"] and "30%" in said["against"][0]
+    assert "No AI has read this race." in said["missing"]

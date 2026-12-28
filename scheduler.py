@@ -12,7 +12,7 @@ import db
 import fetcher
 import locker
 import monitor
-from backend import clv, markets, runner
+from backend import clv, evidence, markets, runner
 
 TICK_SECONDS = 60
 _busy = threading.Lock()
@@ -48,6 +48,7 @@ class Scheduler:
             self._price_due()
             self._lock_due()
             self._sample_clv()
+            self._record_results()
             _busy.release()
         if message != self.last:
             log(message)
@@ -112,6 +113,18 @@ class Scheduler:
                 conn.close()
         except Exception as exc:
             log(f"CLV_FAILED {type(exc).__name__}")
+
+    def _record_results(self):
+        if not os.getenv("RENDER") or not self.client:
+            return
+        try:
+            conn = db.connect()
+            try:
+                evidence.record_results(conn, self.client)
+            finally:
+                conn.close()
+        except Exception as exc:
+            log(f"RESULTS_FAILED {type(exc).__name__}")
 
     def _lock_due(self):
         try:

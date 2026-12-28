@@ -1,7 +1,7 @@
 """Markets outside racing: prices only. No telemetry, so no tickets and no model."""
 from datetime import timedelta
 
-from backend import market_only, markets, pool, store as db_store
+from backend import evidence, market_only, markets, pool, store as db_store
 
 
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -137,6 +137,7 @@ def store(conn, catalogue, books, now, checks=None):
     Only a market whose back book passes gets a pick. Returns {sport: markets}."""
     by_id = {b["marketId"]: b for b in books}
     stamp, counts, rows, listed, favourites, dropped = now.strftime(FORMAT), {}, [], [], [], []
+    ids = []
     for market in catalogue:
         book = by_id.get(market["marketId"])
         row = _row(market, now)
@@ -152,6 +153,8 @@ def store(conn, catalogue, books, now, checks=None):
         if book.get("status") != "OPEN" or book.get("inplay"):
             continue
         names = {r["selectionId"]: r["runnerName"] for r in market.get("runners", [])}
+        if row["market_type"] == "MATCH":
+            ids.append((market["marketId"], names))
         live = [r for r in book["runners"] if r.get("status") == "ACTIVE" and r["selectionId"] in names]
         quotes = {label(names[r["selectionId"]], r.get("handicap")): markets.quote(r) for r in live}
         quotes = {name: q for name, q in quotes.items() if q}
@@ -186,4 +189,10 @@ def store(conn, catalogue, books, now, checks=None):
         conn.executemany("UPDATE trial_ticket SET gates_failed = 'book' WHERE market_id = ? AND chain_seq IS NULL",
                          dropped)
         conn.executemany(HISTORY_SQL, rows)
+        for market_id, names in ids:
+            evidence.keep_ids(conn, market_id, names)
+        for market_id, _, backs, mids in favourites:
+            runner = min(backs, key=lambda r: (backs[r], r))
+            found = market_only.gates(backs, runner, mids=mids)
+            evidence.log_gates(conn, market_id, runner, ",".join(found["failed"]), ",".join(found["flags"]), stamp)
     return counts

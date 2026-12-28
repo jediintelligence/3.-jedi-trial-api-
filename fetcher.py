@@ -24,6 +24,7 @@ import hard_gates
 import racecard
 import weather
 from backend import boards, market_only, markets as markets_config, pool, racing_authorities, signals, sports
+from backend import evidence
 
 LOGIN_URL = "https://identitysso.betfair.com.au/api/login"  # Australia / NZ login
 API = "https://api.betfair.com/exchange/betting/rest/v1.0/"
@@ -697,7 +698,8 @@ def _price_racing(conn, client, now, ids, checks):
     except Exception as exc:
         print(f"[racecard] RACECARD_FETCH_FAILED ({exc if isinstance(exc, FetchError) else type(exc).__name__})",
               flush=True)
-    reader = reader_for(payload, cards, forecasts(payload["catalogue"]))
+    conditions = forecasts(payload["catalogue"])
+    reader = reader_for(payload, cards, conditions)
     agents = prepare_agents(conn, payload, cards, now)
     markets, tickets = parse(payload, now, agents.reader(reader) if agents else reader, cards, agents=agents)
     report_agents(payload, reader, markets)
@@ -706,6 +708,11 @@ def _price_racing(conn, client, now, ids, checks):
         if t.get("case"):
             print(f"[skeptic] {t['market_id']} {t['checked']}: {t['case']}", flush=True)
     written = store(conn, markets, tickets, now)
+    with conn:
+        for t in tickets:
+            evidence.log_gates(conn, t["market_id"], t.get("checked") or t["selection"],
+                               ",".join(t.get("failed") or []), ",".join(t.get("flags") or []),
+                               now.strftime(UTC_FORMAT), conditions.get(t["market_id"]))
     store_states(conn, payload)
     sport_of = {m["market_id"]: m["sport"] for m in markets}
     for b in payload["books"]:

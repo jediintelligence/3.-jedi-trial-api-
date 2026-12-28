@@ -73,6 +73,7 @@ const EMPTY = {
   '/competitions': {competitions: [], owner: false},
   '/tracks': {unmatched: [], owner: false},
   '/operators': {operators: []},
+  '/scores': {recorded: 0, all_races: {races: 0}, same_races: [], locks: {}},
   '/agents/data': {agents: [], providers: [], switched_off: [], notes: [], proposals: [], used_today: 0, cap: 0, owner: false, throttled: false},
   '/me': {}, '/version': {commit: '', mode: ''}
 };
@@ -119,10 +120,10 @@ const SPORTS = {TB: 'Horse', HRN: 'Harness \u2022 TEMPORARY', GRY: 'Greyhound', 
   NBA: 'NBA', TENNIS: 'Tennis', CRICKET: 'Cricket', COMBAT: 'UFC and boxing'};
 // Supplied artwork by sport.
 const ART = {TB: ['/hero-horse.webp', 'A bay horse at a gallop'], GRY: ['/hero-greyhound.webp', 'A black greyhound at full stretch'],
-  HRN: ['/hero-harness.webp', 'A pacer and driver at speed'], BOX: ['/hero-boxing.png', 'Two armoured boxers with gold gloves']};
+  HRN: ['/hero-harness.webp', 'A pacer and driver at speed'], BOX: ['/hero-ledger.webp', 'Two armoured boxers with gold gloves']};
 const HEADS = {TB: '/head-horse.webp', HRN: '/head-horse.webp', GRY: '/head-greyhound.webp'};
 // Where each header is cropped from, so the head stays in frame at 360 wide.
-const FOCUS = {TB: '50% 30%', HRN: '35% 35%', GRY: '50% 38%', BOX: '50% 26%'};
+const FOCUS = {TB: '50% 35%', HRN: '50% 55%', GRY: '50% 52%', BOX: '50% 32%'};
 const art = sport => {
   if (!ART[sport]) return el('span', 'art-slot');
   const node = image(...ART[sport]);
@@ -688,6 +689,8 @@ async function pickScreen(id) {
   if (!id) return boardsScreen();
   if (!premium()) return screens.locked(id);
   const [c, d, agents, ops] = await Promise.all([getCard(id), api('/self-test'), api('/agents/data'), api('/operators')]);
+  const why = await api('/verdict/' + encodeURIComponent(id)).catch(() => null);
+  const side = (label, lines) => lines.length ? [micro(label), ...lines.map(t => el('p', 'small', t))] : [];
   const g = gateStates(d, c);
   const share = v => v ? (v * 100).toFixed(1) + '%' : dash;
   const now = c.price_taken || c.price;
@@ -706,6 +709,7 @@ async function pickScreen(id) {
       vote('The Auditor', 'SKEPTIC'), vote('Track Whisper', 'WEATHER'),
       note('No voice is shown as For or Against until it has really spoken on this pick. The rules answer in their place.')),
     box(head('Master Jedi verdict'), el('p', 'small', verdict),
+      ...(why ? [...side('FOR', why.supporting), ...side('AGAINST', why.against), ...side('NOT KNOWN', why.missing), note('Put together by rules from stored figures. No AI wrote this.')] : []),
       note(c.price_taken ? 'Locked on paper at ' + dollars(c.price_taken) + ', ' + clock(c.lock_time_utc) + '. It cannot be edited.' : 'Not locked.')),
     shopBox(c, now), operatorBox(ops, now),
     secondary('Full card', '#card/' + encodeURIComponent(id))];
@@ -763,7 +767,7 @@ const STAFF = [['Master Jedi', 'MJ', 'Head coach', 'Reviews settled results, wri
   ['The Fence', 'TF', 'Risk warden, rules not an AI', 'Caps, gates and paper stakes. Cannot be talked round.', 'FENCE',
     'Holds the floor. Depends on the price and the blended view; nothing locks unless it passes.'],
   ['Forge', 'FG', 'Evolution', 'Runs new ideas in the shadows and keeps score.', 'FORGE',
-    'Closes the loop. Depends on settled results and shadow reads; a change goes live only if it scored better.']];
+    'Closes the loop. Depends on settled results and shadow reads; a clearly better change waits for your yes.']];
 const who = (name, initials) => el('div', 'who', el('span', 'initials', initials), el('strong', '', name));
 const PLUGINS = {get_live_odds: ['Odds', 'The latest stored price for each runner.'],
   get_runner_profile: ['Runner', 'Racecard rows: draw, weight, rider and form figures.'],
@@ -897,7 +901,7 @@ function playCard(a, d, state, sample) {
     x.setAttribute('aria-label', 'Remove ' + PLUGINS[tool][0] + ' from ' + role.name);
     x.onclick = async e => {
       e.preventDefault();
-      try { await send('/agents/data/' + a.name, {action: 'propose', field: 'plugins', value: a.plugins.filter(p => p !== tool)}); toast('Sent to shadow. It changes only if it scores better.'); }
+      try { await send('/agents/data/' + a.name, {action: 'propose', field: 'plugins', value: a.plugins.filter(p => p !== tool)}); toast('Sent to shadow. It changes only with your yes.'); }
       catch (err) { toast(err.message); }
     };
     return x;
@@ -944,13 +948,23 @@ async function playroomScreen() {
     el('div', 'play-grid', ...STATES.map(([id, text]) => el('div', '', playCard(sample, d, id, {name: 'Sample'}), micro(text))))];
 }
 
+// How each way of reading a race has done, against the winners the exchange reported.
+function scoreBox(s) {
+  const lines = s.same_races.length ? s.same_races : s.all_races.races ? [s.all_races] : [];
+  return box(head('Scoreboard', badge(s.recorded + (s.recorded === 1 ? ' result' : ' results'))),
+    ...(lines.length ? lines.map(t => el('div', 'note-row', el('strong', 'small', t.name),
+      el('span', 'muted small num', t.races + ' races \u2022 top pick won ' + t.top_pick_won + '% \u2022 log loss ' + t.log_loss + ' \u2022 Brier ' + t.brier)))
+      : [note('No winners recorded yet, so nothing can be scored.')]),
+    note('Lower log loss and Brier are better. A few races prove nothing. Winners are the exchange\u2019s report, not official results.'));
+}
+
 async function evolutionScreen() {
   const d = await api('/agents/data');
   const stages = [['Propose', 'A coach suggests a new method after reviewing misses.'], ['Shadow run', 'It predicts beside the champion but counts for nothing.'],
     ['Score', 'Both are measured on the same settled markets.'],
-    ['Promote', 'It goes live only after 14 days and 100 settled picks on which it scored better. If it cannot be scored, you decide.']];
+    ['You approve', 'After 14 days and 100 races with a known winner, a clearly better one waits for your yes. Nothing goes live by itself.']];
   return [brand(), title('Evolution Lab'), jediMenu('evolution'), note('Nothing is promoted on a hunch. A challenger must prove it on settled results.'),
-    box(...stages.map(stepRow)),
+    box(...stages.map(stepRow)), scoreBox(await api('/scores')),
     box(head('Changes on trial'), ...(d.proposals.length ? d.proposals.map(changeRow) : [note('None yet.')]))];
 }
 
@@ -1092,7 +1106,7 @@ async function agentSheet(name) {
     const chain = listed(s.chain, 'Provider order');
     const items = i => i.value.split(',').map(v => v.trim()).filter(Boolean);
     const propose = (field, value) => () => send(path, {action: 'propose', field, value: value()});
-    out.push(box(head('Edit'), note('A change runs in shadow first and goes live only if it scores better.'),
+    out.push(box(head('Edit'), note('A change runs in shadow first. A clearly better one then waits for your yes.'),
       method, button('Trial this method', propose('guiding_method', () => method.value)),
       plugins, button('Trial these plugins', propose('plugins', () => items(plugins))),
       chain, button('Trial this order', propose('chain', () => items(chain))),
@@ -1252,6 +1266,8 @@ const screens = {
   },
   async ledger() {
     const [d, self, cards, who] = await Promise.all([api('/ledger'), api('/self-test'), api('/cards'), api('/me')]);
+    const seen_ = (await api('/scores').catch(() => ({locks: {}}))).locks;
+    const exchange = r => ({WINNER: 'EXCHANGE: WON', LOSER: 'EXCHANGE: LOST'})[seen_[r.ticket_id]] || 'PENDING';
     const line = (cells, kind) => el('tr', '', ...cells.map(x => el(kind, '', x)));
     const signed = v => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
     const clvCell = (v, sampled) => el('div', '', el('span', '', v === null ? dash : signed(v)), clvBar(v), sampled ? el('span', 'muted small', 'CLV SAMPLED') : null);
@@ -1292,7 +1308,8 @@ const screens = {
       box(head('Price model (AUD)'), strip(key('lock', 'Locked price', 'At issue'), key('card', 'Floor price', 'Minimum odds'),
         key('ledger', 'Paper stake', '% of bank'))),
       box(head('Waiting for a result', badge(daily.filter(r => !r.outcome && r.price_taken).length + ' PENDING')),
-        ...daily.filter(r => !r.outcome && r.price_taken).map(r => row(r.selection + ' \u2022 ' + raceName(r) + ' \u2022 ' + dollars(r.price_taken), badge('PENDING', null, 'off')))),
+        ...daily.filter(r => !r.outcome && r.price_taken).map(r => row(r.selection + ' \u2022 ' + raceName(r) + ' \u2022 ' + dollars(r.price_taken), badge(exchange(r), null, 'off')))),
+        note('An exchange result is not official. A lock stays unsettled until the official result is recorded.'),
       box(head('Ledger record', badge(daily.length + (daily.length === 1 ? ' lock' : ' locks'))), rows.length ? null : note('No locked card yet.'),
         el('div', 'scroll', el('table', 'ledger-table', line(['Starts', 'Card', 'Locked', 'Closing', 'CLV SAMPLED', 'Result', 'Paper P/L'], 'th'), ...rows)),
         rows.length ? null : clvBar(null), note('CLV is locked over closing price, less one. A full bar is 10%.')),

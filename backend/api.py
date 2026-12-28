@@ -8,7 +8,7 @@ from flask import Blueprint, Response, g, jsonify, request
 
 import engine
 
-from backend import coach, dispatch, privacy, providers, sheets, store, telemetry, upgrade
+from backend import coach, dispatch, evidence, privacy, providers, sheets, store, telemetry, upgrade
 
 agents = Blueprint("agents", __name__)
 
@@ -32,6 +32,17 @@ def _body():
 @agents.errorhandler(sqlite3.IntegrityError)
 def bad_input(exc):
     return jsonify(error=str(exc)), 400
+
+
+@agents.get("/scores")
+def scores():
+    return jsonify(store.run(evidence.scoreboard))
+
+
+@agents.get("/verdict/<ticket_id>")
+def verdict(ticket_id):
+    found = store.run(lambda c: evidence.verdict(c, ticket_id))
+    return jsonify(found) if found else (jsonify(error="no such card"), 404)
 
 
 @agents.get("/agents/data")
