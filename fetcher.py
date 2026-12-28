@@ -21,7 +21,7 @@ import fusion
 import hard_gates
 import racecard
 import weather
-from backend import signals
+from backend import markets as markets_config, signals, sports
 
 LOGIN_URL = "https://identitysso.betfair.com.au/api/login"  # Australia / NZ login
 API = "https://api.betfair.com/exchange/betting/rest/v1.0/"
@@ -138,15 +138,19 @@ class Betfair:
         raise FetchError("API_REFUSED", status)
 
 
+def _is_au(market):
+    return str(market.get("event", {}).get("timezone", "")).startswith(markets_config.STATES_PREFIX) or _is_wa(market)
+
+
 def collect(client, now):
     catalogue = client.call("listMarketCatalogue", {
         "filter": {"eventTypeIds": [HORSES, GREYHOUNDS], "marketCountries": ["AU"],
                    "marketTypeCodes": ["WIN"],
                    "marketStartTime": {"from": now.strftime(UTC_FORMAT),
-                                       "to": (now + timedelta(hours=24)).strftime(UTC_FORMAT)}},
+                                       "to": (now + timedelta(hours=markets_config.RACING_HOURS)).strftime(UTC_FORMAT)}},
         "marketProjection": ["EVENT", "EVENT_TYPE", "MARKET_START_TIME", "RUNNER_DESCRIPTION"],
         "sort": "FIRST_TO_START", "maxResults": 1000})
-    ids = [m["marketId"] for m in catalogue if _is_wa(m)]
+    ids = [m["marketId"] for m in catalogue if _is_au(m)]
     books = []
     for i in range(0, len(ids), 40):  # Betfair's data limit for best offers
         books += client.call("listMarketBook", {
@@ -248,13 +252,27 @@ def forecasts(catalogue):
     return out
 
 
+def _soon(market, now):
+    return _utc(market["marketStartTime"]) <= now + timedelta(hours=markets_config.TICKET_HOURS)
+
+
+def fetch_sports(conn, client, now):
+    """Prices for the other sports. Never costs the racing."""
+    try:
+        catalogue, books = sports.collect(client, now)
+        counts = sports.store(conn, catalogue, books, best_back, now)
+        print(f"[sports] open markets stored: {counts or 'none'}", flush=True)
+    except Exception as exc:
+        print(f"[sports] FAILED ({type(exc).__name__})", flush=True)
+
+
 def parse(payload, now, reader=None, cards=None, agents=None):
     """(markets, tickets). One ticket per open market."""
     reader = reader or reader_for(payload, cards or {}, {})
     books = {b["marketId"]: b for b in payload["books"]}
     markets, tickets = [], []
     for m in payload["catalogue"]:
-        if not _is_wa(m):
+        if not _is_au(m):
             continue
         start = _utc(m["marketStartTime"])
         market_id = m["marketId"]
@@ -265,7 +283,8 @@ def parse(payload, now, reader=None, cards=None, agents=None):
                         "venue": m.get("event", {}).get("venue"),
                         "race_no": race.group(1) if race else None, "market_name": name})
         book = books.get(market_id)
-        if start <= now or not book or book.get("status") != "OPEN" or book.get("inplay"):
+        if (start <= now or start > now + timedelta(hours=markets_config.TICKET_HOURS) or not book
+                or book.get("status") != "OPEN" or book.get("inplay")):
             continue
         names = {r["selectionId"]: r["runnerName"] for r in m.get("runners", [])}
         runners = [(r["selectionId"], names[r["selectionId"]], fused_price(r), best_back(r))
@@ -429,7 +448,7 @@ def run(conn, client, now=None, now_epoch=None):
             got["cards"] = {}
             try:  # a missing racecard never costs the markets or the prices
                 got["cards"] = racecard.fetch(client, [m["marketId"] for m in got["payload"]["catalogue"]
-                                                       if _is_wa(m)])
+                                                       if _is_au(m) and _soon(m, now)])
             except Exception as exc:
                 print(f"[racecard] RACECARD_FETCH_FAILED ({exc if isinstance(exc, FetchError) else type(exc).__name__})",
                       flush=True)
@@ -456,6 +475,7 @@ def run(conn, client, now=None, now_epoch=None):
             if t.get("case"):
                 print(f"[skeptic] {t['market_id']} {t['checked']}: {t['case']}", flush=True)
         written = store(conn, markets, tickets, now)
+        fetch_sports(conn, client, now)
         try:
             print(f"[quotes] {store_history(conn, got['payload'], markets, now)} runner prices kept", flush=True)
         except Exception as exc:  # the lines are extra; never cost the tickets
@@ -478,7 +498,7 @@ def run(conn, client, now=None, now_epoch=None):
         print(f"[quotes] venue and race stored for {named} of {len(markets)} markets", flush=True)
     except Exception as exc:
         return False, f"STORE_FAILED:{type(exc).__name__}"
-    return True, f"{len(markets)} WA markets, {written} tickets written"
+    return True, f"{len(markets)} AU racing markets, {written} tickets written"
 
 
 def record(path, client, now=None):

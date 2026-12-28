@@ -41,10 +41,11 @@ def test_start_times_are_utc_and_started_or_eastern_markets_get_no_ticket(conn):
     assert ok, message
     starts = dict(conn.execute("SELECT market_id, event_start_utc FROM market"))
     assert starts == {"1.1": "2026-12-26T10:30:00Z", "1.2": "2026-12-26T12:15:00Z",
-                      "1.3": "2026-12-26T11:00:00Z", "1.4": "2026-12-26T06:00:00Z"}
+                      "1.3": "2026-12-26T11:00:00Z", "1.4": "2026-12-26T06:00:00Z",
+                      "1.5": "2026-12-26T11:00:00Z"}  # every Australian state
     assert dict(conn.execute("SELECT market_id, sport FROM market"))["1.2"] == "HRN"
     ids = [r[0] for r in conn.execute("SELECT ticket_id FROM trial_ticket ORDER BY 1")]
-    assert ids == ["BF-1.1", "BF-1.2", "BF-1.3"]
+    assert ids == ["BF-1.1", "BF-1.2", "BF-1.3", "BF-1.5"]
     assert {r[0] for r in conn.execute("SELECT selection_source FROM trial_ticket")} == {"FAVOURITE"}
     assert conn.execute("SELECT fused_price FROM quote WHERE ticket_id='BF-1.1'").fetchone() == (2.4,)  # the best back, not the midpoint
 
@@ -57,7 +58,7 @@ def test_locked_rows_survive_a_second_run(conn, monkeypatch):
     conn.execute("UPDATE trial_ticket SET selection='stale' WHERE ticket_id='BF-1.3'")
     conn.commit()
     ok, message = fetcher.run(conn, client(), now=NOW, now_epoch=EPOCH + 1801)
-    assert ok and "2 tickets" in message, message
+    assert ok and "3 tickets" in message, message
     assert conn.execute("SELECT * FROM trial_ticket WHERE ticket_id='BF-1.1'").fetchone() == before
     assert conn.execute("SELECT selection FROM trial_ticket WHERE ticket_id='BF-1.3'").fetchone() == ("1.3 One",)
 

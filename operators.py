@@ -53,3 +53,6 @@ OPERATORS = [
     _op("Betr", note="Added 26 Dec. Not checked yet."),
 ]
 BY_ID = {op["name"].lower().replace(" ", "_"): op for op in OPERATORS}
+
+# Buttons on the boards. Put a web address in "url" to switch one on.
+BUTTONS = [{"id": key, "name": op["name"], "url": ""} for key, op in BY_ID.items() if op["health"] != "DEAD"]

@@ -223,6 +223,7 @@ def publish(conn, market_id, cycle, signal):
     save(conn, name, market_id, signal["version"], signal["provider"], body)
     features = [(f"{name}.win_prob", runner, value) for runner, value in body["probabilities"].items()]
     features += [(f"{name}.veto", runner, 1.0) for runner in body["veto"]]
+    features += [(f"{name}.drift", runner, value) for runner, value in body.get("drift", {}).items()]
     for feature, runner, value in features:
         conn.execute(
             "INSERT INTO signal (signal_id, cycle, market_id, feature, runner, value, agent, version, provider, "
@@ -245,7 +246,7 @@ def _rules(sheet, market_id):
         return None
 
 
-def run_market(market_id, sport, cycle, call=True):
+def run_market(market_id, sport, cycle, call=True, abandoned=None):
     """{agent: signal}. One call for the market's sport, weather and scratchings agents;
     PRICE is rules only. Sheets that may not see prices are sent none."""
     names = [f"{sport}_STRUCTURE", f"{sport}_FORM", "WEATHER", "SCRATCHINGS"]
@@ -264,7 +265,8 @@ def run_market(market_id, sport, cycle, call=True):
             signals.update({n: _signal(active[n], answer[n], provider, call_id) for n in called})
             from backend import upgrade
             upgrade.shadow(active, called, answer, runners, market_id, cycle)
-    store.run(lambda c: [publish(c, market_id, cycle, s) for s in signals.values()])
+    if not (abandoned and abandoned.is_set()):
+        store.run(lambda c: [publish(c, market_id, cycle, s) for s in signals.values()])
     return signals
 
 

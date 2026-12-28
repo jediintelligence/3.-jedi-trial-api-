@@ -5,6 +5,8 @@ that agent when it rates every runner. Anything that fails contributes nothing a
 the pick goes ahead without it; nothing here may raise into the fetch.
 """
 import json
+import math
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -13,8 +15,35 @@ import engine
 from backend import dispatch, sheets, store
 
 HORIZON = timedelta(hours=2)  # only races near enough to lock are worth a call
-DEADLINE = 45                 # seconds of model calls a fetch may wait for
+MARKET_SECONDS = 15           # a market slower than this is dropped, alone
+DEADLINE = 90                 # seconds the agents get per fetch
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def _logit(p):
+    p = min(max(p, 1e-6), 1 - 1e-6)
+    return math.log(p / (1 - p))
+
+
+def _within(seconds, work):
+    """work(abandoned) on its own thread; raises TimeoutError past the limit."""
+    abandoned, box = threading.Event(), {}
+
+    def go():
+        try:
+            box["result"] = work(abandoned)
+        except Exception as exc:
+            box["error"] = exc
+
+    thread = threading.Thread(target=go, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if thread.is_alive():
+        abandoned.set()
+        raise TimeoutError
+    if "error" in box:
+        raise box["error"]
+    return box.get("result")
 
 
 class Cycle:
@@ -24,11 +53,16 @@ class Cycle:
         self.started = time.monotonic()
         horizon = (now + HORIZON).strftime(FORMAT)
         for m in sorted(markets, key=lambda m: m["event_start_utc"]):
-            if m["sport"] not in sheets.SPORTS or m["event_start_utc"] <= self.cycle:
+            if m["sport"] not in sheets.SPORTS or not self.cycle < m["event_start_utc"] <= horizon:
                 continue
-            call = m["event_start_utc"] <= horizon and self._time_left()
+            if not self._time_left():
+                print(f"[agents] cycle limit reached; {m['market_id']} dropped", flush=True)
+                continue
             try:
-                self.signals[m["market_id"]] = dispatch.run_market(m["market_id"], m["sport"], self.cycle, call)
+                self.signals[m["market_id"]] = _within(MARKET_SECONDS, lambda gone, m=m: dispatch.run_market(
+                    m["market_id"], m["sport"], self.cycle, True, gone))
+            except TimeoutError:
+                print(f"[agents] {m['market_id']} timed out; dropped", flush=True)
             except Exception as exc:  # the message could echo a secret
                 print(f"[agents] {m['market_id']} failed ({type(exc).__name__}); no agent input", flush=True)
 
@@ -51,7 +85,8 @@ class Cycle:
     def skeptic(self, market_id, pick):
         """Ask the skeptic about a pick that passed. True if it vetoed it."""
         try:
-            signal = dispatch.run_skeptic(market_id, self.cycle, self._time_left())
+            signal = _within(MARKET_SECONDS, lambda gone: dispatch.run_skeptic(
+                market_id, self.cycle, self._time_left()))
             if not signal:
                 return False
             self._use(market_id, signal)
@@ -97,7 +132,7 @@ class Reader:
             "SELECT runners FROM field_snapshot WHERE market_id = ? ORDER BY at_utc DESC LIMIT 1",
             (market_id,)).fetchone())
         ids = {name: int(i) for i, name in json.loads(row[0]).items()} if row else {}
-        probs, vetoed, weights = dict(reads.probs), set(reads.vetoed), {}
+        probs, vetoed, weights, drift = dict(reads.probs), set(reads.vetoed), {}, {}
         for name, signal in signals.items():
             weights[name] = signal["weight"]
             body = signal["body"]
@@ -106,6 +141,10 @@ class Reader:
             given = {ids[r]: p for r, p in body["probabilities"].items() if r in ids and ids[r] in selection_ids}
             total = sum(given.values())
             used = bool(out)
+            for runner, (before, after) in body.get("shares", {}).items():
+                if runner in ids and ids[runner] in selection_ids and signal["weight"] > 0:
+                    drift[ids[runner]] = signal["weight"] * (_logit(after) - _logit(before))
+                    used = True
             if signal["weight"] > 0:
                 if signal["provider"] != "rules" and total > 0 and len(given) == len(selection_ids):
                     probs[name] = {i: p / total for i, p in given.items()}
@@ -116,7 +155,7 @@ class Reader:
                         signal = {**signal, "provider": "rules", "call_id": "rules"}
             if used:
                 self.cycle._use(market_id, signal)
-        return reads._replace(probs=probs, vetoed=vetoed, weights=weights)
+        return reads._replace(probs=probs, vetoed=vetoed, weights=weights, drift=drift)
 
 
 def field_changes(conn, payload, markets, now):

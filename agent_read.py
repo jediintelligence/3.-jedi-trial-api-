@@ -43,6 +43,7 @@ class Reads(NamedTuple):
     calibrated: bool = False  # slope and psi are measured and the rules are tested
     skeptic_rule: object = None  # f(pick, claimed p, mids, taken) -> (p, case), instead of skeptic
     weights: object = None       # {agent: weight from its sheet}; missing means 1
+    drift: object = None         # {selection_id: weighted log-odds move since the last fetch}
 
 
 class AgentReader(Protocol):

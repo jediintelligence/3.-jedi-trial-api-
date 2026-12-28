@@ -77,7 +77,20 @@ def _coach(sheet, market_id):
     return _answer(note="The coach reads results after they are settled.")
 
 
-PATHS = {"structure": _structure, "form": _structure, "market": _market, "skeptic": _market,
+def _drift(sheet, market_id):
+    """How far each runner's market share moved since the last fetch. The level stays in the fusion."""
+    found = _plugin(sheet, "get_live_odds", market_id).get("runners", {})
+    both = {r: v for r, v in found.items() if v.get("previous_price")}
+    now = fusion.devig({r: v["price"] for r, v in both.items()})[0] if both else None
+    before = fusion.devig({r: v["previous_price"] for r, v in both.items()})[0] if both else None
+    if not now or not before:
+        return {**_answer(note="No earlier price yet, so no drift."), "drift": {}}
+    moved = {r: round(now[r] - before[r], 4) for r in now if abs(now[r] - before[r]) >= 0.0005}
+    return {**_answer(note=f"{len(moved)} runner(s) moved since the last fetch."), "drift": moved,
+            "shares": {r: [round(before[r], 4), round(now[r], 4)] for r in moved}}
+
+
+PATHS = {"structure": _structure, "form": _structure, "market": _market, "skeptic": _market, "drift": _drift,
          "weather": _weather, "scratchings": _scratchings, "coach": _coach}
 
 

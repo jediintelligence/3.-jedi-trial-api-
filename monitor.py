@@ -88,7 +88,7 @@ def check(conn, message, now):
         "JOIN market m ON m.market_id = t.market_id WHERE t.chain_seq IS NOT NULL AND NOT EXISTS "
         "(SELECT 1 FROM trial_result r WHERE r.ticket_id = t.ticket_id AND r.superseded_by IS NULL)"
     ).fetchall()
-    late = sorted(t for t, start in waiting if _hours_since(start, now) > OVERDUE_HOURS)
+    late = sorted(t for t, start in waiting if start and _hours_since(start, now) > OVERDUE_HOURS)
     if late:
         add("overdue", ",".join(late), "Settlement overdue",
             f"{len(late)} locked ticket(s) unsettled {OVERDUE_HOURS}h after the start: {', '.join(late[:5])}")

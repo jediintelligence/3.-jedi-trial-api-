@@ -9,6 +9,7 @@ import threading
 
 import engine
 from operators import OPERATORS
+from backend import markets
 
 
 TABLES = ("operator_registry", "operator_market_type", "settlement_authority", "market",
@@ -66,6 +67,7 @@ def init_db():
             conn.migrate()
             with conn:
                 seed_operators(conn)
+                markets.seed_authorities(conn)
             report(conn)
             return
         engine.apply_migrations(conn)
@@ -111,6 +113,7 @@ def init_db():
             if "form_record" not in [r[1] for r in conn.execute("PRAGMA table_info(runner)")]:
                 conn.execute("ALTER TABLE runner ADD COLUMN form_record TEXT")
             seed_operators(conn)
+            markets.seed_authorities(conn)
             # The quote table is otherwise made by the first fetch.
             conn.execute("CREATE TABLE IF NOT EXISTS quote (ticket_id TEXT PRIMARY KEY, "
                          "fused_price REAL NOT NULL, fetched_at_utc TEXT NOT NULL)")

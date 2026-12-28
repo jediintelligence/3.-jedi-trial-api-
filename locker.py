@@ -12,7 +12,7 @@ import engine
 LOCK_LEAD_SECONDS = 35 * 60
 MAX_QUOTE_AGE_SECONDS = 35 * 60  # an older price is not one that could be taken
 # Twelve fetches a day: nine at set Perth times, three two minutes before a jump.
-SLOTS = ("09:00", "09:45", "10:30", "11:15", "12:00", "17:00", "18:15", "19:30", "20:45")
+SLOTS = ("09:00", "10:00", "11:00", "12:30", "14:00", "15:30", "17:00", "18:30", "20:00")
 SLOT_GRACE_SECONDS = 20 * 60
 TARGETED_A_DAY = 3
 TARGET_SECONDS = 150             # how close to the jump a targeted fetch fires

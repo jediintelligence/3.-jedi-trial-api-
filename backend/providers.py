@@ -11,7 +11,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-TIMEOUT = 20
+TIMEOUT = 15
 MEASURED_FOR = timedelta(days=7)
 
 FREE = {

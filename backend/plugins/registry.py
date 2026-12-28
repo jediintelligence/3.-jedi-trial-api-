@@ -21,11 +21,15 @@ _cache, _fails = {}, {}
 
 
 def _odds(conn, market_id):
-    latest = {}
+    latest, before = {}, {}
     for runner, price, at in conn.execute(
             "SELECT runner, price, fetched_at_utc FROM quote_history WHERE market_id = ? "
             "ORDER BY fetched_at_utc", (market_id,)).fetchall():
+        if runner in latest:
+            before[runner] = latest[runner]["price"]
         latest[runner] = {"price": price, "fetched_at_utc": at}
+    for runner, price in before.items():
+        latest[runner]["previous_price"] = price
     return {"available": bool(latest), "runners": latest}
 
 

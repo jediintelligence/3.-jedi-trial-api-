@@ -1,0 +1,102 @@
+"""Boards, search and the futures book."""
+import hashlib
+from datetime import datetime, timedelta, timezone
+
+from flask import Blueprint, g, jsonify, request
+
+import db
+import engine
+from operators import BUTTONS, OPERATORS
+
+from backend import boards, markets, store
+
+product = Blueprint("product", __name__)
+COMMISSION = next(o["commission"] for o in OPERATORS if o["name"] == "Betfair AU")
+BOOK_STAKE = (10, 15)  # percent of the futures book
+FRESH = timedelta(hours=24)
+
+
+@product.errorhandler(ValueError)
+def bad_input(exc):
+    return jsonify(error=str(exc)), 400
+
+
+@product.get("/boards")
+def board():
+    now = datetime.now(timezone.utc)
+    horizon = request.args.get("horizon", "today")
+
+    def query(conn):
+        return {**boards.build(conn, horizon, now, COMMISSION), "rail": boards.counts(conn, now),
+                "commission": COMMISSION, "operators": BUTTONS}
+
+    return jsonify(store.run(query))
+
+
+@product.get("/search")
+def search():
+    now = datetime.now(timezone.utc)
+    return jsonify(results=store.run(lambda c: boards.search(c, request.args.get("q", ""), now)))
+
+
+def _prices(conn, market_id):
+    found = conn.execute("SELECT runner, price, fetched_at_utc FROM quote_history WHERE market_id = ? AND "
+                         "fetched_at_utc = (SELECT MAX(fetched_at_utc) FROM quote_history WHERE market_id = ?)",
+                         (market_id, market_id)).fetchall()
+    return {r[0]: r[1] for r in found}, found[0][2] if found else None
+
+
+@product.get("/futures")
+def futures():
+    def query(conn):
+        listed, book = [], []
+        for m in store.rows(conn, "SELECT market_id, sport, venue, market_name, scheduled_conclusion_utc "
+                                  "FROM market WHERE market_type = 'FUTURES' ORDER BY sport, market_name"):
+            prices, at = _prices(conn, m["market_id"])
+            listed.append({**m, "priced_utc": at, "runners": [
+                {"name": r, "price": p} for r, p in sorted(prices.items(), key=lambda kv: (kv[1], kv[0]))]})
+        for t in store.rows(conn, "SELECT t.ticket_id, t.market_id, t.selection, t.stake, t.price_taken, "
+                                  "t.lock_time_utc, m.sport, m.market_name, r.outcome FROM trial_ticket t "
+                                  "JOIN market m ON m.market_id = t.market_id LEFT JOIN trial_result r ON "
+                                  "r.ticket_id = t.ticket_id AND r.superseded_by IS NULL "
+                                  "WHERE t.market_type = 'FUTURES' ORDER BY t.lock_time_utc DESC"):
+            prices, at = _prices(conn, t["market_id"])
+            now_price = prices.get(t["selection"])
+            clv = None
+            if now_price and t["price_taken"] and at > t["lock_time_utc"]:
+                clv = round((t["price_taken"] / now_price - 1) * 100, 1)
+            book.append({**t, "price_now": now_price, "clv": clv})
+        return {"markets": listed, "book": book, "stake_range": BOOK_STAKE,
+                "owner": bool(g.member and g.member.get("owner"))}
+
+    return jsonify(store.run(query))
+
+
+@product.post("/futures/add")
+def add_future():
+    if not (g.member and g.member.get("owner")):
+        return jsonify(error="only the owner can do this"), 403
+    data = request.get_json(silent=True) or {}
+    market_id, runner, stake = data.get("market_id"), data.get("runner"), data.get("stake")
+    if isinstance(stake, bool) or not isinstance(stake, (int, float)) or not BOOK_STAKE[0] <= stake <= BOOK_STAKE[1]:
+        raise ValueError(f"stake must be {BOOK_STAKE[0]} to {BOOK_STAKE[1]} percent")
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT market_type FROM market WHERE market_id = ?", (str(market_id),)).fetchone()
+        if not row or row[0] != "FUTURES":
+            raise ValueError("not a futures market")
+        prices, at = _prices(conn, str(market_id))
+        price = prices.get(runner)
+        seen = at and datetime.strptime(at, boards.FORMAT).replace(tzinfo=timezone.utc)
+        if not price or datetime.now(timezone.utc) - seen > FRESH:
+            raise ValueError("no price from the last day for that selection")
+        ticket_id = f"FUT-{market_id}-{hashlib.sha256(runner.encode()).hexdigest()[:8]}"
+        if conn.execute("SELECT 1 FROM trial_ticket WHERE ticket_id = ?", (ticket_id,)).fetchone():
+            raise ValueError("already in the futures book")
+        with conn:
+            conn.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, "
+                         "stake) VALUES (?,?,'FUTURES','betfair_au',?,?)", (ticket_id, market_id, runner, stake))
+        engine.lock_ticket(conn, ticket_id, price)
+    finally:
+        conn.close()
+    return jsonify(ticket_id=ticket_id, price_taken=price)

@@ -149,7 +149,9 @@ def cards():
         upcoming = conn.execute(
             "SELECT MIN(event_start_utc) FROM market WHERE event_start_utc > ?",
             (engine.now_utc(),)).fetchone()[0]
-        found = _rows(conn, CARD_SQL + OPEN + " ORDER BY COALESCE(t.event_start_utc, m.event_start_utc)")
+        found = _rows(conn, CARD_SQL + OPEN + " AND t.market_type <> 'FUTURES' AND (t.chain_seq IS NOT NULL OR "
+                      "m.event_start_utc IS NULL OR m.event_start_utc > ?)"
+                      " ORDER BY COALESCE(t.event_start_utc, m.event_start_utc)", (engine.now_utc(),))
         now = engine.now_utc()
         for row in found:  # price lines only for races still to run
             ahead = (row["event_start_utc"] or "") > now

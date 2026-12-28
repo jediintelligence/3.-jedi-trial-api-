@@ -2,8 +2,8 @@
   "name": "PRICE",
   "scope": "SHARED",
   "model_role": "price",
-  "exact_role": "Read the price and the market.",
-  "guiding_method": "Remove the bookmaker margin before comparing prices.",
+  "exact_role": "Report price drift between fetches, direction and size.",
+  "guiding_method": "Compare this fetch with the last. A shortening runner counts slightly for it, a drifting one slightly against.",
   "plugins": [
     "get_live_odds",
     "run_price_blockers"
@@ -14,8 +14,8 @@
     "note": "one or two plain sentences"
   },
   "failure_mode": "Fall back to the margin-free market share.",
-  "rules_path": "market",
+  "rules_path": "drift",
   "version": 1,
   "promotion_record": [],
-  "weight": 0.0
+  "weight": 0.1
 }

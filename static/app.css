@@ -448,3 +448,39 @@ body[data-screen=today] #uncal{display:none}
 .note-row p{margin:0;overflow-wrap:anywhere}
 .card details .field,.card details button{margin-top:8px}
 a.small-button{align-self:flex-start}
+
+/* Boards and futures */
+.tabs{display:flex;flex-wrap:wrap;gap:8px}
+.tabs>*{flex:1 1 auto}
+.rail{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;min-height:44px;flex:none}
+.rail>*{flex:none}
+.board-row .leg{display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere}
+.board-row .badge{align-self:flex-start}
+
+/* Today, as in the picture */
+.today-head{position:relative;display:flex;flex-direction:column;align-items:center;flex:none}
+.today-head .tools{position:absolute;top:4px;left:0;right:0;align-self:auto}
+.today-head>img{width:74px;height:84px;object-fit:contain}
+.today-head .ruled{align-self:stretch;margin-top:2px}
+.today-head .full-title{font-family:var(--display);font-size:clamp(13px,4.2vw,18px);letter-spacing:.06em;white-space:nowrap;background:var(--gold-gradient);-webkit-background-clip:text;background-clip:text;color:transparent}
+.today-head .sports{margin:2px 0 0;letter-spacing:.24em;font-size:8px}
+.today-head .live{position:absolute;top:50px;right:0;font-size:8px}
+.today-head .live .dot+span{max-width:74px;text-align:right}
+body[data-screen=today] .screen{gap:8px!important}
+body[data-screen=today] .glass{padding:4px 2px;gap:3px}
+body[data-screen=today] .glass .price.big{font-size:clamp(24px,7.6vw,30px)}
+body[data-screen=today] .glass .ring{width:58px;height:58px}
+body[data-screen=today] .glass .ring svg{width:100%;height:100%}
+body[data-screen=today] .glass .ring .price{font-size:14px}
+body[data-screen=today] .glass .strip{padding-top:3px}
+body[data-screen=today] .glass .basis{font-size:10px;font-weight:600;color:var(--gold-300)}
+body[data-screen=today] .tile2>img{height:26px}
+/* Tabs and the sport rail: side by side, not stacked */
+.tabs>*{width:auto;flex:1 1 0;min-width:0;padding:0 6px}
+.rail>*{width:auto;flex:none;padding:0 12px;white-space:nowrap}
+.marks{justify-content:flex-start}
+.marks>*{flex:none}
+.today-head .live{top:auto;bottom:-2px;right:0;left:0;position:static;margin:0;font-size:8px;justify-content:center}
+.today-head .live .dot+span{max-width:none;white-space:nowrap}
+.today-head .full-title{filter:brightness(1.35)}
+@media (max-width:380px){.chips3{gap:3px;left:6px;right:6px}.chips3>span{font-size:8px!important;letter-spacing:.04em!important;padding:4px 5px!important}}

@@ -64,7 +64,7 @@ def test_nine_set_times_and_three_targeted(conn):
     conn.execute("UPDATE quote_governor SET last_poll_epoch = ? WHERE id = 1", (nine_am.timestamp(),))
     conn.commit()
     assert locker.due_kind(conn, nine_am + timedelta(minutes=5)) is None
-    assert locker.due_kind(conn, nine_am + timedelta(hours=5)) is None  # no set time in the afternoon
+    assert locker.due_kind(conn, nine_am + timedelta(hours=4, minutes=15)) is None  # between set times
     assert conn.execute("SELECT daily_budget FROM quote_governor").fetchone() == (12,)
 
 

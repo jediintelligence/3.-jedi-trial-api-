@@ -67,6 +67,8 @@ const EMPTY = {
     chain: {status: 'EMPTY', tickets_checked: 0, results_checked: 0, failures: []}},
   '/self-test': {gates: ['mode', 'quorum', 'slope', 'psi', 'band', 'fresh', 'veto', 'skeptic', 'coverage'], extra_checks: ['separation', 'floor'],
     calibration_exists: false, stub_mode: false, constitution: null, playbook_hash: null},
+  '/boards?horizon=today': {singles: [], multis: [], best: [], rail: [], operators: [], commission: 0},
+  '/futures': {markets: [], book: [], owner: false, stake_range: [10, 15]},
   '/agents/data': {agents: [], providers: [], switched_off: [], notes: [], proposals: [], used_today: 0, cap: 0, owner: false, throttled: false},
   '/me': {}, '/version': {commit: '', mode: ''}
 };
@@ -109,7 +111,8 @@ const modelShare = c => c.confidence ? el('span', 'num', (c.confidence * 100).to
 const paperStake = c => num(c.stake ? c.stake.toFixed(2) + '% of bank' : dash);
 const belowFloor = c => (c.gates_flags || '').includes('BELOW_FLOOR') && c.selection_source === 'FUSION';
 
-const SPORTS = {TB: 'Horse', HRN: 'Harness \u2022 TEMPORARY', GRY: 'Greyhound', BOX: 'Boxing'};
+const SPORTS = {TB: 'Horse', HRN: 'Harness \u2022 TEMPORARY', GRY: 'Greyhound', BOX: 'Boxing', AFL: 'AFL', NRL: 'NRL',
+  NBA: 'NBA', TENNIS: 'Tennis', CRICKET: 'Cricket', COMBAT: 'UFC and boxing'};
 // Supplied artwork by sport.
 const ART = {TB: ['/hero-horse.webp', 'A bay horse at a gallop'], GRY: ['/hero-greyhound.webp', 'A black greyhound at full stretch'],
   HRN: ['/hero-harness.webp', 'A pacer and driver at speed'], BOX: ['/hero-boxing.png', 'Two armoured boxers with gold gloves']};
@@ -293,7 +296,7 @@ const choose = (label, values) => {
 };
 // The server decides who may record, and checks the link against the authority register.
 function settleForm(r, who) {
-  if (r.market_type !== 'MATCH' && r.market_type !== 'FUTURES') return note('This market type is not settled on this screen.');
+  if (!['MATCH', 'LINE', 'FUTURES'].includes(r.market_type)) return note('This market type is not settled on this screen.');
   if (r.event_start_utc && new Date(r.event_start_utc) > new Date()) return note('Not run yet.');
   if (!who.can_settle) return note('Your membership is not approved to record results.');
   const said = el('p', 'muted small', '');
@@ -351,14 +354,15 @@ const chip = (text, cls) => el('span', 'chip ' + (cls || ''), text);
 function todayScreen(data) {
   const cards = data.cards.filter(ahead);
   const c = cards.find(x => x.selection_source === 'FUSION') || cards[0];
-  const header = el('header', 'band', image('/t-mark.webp'), el('div', 'band-name', el('div', 'ruled', el('span', 'wordmark', 'JEDI')),
-    micro('Sports Intelligence')), liveMark());
+  const header = el('header', 'today-head',
+    el('div', 'tools', round('bell', '#feedback', 'Known issues'), round('profile', '#profile', 'Profile')),
+    image('/t-mark.webp'), el('div', 'ruled', el('span', 'full-title', 'JEDI SPORTS INTELLIGENCE')),
+    el('p', 'micro sports', SPORTS_LINE), liveMark());
   const panel = el('div', 'panel', image('/t-hero.webp', 'A gold horse and greyhound running'),
     el('div', 'chips3', el('span', 'c-live', el('span', 'dot'), 'Live racing'),
-      el('span', 'c-dark', cards.length + (cards.length === 1 ? ' race' : ' races') + ' to run'), el('span', 'c-line', 'Race day')));
-  const eyebrow = el('p', 'micro eyebrow', SPORTS_LINE);
+      el('span', 'c-dark', 'Today \u2022 ' + cards.length + (cards.length === 1 ? ' race' : ' races')), el('span', 'c-line', 'Race day \u2022 Track intel')));
   if (!c) {
-    return [header, panel, eyebrow, box(head('No race to run'), el('p', 'muted',
+    return [header, panel, box(head('No race to run'), el('p', 'muted',
       'Next meeting: ' + (data.next_meeting_utc ? when(data.next_meeting_utc) : 'none loaded')))];
   }
   const big = (x, cls) => {
@@ -370,9 +374,16 @@ function todayScreen(data) {
     return node;
   };
   const model = link('glass', cardHash(c), el('span', 'pill', 'PRICE MODEL'),
-    micro(c.price_taken ? 'Locked price (AUD)' : 'Price now (AUD)'), big(c, 'big'), micro('WA racing'));
-  const confidence = link('glass', cardHash(c), el('span', 'pill', 'CONFIDENCE'), ring(c.confidence), micro('Model \u2022 Uncalibrated'));
-  const tiles = cards.map(x => {
+    micro(c.price_taken ? 'Locked price (AUD)' : 'Price now (AUD)'), big(c, 'big'),
+    el('div', 'strip', el('div', 'cell', micro('Floor price'), el('span', 'price side', c.floor_price ? dollars(c.floor_price) : dash)),
+      el('div', 'cell', micro('Odds basis'), el('span', 'basis', 'Decimal \u2022 AUD'))));
+  const confidence = link('glass', cardHash(c), el('span', 'pill', 'CONFIDENCE'), ring(c.confidence), micro('Model \u2022 Uncalibrated'),
+    el('div', 'strip', el('div', 'cell', micro('Paper stake'), el('span', 'basis', c.stake ? c.stake.toFixed(1) + '% of bank' : dash))));
+  const rank = x => (x.price_taken ? 0 : x.selection_source === 'FUSION' ? 1 : 2);
+  const best = hounds => cards.filter(x => (x.sport === 'GRY') === hounds).sort((a, b) => rank(a) - rank(b))[0];
+  let shown = [best(false), best(true)].filter(Boolean);
+  if (shown.length < 2) shown = cards.slice(0, 2);
+  const tiles = shown.map(x => {
     const hound = x.sport === 'GRY';
     const column = (label, node) => el('div', 'cell', micro(label), node);
     return link('glass tile2' + (x.price_taken ? ' locked' : ''), cardHash(x),
@@ -380,11 +391,12 @@ function todayScreen(data) {
       el('h3', 'center', (SPORTS[x.sport] || x.sport) + (x.race_no ? ' \u2013 Race #' + x.race_no : '')),
       el('div', 'strip', column(x.price_taken ? 'Locked price' : 'Price now', big(x, 'side')),
         column('Floor', el('span', 'price side', x.floor_price ? dollars(x.floor_price) : dash))),
-      el('div', 'small center', selection(x)));
+      el('div', 'micro center', 'Decimal odds \u2022 AUD'));
   });
   const ornament = side => { const i = image('/t-side-' + side + '.webp'); i.className = 'side ' + side; return i; };
-  return [header, panel, eyebrow, el('div', 'flank', ornament('l'), ornament('r'), el('div', 'grid two', model, confidence)),
+  return [header, panel, el('div', 'flank', ornament('l'), ornament('r'), el('div', 'grid two', model, confidence)),
     el('div', 'divider', el('span', 'pill', 'TODAY\u2019S SELECTIONS')), el('div', 'grid two', ...tiles),
+    secondary('Top 20 boards', '#boards'),
     dock(primary(premium() ? 'View Operator Rows' : 'View Full Card with PREMIUM, AUD $49/month',
       premium() ? '#operators/' + encodeURIComponent(c.ticket_id) : cardHash(c)))];
 }
@@ -406,6 +418,152 @@ async function newsBox(c) {
     parts.push(note('Saved notes are sent to the AI services. Nothing private.'), text, save, said);
   }
   return box(...parts);
+}
+// The boards, the slip and the futures book. The slip stays on this screen only.
+const view_ = {horizon: 'today', board: 'singles', sport: ''};
+const slip = new Map();
+const shops = new Map();
+let slipStake = '';
+const pct = v => (v > 0 ? '+' : '') + (v * 100).toFixed(1) + '%';
+const netPrice = (p, commission) => 1 + (p - 1) * (1 - commission);
+const toggles = (current, choices, pick) => el('div', 'tabs', ...choices.map(([value, text]) => {
+  const b = el('button', value === current ? 'primary-button small-button' : 'secondary-button small-button', text);
+  b.setAttribute('aria-pressed', String(value === current));
+  b.onclick = () => { pick(value); render(true); };
+  return b;
+}));
+const field = (text, type, value) => {
+  const i = el('input', 'field');
+  i.type = type;
+  i.placeholder = text;
+  i.setAttribute('aria-label', text);
+  if (type === 'number') { i.inputMode = 'decimal'; i.step = '0.01'; }
+  i.value = value || '';
+  return i;
+};
+const kindWords = r => [r.two_way ? 'TWO-WAY' : null, r.market_type === 'LINE' ? 'LINE' : null].filter(Boolean).join(' \u2022 ');
+function boardRow(r, n, commission) {
+  const multi = r.legs && r.legs.length > 1;
+  const one = multi ? null : (r.legs ? r.legs[0] : r);
+  const legs = multi ? r.legs : [one];
+  const key = legs.map(l => l.market_id + ':' + l.runner).join('|');
+  const value = el('strong', 'num', '');
+  const shop = field('Your shop price', 'number', shops.get(key));
+  const price = multi ? r.price : one.price;
+  const p = multi ? r.p : one.p;
+  const show = () => {
+    const typed = Number(shop.value);
+    value.textContent = 'EV ' + pct(typed > 1 ? p * typed - 1 : p * netPrice(price, commission) - 1) + (typed > 1 ? ' at your price' : '');
+  };
+  shop.oninput = () => { if (shop.value) shops.set(key, shop.value); else shops.delete(key); show(); };
+  show();
+  const held = legs.every(l => slip.has(l.market_id) && slip.get(l.market_id).runner === l.runner);
+  const add = el('button', 'secondary-button small-button', held ? 'Remove from slip' : 'Add to slip');
+  add.onclick = () => {
+    legs.forEach(l => held ? slip.delete(l.market_id) : slip.set(l.market_id, {...l, shop: !multi && Number(shop.value) > 1 ? Number(shop.value) : null}));
+    render(true);
+  };
+  return el('section', 'card board-row',
+    el('div', 'head', el('span', 'mark', String(n)), el('span', 'price side', dollars(price))),
+    ...legs.map(l => el('div', 'leg', el('strong', '', l.runner),
+      el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, kindWords(l), when(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
+    el('div', 'head', value, el('span', 'muted small num', (p * 100).toFixed(1) + '% chance')),
+    el('div', 'tabs marks', r.market_only ? badge('MARKET-ONLY', null, 'off') : null, badge('UNCALIBRATED', null, 'off')),
+    shop, add);
+}
+function slipBox(d) {
+  const legs = [...slip.values()];
+  if (!legs.length) return box(head('Slip'), note('Add a row to build a slip.'));
+  const price = legs.reduce((t, l) => t * (l.shop || l.price), 1);
+  const p = legs.reduce((t, l) => t * l.p, 1);
+  const commission = legs.every(l => l.shop) ? 0 : d.commission;
+  const combined = netPrice(price, commission);
+  const stake = field('Stake (AUD)', 'number', slipStake);
+  const back = el('div', 'muted small num', '');
+  const show = () => { back.textContent = Number(stake.value) > 0 ? 'Returns ' + dollars(Number(stake.value) * combined) + ' if every leg wins' : 'Enter a stake to see the return.'; };
+  stake.oninput = () => { slipStake = stake.value; show(); };
+  show();
+  const lines = () => [...legs.map((l, i) => (i + 1) + '. ' + l.runner + ' @ ' + dollars(l.shop || l.price) + ' (' + [SPORTS[l.sport] || l.sport, l.event, l.market].filter(Boolean).join(', ') + ')'),
+    'Combined ' + dollars(combined) + ' after commission, EV ' + pct(p * combined - 1) + (stake.value ? ', stake ' + dollars(Number(stake.value)) : ''),
+    'Paper only. Not a placed bet.'].join('\n');
+  const out = el('textarea', 'field');
+  out.readOnly = true;
+  out.hidden = true;
+  out.setAttribute('aria-label', 'Slip as text');
+  const copy = el('button', 'primary-button', 'Copy slip');
+  copy.onclick = async () => {
+    out.value = lines();
+    out.hidden = false;
+    try { await navigator.clipboard.writeText(out.value); copy.textContent = 'Copied'; } catch (e) { out.select(); }
+  };
+  const clear = el('button', 'secondary-button', 'Clear slip');
+  clear.onclick = () => { slip.clear(); render(true); };
+  return box(head('Slip', badge(legs.length + (legs.length === 1 ? ' leg' : ' legs'))),
+    ...legs.map(l => row(l.runner, dollars(l.shop || l.price))),
+    row('Combined price after commission', dollars(combined)), row('Combined EV', pct(p * combined - 1)),
+    note('The chance assumes the legs do not affect each other.'), stake, back, out, copy, clear,
+    el('div', 'tabs', ...d.operators.map(o => {
+      const b = o.url ? el('a', 'secondary-button small-button', o.name) : el('button', 'secondary-button small-button', o.name);
+      if (o.url) { b.href = o.url; b.target = '_blank'; b.rel = 'noopener noreferrer'; } else b.disabled = true;
+      return b;
+    })), note('Operator buttons go nowhere until their web addresses are added.'));
+}
+function searchBox() {
+  const text = field('Search meeting, runner, market or sport', 'search');
+  const found = el('div', '');
+  const go = el('button', 'secondary-button', 'Search');
+  go.onclick = async () => {
+    try {
+      const d = await load('/search?q=' + encodeURIComponent(text.value));
+      found.replaceChildren(...(d.results.length ? d.results.map(r => el('div', 'note-row',
+        el('strong', 'small', [SPORTS[r.sport] || r.sport, r.event, r.race_no ? 'R' + r.race_no : null, r.market].filter(Boolean).join(' \u2022 ')),
+        el('span', 'muted small', when(r.start_utc)),
+        el('span', 'small', r.runners.map(x => x.name + ' ' + dollars(x.price)).join(', ')))) : [note('Nothing found.')]));
+    } catch (e) { found.replaceChildren(note(e.message)); }
+  };
+  text.onkeydown = e => { if (e.key === 'Enter') go.click(); };
+  return box(text, go, found);
+}
+async function boardsScreen() {
+  const d = await api('/boards?horizon=' + view_.horizon);
+  const rows = d[view_.board].filter(r => !view_.sport || (r.sports || [r.sport]).includes(view_.sport));
+  const why = {singles: 'No open market in this window yet.', multis: 'No multi yet. It needs a pick that passed every gate, and one other sport.',
+    best: 'No open market in this window yet.'}[view_.board];
+  return [brand(), title('Boards'), note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
+    toggles(view_.horizon, [['today', 'Today'], ['48h', 'Next 48 hours'], ['week', 'Next week']], v => { view_.horizon = v; }),
+    el('div', 'rail', ...[{id: '', name: 'All', markets: null}, ...d.rail].map(x => {
+      const b = el('button', x.id === view_.sport ? 'primary-button small-button' : 'secondary-button small-button',
+        x.name + (x.temporary ? ' (TEMPORARY)' : '') + (x.markets === null ? '' : ' ' + x.markets));
+      b.onclick = () => { view_.sport = x.id; render(true); };
+      return b;
+    })),
+    toggles(view_.board, [['singles', 'Singles'], ['multis', 'Multis'], ['best', 'Best 20']], v => { view_.board = v; }),
+    ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(note(why))]),
+    slipBox(d), searchBox(), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
+}
+async function futuresScreen() {
+  const d = await api('/futures');
+  const [low, high] = d.stake_range;
+  const held = d.book.map(t => box(head(t.selection, badge(t.outcome || 'Open')), note((SPORTS[t.sport] || t.sport) + ' \u2022 ' + t.market_name),
+    row('Locked price', dollars(t.price_taken)), row('Price now', t.price_now ? dollars(t.price_now) : dash),
+    row('Stake', t.stake + '% of the futures book'), row('CLV', t.clv === null ? dash : (t.clv > 0 ? '+' : '') + t.clv + '%')));
+  const offered = d.markets.map(m => {
+    const parts = [head(m.market_name), note((SPORTS[m.sport] || m.sport) + ' \u2022 ' + m.venue)];
+    parts.push(...m.runners.slice(0, 18).map(r => row(r.name, dollars(r.price))));
+    if (d.owner && m.runners.length) {
+      const said = el('p', 'muted small', '');
+      const which = el('select', 'field', ...m.runners.map(r => { const o = el('option', '', r.name + ' ' + dollars(r.price)); o.value = r.name; return o; }));
+      which.setAttribute('aria-label', 'Selection');
+      const stake = field('Stake ' + low + ' to ' + high + '%', 'number');
+      const add = el('button', 'secondary-button', 'Lock into the futures book');
+      add.onclick = () => act(said, add, () => send('/futures/add', {market_id: m.market_id, runner: which.value, stake: Number(stake.value)}));
+      parts.push(which, stake, add, said);
+    }
+    return box(...parts);
+  });
+  return [brand(), title('Futures book'), note('Long-range paper positions. Never shown on a daily board, and outside the 56-day window.'),
+    ...(held.length ? held : [box(note('Nothing held yet.'))]), head('Open futures markets'),
+    ...(offered.length ? offered : [box(note('None loaded yet.'))]), secondary('Back to Ledger', '#ledger')];
 }
 // The AI engine pages. The server holds the sheets; only the owner can change one.
 const sportName = code => ({...SPORTS, AFL: 'AFL', NRL: 'NRL', NBA: 'NBA', TENNIS: 'Tennis', CRICKET: 'One-day cricket', COMBAT: 'UFC and boxing', SHARED: 'Every sport'}[code] || code);
@@ -686,7 +844,9 @@ const screens = {
     const paper = r => !r.price_taken || !r.stake || !['CONFIRMED', 'SELF-CONFIRMED'].includes(r.confirm_status) ? dash : r.outcome === 'WIN' ? '+' + (r.stake * (r.price_taken - 1)).toFixed(2) + '%'
       : r.outcome === 'LOSS' ? '-' + r.stake.toFixed(2) + '%' : dash;
     const stateWord = r => !r.outcome ? 'No result' : r.outcome + ' ' + r.confirm_status;
-    const rows = d.rows.map(r => line([day(r.event_start_utc || r.entered_at_utc), raceName(r),
+    const book = d.rows.filter(r => r.market_type === 'FUTURES');
+    const daily = d.rows.filter(r => r.market_type !== 'FUTURES');
+    const rows = daily.map(r => line([day(r.event_start_utc || r.entered_at_utc), raceName(r),
       r.price_taken ? dollars(r.price_taken) : dash, r.closing_price ? dollars(r.closing_price) : r.price_taken ? 'Pending' : dash,
       clvCell(r.clv), stateWord(r), paper(r)], 'td'));
     const waiting = d.rows.filter(r => r.confirm_status !== 'CONFIRMED' &&
@@ -700,7 +860,7 @@ const screens = {
     const show = on => { sheet.classList.toggle('open', on); behind.classList.toggle('open', on); };
     open.onclick = () => show(true);
     close.onclick = behind.onclick = () => show(false);
-    const settled = d.rows.filter(r => (r.confirm_status === 'CONFIRMED' || r.confirm_status === 'SELF-CONFIRMED') && (r.outcome === 'WIN' || r.outcome === 'LOSS'));
+    const settled = daily.filter(r => (r.confirm_status === 'CONFIRMED' || r.confirm_status === 'SELF-CONFIRMED') && (r.outcome === 'WIN' || r.outcome === 'LOSS'));
     const rate = settled.length ? (100 * settled.filter(r => r.outcome === 'WIN').length / settled.length).toFixed(1) + '%' : dash;
     const measured = settled.filter(r => r.clv !== null);
     const average = measured.length ? signed(measured.reduce((t, r) => t + r.clv, 0) / measured.length) : dash;
@@ -717,9 +877,10 @@ const screens = {
         ...d.blockers.map(note), note('Races and futures. A self-confirm does not move the trial out of PENDING.')),
       box(head('Price model (AUD)'), strip(key('lock', 'Locked price', 'At issue'), key('card', 'Floor price', 'Minimum odds'),
         key('ledger', 'Paper stake', '% of bank'))),
-      box(head('Ledger record', badge(d.rows.length + (d.rows.length === 1 ? ' lock' : ' locks'))), rows.length ? null : note('No locked card yet.'),
+      box(head('Ledger record', badge(daily.length + (daily.length === 1 ? ' lock' : ' locks'))), rows.length ? null : note('No locked card yet.'),
         el('div', 'scroll', el('table', 'ledger-table', line(['Date', 'Card', 'Locked', 'Closing', 'CLV', 'Result', 'Paper P/L'], 'th'), ...rows)),
         rows.length ? null : clvBar(null), note('CLV is locked over closing price, less one. A full bar is 10%.')),
+      box(head('Futures book', badge(book.length + ' held')), note('Kept apart from the daily record, with its own CLV.'), secondary('Open futures book', '#futures')),
       box(head('Hash chain', badge(chainWords[d.chain.status], null, d.chain.status === 'BROKEN' ? 'loss' : '')),
         note(d.chain.tickets_checked + (d.chain.tickets_checked === 1 ? ' lock, ' : ' locks, ') + d.chain.results_checked + ' results checked.'),
         d.chain.failures.length ? note(d.chain.failures.join(', ')) : null),
@@ -843,6 +1004,8 @@ const screens = {
   async agents(name) {
     return name ? agentSheet(name) : agentList();
   },
+  async boards() { return boardsScreen(); },
+  async futures() { return futuresScreen(); },
   async offline() { return offlineScreen(); }
 };
 // Older links keep working.
@@ -913,7 +1076,7 @@ async function render(quiet) {
   const mine = ++latest;
   document.body.classList.toggle('simple', screen === 'profile' && stored('detail') !== '1');
   document.querySelectorAll('nav a').forEach(a =>
-    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile'}[screen] || screen)
+    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', boards: 'today', futures: 'ledger'}[screen] || screen)
       ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   const arg = decodeURIComponent(rest.join('/'));
   const draw = async memory => {
