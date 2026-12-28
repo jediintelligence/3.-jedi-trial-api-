@@ -848,7 +848,7 @@ const STAFF = [['Master J.E.D.I.', 'MJ', 'Head coach', 'Reviews settled results,
   ['The Fence', 'TF', 'Risk warden, rules not an AI', 'Caps, gates and paper stakes. Cannot be talked round.', 'FENCE',
     'Holds the floor. Depends on the price and the blended view; nothing locks unless it passes.'],
   ['Forge', 'FG', 'Evolution', 'Runs new ideas in the shadows and keeps score.', 'FORGE',
-    'Closes the loop. Depends on settled results and shadow reads; a clearly better change waits for your yes.']];
+    'Closes the loop. Depends on settled results and shadow reads; a clearly better change to a method or plug-in goes live by itself.']];
 const who = (name, initials) => el('div', 'who', el('span', 'initials', initials), el('strong', '', name));
 const PLUGINS = {get_live_odds: ['Odds', 'The latest stored price for each runner.'],
   get_runner_profile: ['Runner', 'Racecard rows: draw, weight, rider and form figures.'],
@@ -1143,7 +1143,7 @@ async function evolutionScreen() {
   const d = await api('/agents/data');
   const stages = [['Propose', 'A coach suggests a new method after reviewing misses.'], ['Shadow run', 'It predicts beside the champion but counts for nothing.'],
     ['Score', 'Both are measured on the same settled markets.'],
-    ['You approve', 'After 14 days and 100 races with a known winner, a clearly better one waits for your yes. Nothing goes live by itself.']];
+    ['Upgrade', 'After 14 days and 100 races with a known winner, a clearly better method or plug-in goes live by itself and is put back if it turns out worse. Weight changes wait for your yes.']];
   return [brand(), title('Evolution Lab'), jediMenu('evolution'), note('Nothing is promoted on a hunch. A challenger must prove it on settled results.'),
     box(...stages.map(stepRow)), scoreBox(await api('/scores')),
     box(head('Changes on trial'), ...(d.proposals.length ? d.proposals.map(changeRow) : [note('None yet.')]))];
@@ -1181,7 +1181,7 @@ const agentName = name => {
 };
 const noteRow = n => el('div', 'note-row', micro(sportName(n.sport) + (n.structural ? ' \u2022 STRUCTURAL' : '') + (n.provisional ? ' \u2022 PROVISIONAL' : '')), el('p', 'small', n.note), note('Card ' + n.ticket_id));
 const coachNotes = notes => box(head('Coach notes'), ...(notes.length ? notes.map(noteRow) : [note('No notes yet. The coach writes one for each wrong pick once results are in.')]));
-const changeRow = p => row(agentName(p.agent || '') + ' \u2022 ' + p.field.replace('_', ' '), {SHADOW: 'In shadow', WATCH: 'Being watched', PROMOTED: 'Promoted', REJECTED: 'Not better', CLOSED: 'Closed', DEMOTE_PENDING: 'Needs your call', 'PENDING MANUAL': 'Waiting for you', BINNED: 'Binned'}[p.status] || p.status);
+const changeRow = p => row(agentName(p.agent || '') + ' \u2022 ' + p.field.replace('_', ' '), {SHADOW: 'In shadow', WATCH: 'Being watched', PROMOTED: 'Promoted', REVERTED: 'Put back', REJECTED: 'Not better', CLOSED: 'Closed', DEMOTE_PENDING: 'Needs your call', 'PENDING MANUAL': 'Waiting for you', BINNED: 'Binned'}[p.status] || p.status);
 function engineBox(d) {
   const h = d.health, on = d.providers.filter(p => p.on).length;
   return box(head('AI engine', badge(on ? 'On' : 'Waiting for keys', null, on ? '' : 'off')),
@@ -1310,7 +1310,7 @@ async function agentSheet(name) {
     const chain = listed(s.chain, 'Provider order');
     const items = i => i.value.split(',').map(v => v.trim()).filter(Boolean);
     const propose = (field, value) => () => send(path, {action: 'propose', field, value: value()});
-    out.push(box(head('Edit'), note('A change runs in shadow first. A clearly better one then waits for your yes.'),
+    out.push(box(head('Edit'), note('A change runs in shadow first. A clearly better method or plug-in then goes live by itself.'),
       method, button('Trial this method', propose('guiding_method', () => method.value)),
       plugins, button('Trial these plugins', propose('plugins', () => items(plugins))),
       chain, button('Trial this order', propose('chain', () => items(chain))),

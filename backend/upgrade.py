@@ -1,5 +1,7 @@
-"""Propose, shadow, score. An agent can only ever propose, and nothing is promoted
-or demoted without the owner."""
+"""Propose, shadow, score. An agent can only ever propose. The owner chose
+automatic upgrades: a method or plug-in change that is clearly better on enough
+settled races is applied, then watched and put back if it turns out worse.
+Weights, and anything that cannot be scored, still wait for the owner."""
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -13,6 +15,7 @@ RUNNING = ("SHADOW", "WATCH")
 MANUAL = "PENDING MANUAL"
 # These give no probabilities a model can be scored on, and a weight changes none.
 UNSCORABLE = ("COACH", "SCRATCHINGS", "PRICE")
+AUTOMATIC = ("guiding_method", "plugins")
 
 
 def propose(conn, agent, field, value, reason, status=None):
@@ -91,9 +94,22 @@ def gain(pairs):
     return mean, mean - 1.96 * (spread / len(d)) ** 0.5
 
 
+def apply(conn, p, reverting=False):
+    """Put a change that has proved itself into force, and watch what it replaced."""
+    now = engine.now_utc()
+    before = sheets.current(conn, p["agent"]).get(p["field"])
+    text = (f"{'Put back' if reverting else 'Promoted'} automatically at {now}: "
+            f"{p['field']} ({p['reason']}); {record(conn, p['proposal_id'])}")
+    sheets.new_version(conn, p["agent"], p["field"], json.loads(p["value"]), text, now)
+    if not reverting and before:
+        conn.execute("INSERT INTO agent_proposal (proposal_id, agent, field, value, reason, status, made_at_utc) "
+                     "VALUES (?,?,?,?,?,'WATCH',?)", (uuid.uuid4().hex, p["agent"], p["field"],
+                                                      json.dumps(before), "Previous version, watched", now))
+    sheets.record_decision(conn, p["agent"], text, now)
+
+
 def score(now=None):
-    """Sort what has run long enough on enough races. Nothing goes live here: a
-    change that is clearly better waits for the owner."""
+    """Sort what has run long enough on enough races."""
     now = now or datetime.now(timezone.utc)
 
     def decide(conn):
@@ -109,8 +125,14 @@ def score(now=None):
                 mean, low = gain(pairs)
                 if p["status"] == "WATCH":  # the old version against the promoted one
                     status = "DEMOTE_PENDING" if low > 0 else "CLOSED"
+                    if low > 0 and p["field"] in AUTOMATIC:
+                        apply(conn, p, reverting=True)
+                        status = "REVERTED"
                 elif low > 0:
                     status = MANUAL
+                    if p["field"] in AUTOMATIC and p["agent"] not in UNSCORABLE:
+                        apply(conn, p)
+                        status = "PROMOTED"
                 elif mean <= 0:
                     status = "REJECTED"
                 else:

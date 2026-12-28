@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import db
-from backend import evidence, store, upgrade
+from backend import evidence, store, upgrade, sheets, upgrade
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 OPERATOR = db.operator_id(db.OPERATORS[0]["name"])
@@ -177,3 +177,14 @@ def test_ai_is_given_nothing_without_permission(monkeypatch):
     from backend import dispatch
     monkeypatch.delenv("AI_DATA_PERMITTED", raising=False)
     assert not dispatch.may_send()
+
+
+def test_a_clearly_better_method_goes_live_by_itself_and_a_weight_waits(monkeypatch):
+    db.init_db()
+    ids = store.run(lambda c: [upgrade.propose(c, "TB_STRUCTURE", "guiding_method", "Better method.", "test"),
+                               upgrade.propose(c, "HRN_FORM", "weight", 0.2, "test")])
+    store.run(lambda c: c.execute("UPDATE agent_proposal SET status = 'SHADOW' WHERE proposal_id = ?", (ids[1],)))
+    monkeypatch.setattr(upgrade, "paired", lambda c, i: [(0.5, 0.2)] * 100)
+    done = dict(upgrade.score(NOW + timedelta(days=400)))
+    assert done["TB_STRUCTURE"] == "PROMOTED" and done["HRN_FORM"] == "PENDING MANUAL"
+    assert store.run(lambda c: sheets.current(c, "TB_STRUCTURE"))["guiding_method"] == "Better method."
