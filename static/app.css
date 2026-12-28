@@ -581,3 +581,23 @@ nav .glyph{padding:3px 10px}
 .play-standby{font-size:9px;letter-spacing:.16em;color:#9a9ea8}
 .play-empty{color:#9a9ea8;font-size:13px}
 a.book{color:var(--gold-300);text-decoration:underline;text-underline-offset:3px;display:inline-block;padding:4px 0}
+/* Signature pieces. */
+.seal-row{display:flex;align-items:center;gap:14px}
+.seal{flex:none;width:104px;height:104px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;transform:rotate(-9deg);color:var(--gold-100);
+border:6px solid transparent;background:radial-gradient(circle at 32% 26%,#4a3f22,#1b170d 62%) padding-box,conic-gradient(from 315deg,#f7e7b4,#a87f2a 22%,#5c4413 50%,#a87f2a 76%,#f7e7b4) border-box;box-shadow:inset 0 0 0 2px #8a6a1f,inset 3px 3px 7px rgba(247,231,180,.28)}
+.seal span{font-size:8px;letter-spacing:.2em}
+.seal strong{font:400 22px/1 var(--display)}
+.ink{align-self:flex-start;border:2px double currentColor;border-radius:4px;padding:5px 12px;font:700 15px/1.2 var(--display);letter-spacing:.14em;transform:rotate(-4deg);color:var(--gold-300);position:relative;white-space:nowrap}
+.ink.fail,.ink.veto{color:var(--loss)}
+.ink.wait{color:var(--muted);border-style:dashed}
+.ink.small-ink{align-self:center;font-size:10px;padding:3px 7px;white-space:normal;text-align:center}
+.ink.veto::after{content:"";position:absolute;left:-8px;right:-8px;top:50%;height:3px;background:var(--loss);transform:rotate(-7deg)}
+.hairline{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;padding:14px 4px}
+.hairline::before{content:"";width:100%;height:1px;background:linear-gradient(90deg,transparent,var(--gold-300) 30%,var(--gold-500) 70%,transparent)}
+.hairline p{margin:0}
+.evidence summary{cursor:pointer;min-height:32px;display:flex;align-items:center;justify-content:flex-end}
+.ev-row{display:grid;grid-template-columns:74px 1fr 48px;align-items:center;gap:8px;font-size:12px;padding:3px 0}
+.ev-track{height:8px;border:1px solid var(--line);border-radius:2px;overflow:hidden}
+.ev-track i{display:block;height:100%;background:linear-gradient(90deg,#8a6a1f,#f3dfa2);transform-origin:left}
+@media (prefers-reduced-motion:no-preference){.hairline::before{animation:draw 1.2s ease-out both}.ink{animation:press .35s ease-out both}
+@keyframes draw{from{transform:scaleX(0)}}@keyframes press{from{opacity:0;transform:scale(1.5) rotate(-4deg)}}}

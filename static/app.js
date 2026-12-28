@@ -20,6 +20,8 @@ function glyph(name) {
   return svg;
 }
 const note = text => el('p', 'muted small', text);
+// Nothing here yet: one gold hairline draws itself, then one line of type.
+const empty = text => el('div', 'hairline', el('p', 'muted small', text));
 const none = 'Not recorded';
 const startAt = iso => iso ? new Date(iso).toLocaleString('en-AU', {timeZone: 'Australia/Perth', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}) + ' AWST' : none;
 const when = iso => iso ? new Date(iso).toLocaleString('en-AU', {timeZone: 'Australia/Perth'}) + ' AWST' : none;
@@ -481,6 +483,14 @@ const kindWords = r => [r.two_way ? 'TWO-WAY' : null, r.market_type === 'LINE' ?
 // The bookmakers' own front pages. The app earns nothing from these and passes nothing to them.
 const BOOK_SITES = {Sportsbet: 'https://www.sportsbet.com.au/', bet365: 'https://www.bet365.com.au/', TAB: 'https://www.tab.com.au/',
   TABtouch: 'https://www.tabtouch.com.au/', Ladbrokes: 'https://www.ladbrokes.com.au/', Neds: 'https://www.neds.com.au/'};
+// What a chance rests on, opened by tapping the figure.
+function evidenceBars(p, price, label) {
+  const bar = (name, v) => { const fill = el('i'); fill.style.transform = 'scaleX(' + Math.max(0, Math.min(1, v)) + ')';
+    return el('div', 'ev-row', el('span', '', name), el('span', 'ev-track', fill), el('span', 'num', (v * 100).toFixed(1) + '%')); };
+  return el('details', 'evidence', el('summary', 'muted small num', label),
+    price > 1 ? bar('Price says', 1 / price) : null, bar('App says', p),
+    note('The price figure still includes the market\u2019s margin. Neither has been tested against results.'));
+}
 function bookLink(name, cls, text) {
   if (!BOOK_SITES[name]) return el('span', cls, text || name);
   const a = el('a', cls, text || name);
@@ -540,7 +550,7 @@ function boardRow(r, n, commission) {
     el('div', 'head', el('span', 'mark', String(n)), el('span', 'price side', dollars(price))),
     ...legs.map(l => el('div', 'leg', el('strong', '', l.runner),
       el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, kindWords(l), startAt(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
-    el('div', 'head', value, el('span', 'muted small num', (p * 100).toFixed(1) + '% chance')),
+    el('div', 'head', value), evidenceBars(p, price, (p * 100).toFixed(1) + '% chance \u2022 see why'),
     shopBlock(r.shop, multi),
     el('div', 'tabs marks', r.stale ? badge('STALE', null, 'loss') : null, r.market_only ? badge('MARKET-ONLY', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing),
     shop, one && one.ticket_id ? secondary('Pick detail', '#pick/' + encodeURIComponent(one.ticket_id)) : null, r.actionable || held ? add : el('span', 'muted small', 'Can be acted on in the last 30 minutes.'), ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
@@ -653,7 +663,7 @@ async function boardsScreen() {
     })),
     toggles(view_.board, [['singles', 'Singles'], ['best', 'Best 20']], v => { view_.board = v; }),
     view_.sport ? note(SPORT_BASIS[view_.sport] || '') : null,
-    ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(note(why))]),
+    ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(empty(why))]),
     creditLine(d.shop_credit), bookBox(), slipBox(d), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
 }
 async function futuresScreen() {
@@ -742,7 +752,7 @@ async function multisScreen() {
     note('A multi\u2019s chance assumes its legs are independent. That has not been proven.'),
     repeatedLegs(d.multis),
     ...(d.multis.length ? d.multis.map((r, i) => boardRow(r, i + 1, d.commission))
-      : [box(note('No multi yet. It needs a pick that passed every gate, and one other sport.')), ...sampleMultis()]), creditLine(d.shop_credit), bookBox(), slipBox(d)];
+      : [box(empty('No multi yet. It needs a pick that passed every gate, and one other sport.')), ...sampleMultis()]), creditLine(d.shop_credit), bookBox(), slipBox(d)];
 }
 
 async function pickScreen(id) {
@@ -760,7 +770,7 @@ async function pickScreen(id) {
   const verdict = g.passed === null ? 'The rules have not been run for this one.'
     : c.gates_failed === '' && !c.veto_reason ? 'Passes the rules (' + gateCount(g) + ').' : 'Does not pass: ' + (c.veto_reason || c.gates_failed) + '.';
   return [brand(), title(c.selection), jediMenu('pick'), art(c.sport), note(raceName(c) + ' \u2022 ' + about(c)),
-    c.price_taken ? el('div', 'stamp', el('strong', '', 'LOCKED ON PAPER'), el('span', 'num', dollars(c.price_taken) + ' \u2022 ' + startAt(c.lock_time_utc))) : null,
+    c.price_taken ? el('div', 'seal-row', el('div', 'seal', el('span', '', 'LOCKED'), el('strong', 'num', dollars(c.price_taken)), el('span', '', 'ON PAPER')), note('Sealed ' + startAt(c.lock_time_utc) + '. It cannot be edited.')) : null,
     grid('', box(cell('Price', now ? dollars(now) : dash, c.price_taken ? 'Locked' : 'Latest')),
       box(cell('Market', share(now ? 1 / now : 0), 'Implied by price')),
       box(cell('Engine', marketOnly(c) ? dash : share(c.confidence), marketOnly(c) ? 'Market only' : 'Uncalibrated'))),
@@ -768,7 +778,7 @@ async function pickScreen(id) {
       ...(team ? [vote(team[2][0] + ' \u2022 Form AI', sport + '_FORM'), vote(team[3][0] + ' \u2022 Structure AI', sport + '_STRUCTURE')] : []),
       vote('The Auditor', 'SKEPTIC'), vote('Track Whisper', 'WEATHER'),
       note('No voice is shown as For or Against until it has really spoken on this pick. The rules answer in their place.')),
-    box(head('Master J.E.D.I. verdict'), el('p', 'small', verdict),
+    box(head('Master J.E.D.I. verdict'), g.passed === null ? null : el('div', 'ink ' + (c.veto_reason ? 'veto' : c.gates_failed === '' ? 'pass' : 'fail'), c.veto_reason ? 'VETOED' : c.gates_failed === '' ? 'PASSES ' + gateCount(g).split(', ')[0].toUpperCase() : 'DOES NOT PASS'), el('p', 'small', verdict),
       ...(why ? [...side('FOR', why.supporting), ...side('AGAINST', why.against), ...side('NOT KNOWN', why.missing), note('Put together by rules from stored figures. No AI wrote this.')] : []),
       note(c.price_taken ? 'Locked on paper at ' + dollars(c.price_taken) + ', ' + clock(c.lock_time_utc) + '. It cannot be edited.' : 'Not locked.')),
     shopBox(c, now), operatorBox(ops, now),
@@ -1063,7 +1073,7 @@ async function playroomScreen() {
     el('div', 'arena-title', el('span', '', 'GOLD COLOSSEUM \u00b7 SPARTAN HELMET'), el('strong', '', 'AI All Stars')));
   return [top, arena,
     d.throttled || !usable ? el('div', 'play-bar', el('strong', '', 'AGENTS THROTTLED'), el('span', '', 'rules only')) : null,
-    micro('Coach feed'), d.notes.length ? el('div', 'play-feed', ...d.notes.map(noteRow)) : el('div', 'play-note', 'No notes yet. The coach reports after settlement.'),
+    micro('Coach feed'), d.notes.length ? el('div', 'play-feed', ...d.notes.map(noteRow)) : empty('No notes yet. The coach reports after settlement.'),
     ...groups.flatMap(([id, sport, list]) => { const on = list.filter(a => !a.benched);
       return [headRow(id, sport), on.length ? el('div', 'play-grid board', ...on.map(a => drag(playCard(a, d, state(a)), a))) : el('div', 'play-empty', 'No agents on this sport.')]; }),
     headRow('', 'Bench'), benched.length ? el('div', 'play-bench', ...benched.map(a => drag(playCard(a, d, 'benched'), a)))
@@ -1492,9 +1502,9 @@ const screens = {
       box(head('Price model (AUD)'), strip(key('lock', 'Locked price', 'At issue'), key('card', 'Floor price', 'Minimum odds'),
         key('ledger', 'Paper stake', '% of bank'))),
       box(head('Waiting for a result', badge(daily.filter(r => !r.outcome && r.price_taken).length + ' PENDING')),
-        ...daily.filter(r => !r.outcome && r.price_taken).map(r => row(r.selection + ' \u2022 ' + raceName(r) + ' \u2022 ' + dollars(r.price_taken), badge(exchange(r), null, 'off')))),
+        ...daily.filter(r => !r.outcome && r.price_taken).map(r => row(r.selection + ' \u2022 ' + raceName(r) + ' \u2022 ' + dollars(r.price_taken), el('span', 'ink small-ink ' + ({WINNER: 'pass', LOSER: 'fail'}[seen_[r.ticket_id]] || 'wait'), exchange(r))))),
         note('An exchange result is not official. A lock stays unsettled until the official result is recorded.'),
-      box(head('Ledger record', badge(daily.length + (daily.length === 1 ? ' lock' : ' locks'))), rows.length ? null : note('No locked card yet.'),
+      box(head('Ledger record', badge(daily.length + (daily.length === 1 ? ' lock' : ' locks'))), rows.length ? null : empty('No locked card yet.'),
         el('div', 'scroll', el('table', 'ledger-table', line(COLUMNS, 'th'), ...rows)),
         rows.length ? null : clvBar(null), note('CLV is locked over closing price, less one. A full bar is 10%.')),
       box(head('Futures book', badge(book.length + ' held')), note('Kept apart from the daily record, with its own CLV.'), secondary('Open futures book', '#futures')),
