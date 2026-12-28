@@ -19,7 +19,7 @@ import android.webkit.WebViewClient;
 public class MainActivity extends Activity {
     private static final String HOST = "jedi-trial-api.onrender.com";
     private static final String HOME = "https://" + HOST + "/";
-    private static final int BUILD = 2;           // matches versionCode
+    private static final int BUILD = 3;           // matches versionCode
     private static final long STALE_MS = 60000;   // away this long: load the screens again
     private WebView view;
     private long leftAt;
@@ -32,6 +32,7 @@ public class MainActivity extends Activity {
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setTextZoom(100);  // the layout is designed at one text size
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         final SharedPreferences prefs = getSharedPreferences("jedi", MODE_PRIVATE);

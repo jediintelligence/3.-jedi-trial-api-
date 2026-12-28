@@ -239,3 +239,87 @@ body[data-screen=today] nav a:nth-of-type(2){left:20%}
 body[data-screen=today] nav a:nth-of-type(3){left:40%}
 body[data-screen=today] nav a:nth-of-type(4){left:60%}
 body[data-screen=today] nav a:nth-of-type(5){left:80%}
+
+/* ---- Fix order: tokens. These override everything above. ---- */
+:root{
+--nav-h:72px;
+--gold-gradient:linear-gradient(160deg,#5C4413 0%,#8A6A1F 38%,#C9A227 62%,#F3DFA2 88%,#A87F2A 100%);
+--text-gold:linear-gradient(160deg,#8A6A1F 0%,#C9A227 30%,#F3DFA2 72%,#A87F2A 100%);
+--card-fill:linear-gradient(180deg,#1A1A1B,#101011);
+--lift:inset 0 1px 0 rgba(243,223,162,.18),0 2px 6px rgba(0,0,0,.55),0 14px 34px rgba(0,0,0,.5);
+--edge:inset 0 1px 0 rgba(243,223,162,.55),inset 0 -1px 0 rgba(0,0,0,.55);
+--label:#9A9187;--value:#F2EDE4;--quiet:#6E6A64;--pass:#7E9A6B;--flag:#C9A227;--fail:#A85B4B;--loss:#A85B4B;
+}
+/* 1: nothing sits under the nav. */
+html{scroll-padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom))}
+.screen{padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 24px)}
+body[data-screen=today] .screen{padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 24px)}
+/* 7: the plate under the gradient, with a glow that drifts. */
+body{background:linear-gradient(180deg,rgba(5,5,5,.25),rgba(5,5,5,.55)),url(/plate.webp) center/cover fixed,var(--bg)}
+body::after{content:"";position:fixed;left:-20%;right:-20%;bottom:-10%;height:45%;z-index:-1;pointer-events:none;
+background:radial-gradient(50% 60% at 50% 100%,rgba(201,162,39,.20),transparent 70%)}
+.card{border:1px solid transparent;border-radius:16px;background:var(--card-fill) padding-box,var(--gold-gradient) border-box;box-shadow:var(--lift)}
+.inner-panel,.choice,.field,.falsifier{border-radius:10px}
+.primary-button{border-radius:10px;box-shadow:var(--edge);position:relative;overflow:hidden}
+.secondary-button{border-radius:10px;border:1px solid transparent;background:var(--card-fill) padding-box,var(--gold-gradient) border-box;color:var(--value)}
+.badge,.pill,.small-button,.head-slot{border-radius:10px}
+.hero{border-radius:16px}
+.ribbon{border-radius:0 0 4px 4px}
+.micro,.ledger-table th{font-size:10px;letter-spacing:.14em;color:var(--label);text-transform:uppercase}
+.price,.price.big{font-size:clamp(18px,7.8vw,28px);font-weight:600;font-variant-numeric:tabular-nums}
+h1,h2,.price,.verdict,.wordmark,.title{background:var(--text-gold);-webkit-background-clip:text;background-clip:text;color:transparent}
+h1,h2{width:fit-content;max-width:100%}
+h1.center,.mast~h1{margin-inline:auto}
+nav,body[data-screen=today] nav{-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);background:rgba(12,12,13,.82);border-top:1px solid rgba(243,223,162,.14)}
+nav a{color:var(--quiet);text-decoration:none;position:relative}
+nav a[aria-current]{color:var(--value)}
+nav a[aria-current] .glyph{stroke:#C9A227;background:rgba(201,162,39,.10);border-color:rgba(243,223,162,.14)}
+.badge.loss{color:var(--fail);border-color:var(--fail)}
+.state.pass{color:var(--pass)}.state.flag{color:var(--flag)}.state.fail{color:var(--fail)}.state.idle{color:var(--quiet)}
+.tickmark{display:inline-block}
+/* 3: headers. */
+.hero,.hero.edge,.hero.tall{height:208px}
+.hero img{object-fit:cover}
+/* 4: four-up figures become two pairs rather than collide. */
+.cell,.stat{min-width:0}
+.cell .price,.cell .price.big{font-size:clamp(15px,5.4vw,24px)}
+.cell .micro{white-space:normal;overflow-wrap:normal}
+.strip:has(>:nth-child(4)){flex-wrap:wrap;row-gap:12px}
+.strip:has(>:nth-child(4))>.cell{flex:1 1 50%}
+.strip:has(>:nth-child(4))>.cell:nth-child(3){border-left:0}
+.grid.four{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.grid.four>.card{padding:12px}
+.grid.four .price{font-size:24px}
+.grid.four .micro,.grid.four .small{font-size:10px}
+/* 5: the label gives way, the badge does not. */
+.gate-row>.grow{flex:1 1 0;min-width:0}
+.gate-row>.state{flex:0 0 auto;font-size:11px;white-space:nowrap}
+.gate-row .mark{flex:0 0 26px;border-radius:10px}
+.head{flex-wrap:wrap}
+/* 8: motion. Transform and opacity only; all of it stops for reduced motion. */
+.sweep{position:fixed;top:0;left:0;right:0;height:1px;background:var(--gold-gradient);z-index:30}
+.on.up::after,.on.down::after{content:"";position:absolute;inset:-4px -8px;border-radius:4px;opacity:0;background:rgba(201,162,39,.45)}
+.on.down::after{background:rgba(168,91,75,.55)}
+button.closing{position:relative;overflow:visible}
+button.closing::before{content:"";position:absolute;inset:-4px;border:2px solid #C9A227;border-radius:16px}
+@media (prefers-reduced-motion:no-preference){
+.rise{animation:rise .22s cubic-bezier(.2,.7,.2,1) backwards}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}}
+.sweep{animation:sweep .8s ease-out both}
+@keyframes sweep{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.on.up::after,.on.down::after{animation:flash .7s ease-out}
+@keyframes flash{20%{opacity:1}to{opacity:0}}
+.primary-button::after{content:"";position:absolute;top:0;bottom:0;left:0;width:45%;opacity:0;pointer-events:none;background:linear-gradient(100deg,transparent,rgba(255,245,210,.75),transparent)}
+.primary-button:active::after{animation:sheen .5s ease-out 1}
+@keyframes sheen{from{opacity:1;transform:translateX(-100%)}to{opacity:1;transform:translateX(230%)}}
+nav a[aria-current]::before{content:"";position:absolute;top:6px;width:56px;height:34px;border-radius:16px;background:radial-gradient(closest-side,rgba(243,223,162,.45),transparent);animation:glow 2.4s ease-in-out infinite;pointer-events:none}
+body[data-screen=today] nav a[aria-current]::before{display:none}
+@keyframes glow{0%,100%{opacity:.2}50%{opacity:1}}
+.hero img{animation:drift 20s ease-in-out infinite alternate}
+@keyframes drift{to{transform:scale(1.04)}}
+body::after{animation:wander 30s ease-in-out infinite alternate}
+@keyframes wander{from{transform:translateX(-8%);opacity:.6}to{transform:translateX(8%);opacity:1}}
+button.closing::before{animation:close .4s ease-out both}
+@keyframes close{from{transform:scale(1.25);opacity:0}to{transform:scale(1);opacity:1}}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

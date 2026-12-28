@@ -89,7 +89,14 @@ const SPORTS = {TB: 'Horse', HRN: 'Harness', GRY: 'Greyhound', BOX: 'Boxing'};
 const ART = {TB: ['/hero-horse.webp', 'A bay horse at a gallop'], GRY: ['/hero-greyhound.webp', 'A black greyhound at full stretch'],
   HRN: ['/hero-harness.webp', 'A pacer and driver at speed'], BOX: ['/hero-boxing.png', 'Two armoured boxers with gold gloves']};
 const HEADS = {TB: '/head-horse.webp', HRN: '/head-horse.webp', GRY: '/head-greyhound.webp'};
-const art = sport => ART[sport] ? image(...ART[sport]) : el('span', 'art-slot');
+// Where each header is cropped from, so the head stays in frame at 360 wide.
+const FOCUS = {TB: '50% 30%', HRN: '35% 35%', GRY: '50% 38%', BOX: '50% 26%'};
+const art = sport => {
+  if (!ART[sport]) return el('span', 'art-slot');
+  const node = image(...ART[sport]);
+  node.style.objectPosition = FOCUS[sport];
+  return node;
+};
 const SPORTS_LINE = 'HORSE \u2022 GREYHOUND \u2022 INTELLIGENCE';
 // Only Betfair is held. These three are what a best price needs.
 const BOOKS = [['tabtouch', 'TABtouch'], ['sportsbet', 'Sportsbet'], ['ladbrokes', 'Ladbrokes']];
@@ -144,7 +151,7 @@ let status = null;
 function paintLive(node) {
   const busy = Boolean(status && status.fetching);
   node.classList.toggle('on', busy);
-  node.lastChild.textContent = !status ? '' : status.fetching ? 'Updating prices'
+  node.lastChild.textContent = !status ? ''
     : status.last_fetch_utc ? 'Updated ' + new Date(status.last_fetch_utc).toLocaleTimeString('en-AU',
       {timeZone: 'Australia/Perth', hour: 'numeric', minute: '2-digit'}) : 'No fetch yet';
 }
@@ -267,8 +274,9 @@ function settleForm(r, who) {
   const said = el('p', 'muted small', '');
   const act = async (button, work) => {
     button.disabled = true;
+    button.classList.add('closing');
     try { await work(); if (window.caches) await caches.delete(DATA_CACHE); render(true); }
-    catch (e) { said.textContent = e.message; button.disabled = false; }
+    catch (e) { said.textContent = e.message; button.disabled = false; button.classList.remove('closing'); }
   };
   const parts = [];
   if (r.confirm_status === 'CONFIRMED') return note('Confirmed. No further action.');
@@ -335,6 +343,7 @@ function piece(src, x0, y0, width, height) {
   return node;
 }
 const money = v => v ? dollars(v) : dash;
+const tick = (node, key, value) => { node.dataset.tick = key; node.dataset.price = value || ''; };
 function todayArt(data) {
   const cards = data.cards.filter(ahead);
   const c = cards.find(x => x.selection_source === 'FUSION') || cards[0];
@@ -350,6 +359,7 @@ function todayArt(data) {
   const panels = piece('/d-panels.webp', 22, 1018, 1108, 402);
   panels.put(locked ? 'LOCKED PRICE (AUD)' : 'PRICE NOW (AUD)', 308, 1157, 22);
   const figure = panels.put(money(locked ? c.price_taken : c.price), 298, 1211, 66, 'gold');
+  tick(figure, 'top ' + c.ticket_id, locked ? c.price_taken : c.price);
   if (locked) figure.dataset.count = c.price_taken;
   panels.put(money(c.floor_price), 190, 1334, 40, 'gold');
   panels.put(c.confidence ? (c.confidence * 100).toFixed(1) + '%' : dash, 857, 1177, 56, 'gold');
@@ -368,7 +378,7 @@ function todayArt(data) {
     const t = piece(hound ? '/d-tile-hound.webp' : '/d-tile-horse.webp', 64, 1496, 500, 314);
     t.put((SPORTS[x.sport] || x.sport).toUpperCase() + (x.race_no ? ' \u2013 RACE #' + x.race_no : ''), 313, 1616, 30);
     t.put(x.price_taken ? 'LOCKED PRICE' : 'PRICE NOW', 196, 1676, 21);
-    t.put(money(x.price_taken || x.price), 200, 1714, 38, 'gold');
+    tick(t.put(money(x.price_taken || x.price), 200, 1714, 38, 'gold'), x.ticket_id, x.price_taken || x.price);
     t.put(money(x.floor_price), 427, 1714, 38, 'gold');
     t.tap(raceName(x), cardHash(x), 64, 1496, 500, 314);
     return t;
@@ -484,8 +494,10 @@ const screens = {
     const gateRow = (name, i) => {
       const state = g.state(name);
       const kind = state === 'FAIL' ? ' bad' : state === 'PASS' ? '' : ' none';
+      const tone = state === 'FAIL' ? 'fail' : state === 'PASS' ? 'pass' : state === 'NOT RUN' ? 'idle' : 'flag';
       return el('div', 'gate-row', el('span', 'gate-fill' + kind), el('span', 'mark', String(i + 1)),
-        el('div', 'grow', el('strong', '', GATE_LABELS[name] || name)), el('span', 'small', state));
+        el('div', 'grow', el('strong', '', GATE_LABELS[name] || name)),
+        el('span', 'small state ' + tone, state.startsWith('PASS') ? el('span', 'tickmark', '\u2713 ') : null, state));
     };
     return [brand(), title('EVIDENCE GATES'),
       note(c ? raceName(c) + ' \u2022 checked on ' + (premium() ? c.gates_pick || c.selection : 'PREMIUM only') : 'No race to show.'),
@@ -680,28 +692,56 @@ const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const move = (node, frames, duration, delay) =>
   node.animate(frames, {duration, delay: delay || 0, easing: 'ease-out', fill: 'backwards'});
 
-function countUp(node) {
-  const target = Number(node.dataset.count), start = performance.now();
+// Numbers count up with the ring or the lock.
+function countTo(node, target, ms, format) {
+  const start = performance.now();
   const step = now => {
-    const t = Math.min(1, Math.max(0, (now - start) / 300));
-    node.textContent = dollars(t < 1 ? target * (1 - (1 - t) ** 3) : target);
+    const t = Math.min(1, Math.max(0, (now - start) / ms));
+    node.textContent = format(t < 1 ? target * (1 - (1 - t) ** 3) : target);
     if (t < 1) requestAnimationFrame(step);
   };
-  node.textContent = dollars(0);
+  node.textContent = format(0);
   requestAnimationFrame(step);
 }
 
+// Once per mount: never on a refresh.
 function enter() {
   if (still()) return;
-  view.querySelectorAll('.enter').forEach((n, i) =>
-    move(n, [{opacity: 0, transform: 'translateY(8px)'}, {opacity: 1, transform: 'none'}], 200, i * 40));
-  view.querySelectorAll('.gate-fill').forEach((n, i) =>
-    move(n, [{transform: 'scaleX(0)'}, {transform: 'scaleX(1)'}], 240, i * 40));
+  [...view.querySelectorAll('.card, .piece, .gate-row')].slice(0, 8).forEach((n, i) => {
+    n.style.animationDelay = i * 40 + 'ms';
+    n.classList.add('rise');
+  });
+  view.querySelectorAll('.spark .trend').forEach(path => {
+    const wide = path.ownerSVGElement.clientWidth, length = path.getTotalLength() * wide / 300 + wide;
+    path.animate([{strokeDasharray: '0 ' + length}, {strokeDasharray: length + ' ' + length}], {duration: 600, easing: 'ease-out'});
+  });
+  view.querySelectorAll('.ring .fill, .arc circle').forEach(c =>
+    c.animate([{strokeDasharray: '0 100'}, {strokeDasharray: c.getAttribute('stroke-dasharray')}], {duration: 700, easing: 'ease-out'}));
+  view.querySelectorAll('.ring .price').forEach(n => {
+    const share = parseFloat(n.textContent);
+    if (share) countTo(n, share, 700, v => v.toFixed(1) + '%');
+  });
+  view.querySelectorAll('.tickmark').forEach((n, i) =>
+    n.animate([{opacity: 0, transform: 'scale(0)'}, {opacity: 1, transform: 'scale(1)'}],
+      {duration: 120, delay: i * 120, easing: 'ease-out', fill: 'backwards'}));
   if (view.querySelector('[data-locked]')) {
-    const glove = view.querySelector('.brand img');
-    if (glove) move(glove, [{transform: 'scale(0.9)'}, {transform: 'scale(1)'}], 180);
-    view.querySelectorAll('[data-count]').forEach(countUp);
+    view.querySelectorAll('[data-count]').forEach(n => countTo(n, Number(n.dataset.count), 300, dollars));
   }
+}
+
+// A price that moved slides in and flashes: gold for up, red for down.
+const lastPrice = new Map();
+function ticked() {
+  view.querySelectorAll('[data-tick]').forEach(n => {
+    const now = Number(n.dataset.price), before = lastPrice.get(n.dataset.tick);
+    lastPrice.set(n.dataset.tick, now);
+    if (!before || !now || before === now || still()) return;
+    n.animate([{transform: 'translateY(' + (now > before ? '40%' : '-40%') + ')'}, {transform: 'none'}],
+      {duration: 180, easing: 'ease-out', composite: 'add'});
+    n.classList.remove('up', 'down');
+    void n.offsetWidth;
+    n.classList.add(now > before ? 'up' : 'down');
+  });
 }
 
 let latest = 0;
@@ -728,6 +768,7 @@ async function render(quiet) {
     if (mine !== latest) return;
     document.body.dataset.screen = screen;
     view.replaceChildren(...content.filter(Boolean));
+    ticked();
     if (fresh) { scrollTo(0, 0); enter(); }
   };
   if (quiet === true) return show(await draw(false), false);
@@ -756,6 +797,19 @@ async function poll() {
     if (before && before !== status.last_fetch_utc && ['today', 'card', 'analytics', 'gates', 'ledger'].includes(screen) && !view.querySelector('details[open]')) render(true);  // never under an open form
   } catch (e) { /* the light keeps its last reading */ }
 }
+
+// Pull down at the top to fetch again: a gold line sweeps across.
+let pullFrom = null;
+addEventListener('touchstart', e => { pullFrom = scrollY === 0 ? e.touches[0].clientY : null; }, {passive: true});
+addEventListener('touchend', e => {
+  if (pullFrom !== null && e.changedTouches[0].clientY - pullFrom > 90) {
+    const line = el('div', 'sweep');
+    document.body.append(line);
+    setTimeout(() => line.remove(), 900);
+    render(true);
+  }
+  pullFrom = null;
+}, {passive: true});
 
 addEventListener('hashchange', () => render());
 addEventListener('online', () => render());
