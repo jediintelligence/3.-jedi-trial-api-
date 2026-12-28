@@ -16,6 +16,7 @@ import engine
 from backend import dispatch, pool, sheets, store
 
 HORIZON = timedelta(hours=2)  # only races near enough to lock are worth a call
+AI_MARKETS = 10               # the soonest this many get a model; the rest run on rules
 MARKET_SECONDS = 15           # a market slower than this is dropped, alone
 DEADLINE = 120                # seconds the agents get per fetch
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -57,9 +58,12 @@ class Cycle:
         horizon = (now + HORIZON).strftime(FORMAT)
         due = [m for m in sorted(markets, key=lambda m: m["event_start_utc"])
                if m["sport"] in sheets.SPORTS and self.cycle < m["event_start_utc"] <= horizon]
+        asked = {m["market_id"] for m in due[:AI_MARKETS]}
+
         def attempt(batch, seconds):
             return list(zip(batch, pool.run(
-                lambda m, gone: dispatch.run_market(m["market_id"], m["sport"], self.cycle, True, gone),
+                lambda m, gone: dispatch.run_market(m["market_id"], m["sport"], self.cycle,
+                                                m["market_id"] in asked, gone),
                 batch, deadline=seconds, per_item=MARKET_SECONDS)))
 
         again = []
@@ -105,7 +109,7 @@ class Cycle:
             return False
         try:
             signal = _within(MARKET_SECONDS, lambda gone: dispatch.run_skeptic(
-                market_id, self.cycle, self._time_left()))
+                market_id, self.cycle, self._time_left(), pick))
             if not signal:
                 return False
             self._use(market_id, signal)

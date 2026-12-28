@@ -2,19 +2,19 @@
   "name": "SKEPTIC",
   "scope": "SHARED",
   "model_role": "skeptic",
-  "exact_role": "Argue against the shortlisted pick.",
-  "guiding_method": "Start from the market and ask what the pick's supporters are missing.",
+  "exact_role": "Argue that the named pick loses.",
+  "guiding_method": "Argue the pick in 'pick' loses, from its recent runs, draw, days since its last run and conditions. You are shown no price. Veto it by listing its name in veto, or pass with an empty veto. One sentence in note. Leave probabilities empty.",
   "plugins": [
-    "get_live_odds",
-    "get_ledger_row",
-    "get_gate_results"
+    "get_runner_profile",
+    "get_similar_past_runs",
+    "get_weather_track"
   ],
   "output_schema": {
     "probabilities": "every listed runner to a win probability, 0 to 1",
     "veto": "list of runner names",
     "note": "one or two plain sentences"
   },
-  "failure_mode": "The market share stands as the case against.",
+  "failure_mode": "No veto.",
   "rules_path": "skeptic",
   "version": 1,
   "promotion_record": [],

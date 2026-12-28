@@ -33,6 +33,9 @@ def market(market_id="ai-1", sport="AFL"):
                      (f"t-{market_id}", market_id, OPERATOR))
         conn.execute("INSERT OR IGNORE INTO field_snapshot VALUES (?,?,2,?)",
                      (market_id, "2026-01-01T00:00:00Z", json.dumps({"1": "Home", "2": "Away"})))
+        for number, runner in ((1, "Home"), (2, "Away")):
+            conn.execute("INSERT OR IGNORE INTO runner (market_id, selection_id, saddlecloth, name, form, form_record) "
+                         "VALUES (?,?,?,?,'11','{}')", (market_id, number, number, runner))
         for runner, price in (("Home", 1.8), ("Away", 2.1)):
             conn.execute("INSERT OR IGNORE INTO quote_history (market_id, runner, price, fetched_at_utc) VALUES (?,?,?,?)", (market_id, runner, price, LATER))
     store.run(add)
@@ -95,9 +98,9 @@ def test_forced_429_advances_the_chain(monkeypatch):
     calls = fake(monkeypatch, fail={"gemini"})
     market()
     dispatch.run_market("ai-1", "AFL", "c1")
-    assert calls == ["gemini", "groq", "groq", "groq", "groq"]  # gemini rests after its refusal
+    assert calls == ["gemini", "groq", "groq"]  # gemini rests after its refusal; form and set-up only
     dispatch.run_market("ai-1", "AFL", "c1")  # inside the cache window: no call
-    assert len(calls) == 5
+    assert len(calls) == 3
 
 
 def test_all_refusing_falls_back_to_rules(monkeypatch):
@@ -223,3 +226,21 @@ def test_a_benched_agent_is_not_read_and_a_racing_ai_cannot_be_given_prices():
     assert "PRICE" in dispatch.run_market("ai-bench", "AFL", "c2", call=False)
     with pytest.raises(ValueError):
         store.run(lambda c: upgrade.propose(c, "TB_FORM", "plugins", ["get_live_odds"], "test"))
+
+
+def test_a_model_is_not_asked_when_there_is_nothing_to_read(monkeypatch):
+    keys(monkeypatch)
+    calls = fake(monkeypatch)
+    market()
+    store.run(lambda c: c.execute("DELETE FROM runner"))
+    dispatch.run_market("ai-1", "AFL", "c1")
+    assert calls == []
+
+
+def test_the_skeptic_is_told_the_pick_and_shown_no_price(monkeypatch):
+    keys(monkeypatch)
+    seen = []
+    monkeypatch.setattr(providers, "call", lambda p, m, s, u: seen.append(u) or (answer("SKEPTIC"), 10))
+    market()
+    dispatch.run_skeptic("ai-1", "c1", pick="Home")
+    assert '"pick": "Home"' in seen[0] and "price" not in seen[0] and "get_live_odds" not in seen[0]

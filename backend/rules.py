@@ -25,6 +25,11 @@ def _market(sheet, market_id):
     return _answer({r: round(p, 4) for r, p in book.items()}, note="Market share with the margin removed.")
 
 
+def _skeptic(sheet, market_id):
+    """Sees no price, so with no model it has no case to make."""
+    return _answer(note="No AI was asked, so there is no case against.")
+
+
 def _racecard(sheet, market_id, scorers):
     rows = _plugin(sheet, "get_runner_profile", market_id).get("runners", [])
     rows = [{**r, "form_record": _form(r["form_record"])} for r in rows]
@@ -90,7 +95,7 @@ def _drift(sheet, market_id):
             "shares": {r: [round(before[r], 4), round(now[r], 4)] for r in moved}}
 
 
-PATHS = {"structure": _structure, "form": _structure, "market": _market, "skeptic": _market, "drift": _drift,
+PATHS = {"structure": _structure, "form": _structure, "market": _market, "skeptic": _skeptic, "drift": _drift,
          "weather": _weather, "scratchings": _scratchings, "coach": _coach}
 
 

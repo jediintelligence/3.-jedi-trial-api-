@@ -260,6 +260,15 @@ def may_send():
     return os.getenv("AI_DATA_PERMITTED") == "1"
 
 
+def worth_asking(data):
+    """A model is asked only when the agent has something to read: form, a card,
+    a typed note or a real scratching. With nothing, it could only guess."""
+    if data.get("get_scratchings", {}).get("scratched"):
+        return True
+    # A price is not something to read: it is what these agents are meant to be apart from.
+    return any(v.get("available") for k, v in data.items() if k not in ("get_scratchings", "get_live_odds"))
+
+
 def run_market(market_id, sport, cycle, call=True, abandoned=None):
     """{agent: signal}. One call for the market's sport, weather and scratchings agents;
     PRICE is rules only. Sheets that may not see prices are sent none."""
@@ -272,8 +281,12 @@ def run_market(market_id, sport, cycle, call=True, abandoned=None):
     if call and runners and may_send():
         for name in called:  # one call each: no agent sees another's data or answer
             sheet = active[name]
-            user = json.dumps({"runners": sorted(runners), "data": gather([sheet], market_id)},
-                              default=str)[:12000]
+            if name == "WEATHER" and not signals[name]["body"]["probabilities"]:
+                continue  # calm, dry or unknown
+            data = gather([sheet], market_id)
+            if not worth_asking(data):
+                continue
+            user = json.dumps({"runners": sorted(runners), "data": data}, default=str)[:12000]
             answer, provider, call_id = ask(name, "sport", chain_for(sheet), system_prompt([sheet]), user,
                                             reads_parser([name], runners, user), market_id, cycle)
             if answer:
@@ -287,7 +300,7 @@ def run_market(market_id, sport, cycle, call=True, abandoned=None):
     return signals
 
 
-def run_skeptic(market_id, cycle, call=True):
+def run_skeptic(market_id, cycle, call=True, pick=None):
     """Only for a pick that passed every gate. Returns its signal, or None."""
     sheet = store.run(lambda c: sheets.current(c, "SKEPTIC"))
     if sheet.get("benched"):
@@ -296,9 +309,11 @@ def run_skeptic(market_id, cycle, call=True):
     runners = store.run(lambda c: live_runners(c, market_id))
     if signal and call and runners and may_send():
         data = gather([sheet], market_id)
-        user = json.dumps({"runners": sorted(runners), "data": data}, default=str)[:12000]
-        answer, provider, call_id = ask("SKEPTIC", "skeptic", chain_for(sheet), system_prompt([sheet]), user,
-                                        reads_parser(["SKEPTIC"], runners), market_id, cycle)
+        answer = None
+        if worth_asking(data):
+            user = json.dumps({"pick": pick, "runners": sorted(runners), "data": data}, default=str)[:12000]
+            answer, provider, call_id = ask("SKEPTIC", "skeptic", chain_for(sheet), system_prompt([sheet]), user,
+                                            reads_parser(["SKEPTIC"], runners), market_id, cycle)
         if answer:
             signal = _signal(sheet, answer["SKEPTIC"], provider, call_id)
             from backend import upgrade

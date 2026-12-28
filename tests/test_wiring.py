@@ -93,7 +93,7 @@ def test_the_sport_agents_are_not_shown_prices(monkeypatch):
     monkeypatch.setattr(providers, "call", lambda p, m, s, u: seen.append((s, u)) or inner(p, m, s, u))
     fetch()
     sport = [x for x in seen if "SKEPTIC" not in x[0]]
-    assert len(sport) == 4 and all(s.count("Agent ") == 1 for s, _ in sport)
+    assert len(sport) == 2 and all(s.count("Agent ") == 1 for s, _ in sport)
     assert all("get_live_odds" not in u for _, u in sport)
     # typed notes reach the scratchings agent only, never the racing specialists
     assert all("get_news_window" not in u for s, u in sport if "Agent TB_" in s)
