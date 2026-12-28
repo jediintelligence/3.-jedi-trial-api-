@@ -150,3 +150,30 @@ def test_reports_ask_the_database_the_same_few_times_however_many_races():
         race(f"2.{n}", start=30)
     record(Exchange())
     assert asked() <= few + 10 and asked() < 40
+
+
+def test_a_locked_race_is_asked_about_before_a_newer_one():
+    race("1.1", start=-300)
+    race("1.2", start=-60)
+    store.run(lambda c: c.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, "
+                                  "stake, price_taken, chain_seq) VALUES ('T','1.1','MATCH','betfair_au','Bravo',1.0,2.1,1)"))
+    assert store.run(lambda c: evidence.due(c, NOW)) == ["1.1", "1.2"]
+    record(Exchange())
+    held = store.run(evidence.scoreboard)
+    assert held["locks"] == {"T": "WINNER"} and held["record"]["net_units"] == 1.1
+    assert held["record"]["without_evidence"] == 1
+
+
+def test_a_dead_heat_splits_the_win():
+    loss, brier, top = evidence.score({"A": 0.6, "B": 0.4}, ["A", "B"])
+    assert top == 0.5 and round(brier, 3) == 0.02 and 0.7 < loss < 0.72
+
+
+def test_a_scratched_runner_leaves_the_field():
+    assert evidence.without({"A": 0.5, "B": 0.25, "C": 0.25}, {"A"}) == {"B": 0.5, "C": 0.5}
+
+
+def test_ai_is_given_nothing_without_permission(monkeypatch):
+    from backend import dispatch
+    monkeypatch.delenv("AI_DATA_PERMITTED", raising=False)
+    assert not dispatch.may_send()

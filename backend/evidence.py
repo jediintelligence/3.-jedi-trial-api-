@@ -62,28 +62,22 @@ def _names(conn, market_id):
     return load(conn, [market_id])[market_id]["names"]
 
 
+LOCKED = "EXISTS (SELECT 1 FROM trial_ticket t WHERE t.market_id = m.market_id AND t.chain_seq IS NOT NULL)"
+
+
 def due(conn, now):
-    """Priced markets that have started and have no result yet, newest first."""
+    """Priced markets that have started and have no result yet: locked ones first, then newest."""
     return [r[0] for r in conn.execute(
         "SELECT m.market_id FROM market m WHERE m.market_type = 'MATCH' AND m.event_start_utc < ? "
         "AND m.event_start_utc > ? "
         "AND EXISTS (SELECT 1 FROM quote_history q WHERE q.market_id = m.market_id) "
         "AND NOT EXISTS (SELECT 1 FROM race_result r WHERE r.market_id = m.market_id) "
-        "ORDER BY m.event_start_utc DESC LIMIT ?",
+        "ORDER BY CASE WHEN " + LOCKED + " THEN 0 ELSE 1 END, m.event_start_utc DESC LIMIT ?",
         (_stamp(now - RESULT_WAIT), _stamp(now - RESULT_KEPT), RESULT_BATCH)).fetchall()]
 
 
-def record_results(conn, client, now=None):
-    """One exchange request for who won, within its own small daily count. It is the
-    exchange's word, not an official result: locks are still settled by hand."""
-    now = now or datetime.now(timezone.utc)
-    day = now.astimezone(PERTH).strftime("%Y-%m-%d")
-    used = conn.execute("SELECT COUNT(*) FROM fetch_log WHERE day_awst = ? AND kind = 'results'", (day,)).fetchone()[0]
-    last = conn.execute("SELECT MAX(at_epoch) FROM fetch_log WHERE kind = 'results'").fetchone()[0]
-    ids = due(conn, now)
-    conn.commit()
-    if not ids or used >= RESULT_CALLS_A_DAY or (last and now.timestamp() - last < 4 * 3600):
-        return 0
+def _ask(conn, client, ids, now, day):
+    """One counted request. Returns the books and how many winners were stored."""
     with conn:
         conn.execute("INSERT INTO fetch_log (at_epoch, day_awst, kind) VALUES (?,?,'results')", (now.timestamp(), day))
     books = client.call("listMarketBook", {"marketIds": ids})
@@ -100,6 +94,28 @@ def record_results(conn, client, now=None):
                 conn.executemany("INSERT OR IGNORE INTO race_result (market_id, runner, status, recorded_at_utc) "
                                  "VALUES (?,?,?,?)", found)
                 written += 1
+    return books, written
+
+
+def record_results(conn, client, now=None):
+    """Ask the exchange who won, within its own small daily count. It is the
+    exchange's word, not an official result: locks are still settled by hand."""
+    now = now or datetime.now(timezone.utc)
+    day = now.astimezone(PERTH).strftime("%Y-%m-%d")
+    used = conn.execute("SELECT COUNT(*) FROM fetch_log WHERE day_awst = ? AND kind = 'results'", (day,)).fetchone()[0]
+    last = conn.execute("SELECT MAX(at_epoch) FROM fetch_log WHERE kind = 'results'").fetchone()[0]
+    ids = due(conn, now)
+    conn.commit()
+    if not ids or used >= RESULT_CALLS_A_DAY or (last and now.timestamp() - last < 4 * 3600):
+        return 0
+    books, written = _ask(conn, client, ids, now, day)
+    # Asked for open and closed markets together, Betfair answers with the open ones
+    # only. Ask once more without them, still inside the day's count.
+    unfinished = {b["marketId"] for b in books if b.get("status") != "CLOSED"}
+    rest = [i for i in ids if i not in unfinished]
+    if unfinished and rest and not written and used + 1 < RESULT_CALLS_A_DAY:
+        books, written = _ask(conn, client, rest, now, day)
+        ids = rest
     print(f"[results] asked for {len(ids)} markets, {written} had a winner", flush=True)
     return written
 
@@ -220,16 +236,65 @@ def winner_of(conn, market_id):
 
 
 def resulted(conn):
-    """[(market, sport, start, winner or None)] for every market with a result."""
-    winners, races = {}, {}
+    """[(market, sport, start, winners, removed)] for every market with a result."""
+    races = {}
     for market_id, sport, start, runner, status in conn.execute(
             "SELECT m.market_id, m.sport, m.event_start_utc, r.runner, r.status FROM market m "
             "JOIN race_result r ON r.market_id = m.market_id").fetchall():
-        races[market_id] = (sport, start)
+        race = races.setdefault(market_id, (sport, start, [], set()))
         if status == "WINNER":
-            winners.setdefault(market_id, []).append(runner)
-    return [(i, sport, start, winners[i][0] if len(winners.get(i, [])) == 1 else None)  # dead heats left out
-            for i, (sport, start) in races.items()]
+            race[2].append(runner)
+        elif status == "REMOVED":
+            race[3].add(runner)
+    return [(i, *race) for i, race in races.items()]
+
+
+def without(probabilities, removed):
+    """The same read with scratched runners taken out and the rest rescaled."""
+    left = {r: p for r, p in probabilities.items() if r not in removed}
+    total = sum(left.values())
+    return {r: p / total for r, p in left.items()} if total else {}
+
+
+def score(probabilities, winners):
+    """(log loss, Brier, share of the top pick). A dead heat splits the win evenly."""
+    share = {r: 1 / len(winners) for r in winners}
+    top = max(probabilities, key=probabilities.get)
+    return (sum(-math.log(max(probabilities.get(r, 0.0), 1e-6)) * share[r] for r in winners),
+            sum((p - share.get(r, 0)) ** 2 for r, p in probabilities.items()),
+            share.get(top, 0))
+
+
+def record(conn):
+    """The paper locks against the exchange's results, one unit each, before commission."""
+    rows = store.rows(conn, "SELECT t.ticket_id, t.market_id, t.selection, t.price_taken, m.event_start_utc, "
+                            "(SELECT COUNT(*) FROM lock_evidence e WHERE e.ticket_id = t.ticket_id) AS saved "
+                            "FROM trial_ticket t JOIN market m ON m.market_id = t.market_id "
+                            "WHERE t.chain_seq IS NOT NULL ORDER BY m.event_start_utc, t.ticket_id")
+    races = {r[0]: r for r in resulted(conn)}
+    states, net, run, worst, count = {}, 0.0, 0, 0, {"WINNER": 0, "DEAD HEAT": 0, "LOSER": 0, "REMOVED": 0}
+    for row in rows:
+        race = races.get(row["market_id"])
+        if not race:
+            continue
+        winners, removed = race[3], race[4]
+        if row["selection"] in removed:
+            state = "REMOVED"
+        elif row["selection"] in winners:
+            state = "WINNER" if len(winners) == 1 else "DEAD HEAT"
+        else:
+            state = "LOSER"
+        states[row["ticket_id"]] = state
+        count[state] += 1
+        if state == "LOSER":
+            net, run = net - 1, run + 1
+            worst = max(worst, run)
+        elif state != "REMOVED":
+            net, run = net + (row["price_taken"] or 0) / len(winners) - 1, 0
+    return states, {"locks": len(rows), "resulted": len(states), "won": count["WINNER"],
+                    "dead_heats": count["DEAD HEAT"], "lost": count["LOSER"], "void": count["REMOVED"],
+                    "waiting": len(rows) - len(states), "net_units": round(net, 2), "worst_run": worst,
+                    "without_evidence": sum(not row["saved"] for row in rows)}
 
 
 def scoreboard(conn):
@@ -237,17 +302,16 @@ def scoreboard(conn):
     races = resulted(conn)
     every, shared, sports = [], {key: [] for key, _ in TRACKS}, {}
     held = load(conn, [r[0] for r in races])
-    for market_id, sport, start, winner in races:
-        found = tracks_from(held[market_id], start) if winner else {}
-        if not found or winner not in found["market"]:
+    for market_id, sport, start, winners, removed in races:
+        found = {k: without(p, removed) for k, p in tracks_from(held[market_id], start).items()} if winners else {}
+        if not found or not all(w in found["market"] for w in winners):
             continue
-        score = {key: (-math.log(max(p.get(winner, 0.0), 1e-6)), brier(p, winner),
-                       max(p, key=p.get) == winner) for key, p in found.items()}
-        every.append(score["market"])
-        sports.setdefault(sport, []).append(score["market"])
-        if "sport" in score:
-            for key in score:
-                shared[key].append(score[key])
+        scores = {key: score(p, winners) for key, p in found.items() if p}
+        every.append(scores["market"])
+        sports.setdefault(sport, []).append(scores["market"])
+        if "sport" in scores:
+            for key in scores:
+                shared[key].append(scores[key])
 
     def row(name, scores):
         n = len(scores)
@@ -256,12 +320,11 @@ def scoreboard(conn):
                 "log_loss": round(sum(s[0] for s in scores) / n, 3) if n else None,
                 "brier": round(sum(s[1] for s in scores) / n, 3) if n else None}
 
-    locks = store.rows(conn, "SELECT t.ticket_id, r.status FROM trial_ticket t JOIN race_result r "
-                             "ON r.market_id = t.market_id AND r.runner = t.selection WHERE t.chain_seq IS NOT NULL")
+    states, held_record = record(conn)
     return {"recorded": len(races), "all_races": row("Market only, every race", every),
             "same_races": [row(name, shared[key]) for key, name in TRACKS if shared[key]],
             "by_sport": [row(sport, scores) for sport, scores in sorted(sports.items())],
-            "locks": {x["ticket_id"]: x["status"] for x in locks}}
+            "locks": states, "record": held_record}
 
 
 def verdict(conn, ticket_id):

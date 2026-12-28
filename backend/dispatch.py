@@ -6,6 +6,7 @@ every provider dead. Reads here are advice: they never change a locked pick.
 import json
 import re
 import threading
+import os
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -253,6 +254,12 @@ def _rules(sheet, market_id):
         return None
 
 
+def may_send():
+    """Runner names and racecards go to outside AI only once the data owner's terms
+    are confirmed to allow it. The owner switches this on with AI_DATA_PERMITTED=1."""
+    return os.getenv("AI_DATA_PERMITTED") == "1"
+
+
 def run_market(market_id, sport, cycle, call=True, abandoned=None):
     """{agent: signal}. One call for the market's sport, weather and scratchings agents;
     PRICE is rules only. Sheets that may not see prices are sent none."""
@@ -262,7 +269,7 @@ def run_market(market_id, sport, cycle, call=True, abandoned=None):
                                  if not active[n].get("benched")) if s}
     called = [n for n in names if n in signals]
     runners = store.run(lambda c: live_runners(c, market_id))
-    if call and runners:
+    if call and runners and may_send():
         for name in called:  # one call each: no agent sees another's data or answer
             sheet = active[name]
             user = json.dumps({"runners": sorted(runners), "data": gather([sheet], market_id)},
@@ -287,7 +294,7 @@ def run_skeptic(market_id, cycle, call=True):
         return None
     signal = _rules(sheet, market_id)
     runners = store.run(lambda c: live_runners(c, market_id))
-    if signal and call and runners:
+    if signal and call and runners and may_send():
         data = gather([sheet], market_id)
         user = json.dumps({"runners": sorted(runners), "data": data}, default=str)[:12000]
         answer, provider, call_id = ask("SKEPTIC", "skeptic", chain_for(sheet), system_prompt([sheet]), user,

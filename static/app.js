@@ -641,6 +641,7 @@ async function boardsScreen() {
       return b;
     })),
     toggles(view_.board, [['singles', 'Singles'], ['best', 'Best 20']], v => { view_.board = v; }),
+    view_.sport ? note(SPORT_BASIS[view_.sport] || '') : null,
     ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(note(why))]),
     creditLine(d.shop_credit), slipBox(d), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
 }
@@ -671,7 +672,7 @@ async function futuresScreen() {
 }
 // The engine screens, in the order of the design preview. Names and wording come from it.
 const jediMenu = here => el('div', 'rail', ...[['boards', 'Boards'], ['multis', 'Multis'], ['jedi', 'Master J.E.D.I.'], ['staff', 'Coaching Staff'],
-  ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['ledger', 'Ledger'], ['foundations', 'Foundations'], ['playroom', 'Playroom'], ['reports', 'Reports']]
+  ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['ledger', 'Ledger'], ['foundations', 'Foundations'], ['playroom', 'Playroom'], ['reports', 'Reports'], ['help', 'Help']]
   .map(([id, text]) => link((id === here ? 'primary-button' : 'secondary-button') + ' small-button', '#' + id, text)));
 const standby = () => badge('STANDBY \u2022 awaiting activation', null, 'off');
 // STANDBY until the server has recorded a call for that agent.
@@ -684,6 +685,27 @@ const boardTime = rows => {
   return 'BOARD AS AT ' + (latest ? new Date(latest).toLocaleTimeString('en-AU', {timeZone: 'Australia/Perth', hourCycle: 'h23', hour: '2-digit', minute: '2-digit'}) : dash);
 };
 const HORIZONS_SHOWN = [['today', 'TODAY'], ['48h', '48 HOURS'], ['week', 'WEEK']];
+// What each sport's picks rest on today.
+const SPORT_BASIS = {TB: 'Price plus a simple form rule when a racecard arrives. Not yet proven.', HRN: 'Price plus a simple form rule when a racecard arrives. Not yet proven.',
+  GRY: 'No greyhound form source. Picks follow the market favourite.', AFL: 'Price only. No team data is loaded.', NRL: 'Price only. No team data is loaded.',
+  NBA: 'Price only. No team data is loaded.', TENNIS: 'Price only. No player data is loaded.', CRICKET: 'Price only. No team data is loaded.',
+  COMBAT: 'Price only. No fighter data is loaded.'};
+const HELP = [['What this app is', 'A paper journal for sports picks. It never places a bet or holds money.'],
+  ['Boards', 'The picks for the next 24 hours, 48 hours or week. Singles is one runner. Best 20 mixes singles and multis.'],
+  ['Multis', 'Two picks together. The chance assumes they do not affect each other, which has not been proven.'],
+  ['Chance', 'The app\u2019s estimate, mostly taken from the betting market. It has not been tested against results.'],
+  ['EV', 'Above zero means the price looks better than the estimate says it should be. It is only as good as the estimate.'],
+  ['Highest price', 'The best price seen at the bookmakers listed. It can change before you bet.'],
+  ['Lock', 'Saves a paper pick and its price before the start, so it cannot be changed afterwards.'],
+  ['Stale', 'The price is too old to act on.'],
+  ['18+', 'For adults. Gambling Help: 1800 858 858.']];
+const CREDITS = [['Prices and results', 'Betfair Exchange, delayed prices.'], ['Bookmaker prices', 'PuntersEdge, when connected.'],
+  ['Weather', 'Open-Meteo.com, CC BY 4.0.']];
+async function helpScreen() {
+  return [brand(), title('Help'), jediMenu('help'), ...HELP.map(([name, text]) => box(head(name), note(text))),
+    box(head('What each sport rests on'), ...Object.entries(SPORT_BASIS).map(([id, text]) => el('div', 'note-row', el('strong', 'small', SPORTS[id] || id), el('span', 'muted small', text)))),
+    box(head('Data credits'), ...CREDITS.map(([name, text]) => el('div', 'note-row', el('strong', 'small', name), el('span', 'muted small', text))))];
+}
 const limitNote = d => d.price_limit ? note('At most ' + d.price_limit.markets + ' markets are priced a day (' + d.price_limit.pulls + ' pulls of up to ' + d.price_limit.cap + '). ' + d.price_limit.used + ' of ' + d.price_limit.pulls + ' used today.') : null;
 const windowNote = h => note({today: 'Races and matches in the next 24 hours.', '48h': '24 to 48 hours from now.', week: '2 to 7 days from now.'}[h]);
 
@@ -785,7 +807,7 @@ const STAFF = [['Master J.E.D.I.', 'MJ', 'Head coach', 'Reviews settled results,
     'Depends on settled results in the ledger. Hands each lesson to Forge to trial.'],
   ['The Book', 'TB', 'Price coach', 'Reports price drift between fetches.', 'PRICE',
     'Depends on two price fetches. Its drift goes into the blend, so a sport AI\u2019s view is checked against where the money moved.'],
-  ['The Auditor', 'TA', 'Skeptic', 'Argues against every shortlisted pick.', 'SKEPTIC',
+  ['The Auditor', 'TA', 'Skeptic', 'Checks each pick against the market. Not an independent opinion.', 'SKEPTIC',
     'Depends on The Fence: it only reads a pick that passed every gate, and can veto it.'],
   ['Scratch', 'SC', 'Scratchings', 'Vetoes only runners the data shows as withdrawn.', 'SCRATCHINGS',
     'Depends on the field read at each fetch. Its veto takes a withdrawn runner away from both sport AIs.'],
@@ -918,7 +940,7 @@ function toast(text) {
 }
 const sportWord = code => SPORTS[code] || code;
 async function reportsScreen() {
-  const d = await api('/reports');
+  const [d, scores] = await Promise.all([api('/reports'), api('/scores')]);
   const s = d.stopped, said = el('p', 'muted small', '');
   const part = (title_, empty, rows, after) => box(head(title_), ...(rows.length ? rows : [note(empty)]), after ? note(after) : null);
   const line = (a, b) => el('div', 'note-row', el('strong', 'small', a), el('span', 'muted small num', b));
@@ -932,6 +954,7 @@ async function reportsScreen() {
     a.click();
   };
   return [brand(), title('Reports'), jediMenu('reports'), note('What the stored records show. None of this changes a pick.'),
+    recordBox(scores.record),
     part('Why picks were stopped', 'Nothing checked in the last two days.',
       [...(s.checked ? [line(s.passed + ' of ' + s.checked + ' passed', 'last two days')] : []), ...s.counts.map(([k, n]) => row(k, String(n))),
         ...s.latest.map(x => line(x.race + ' \u2022 ' + x.runner, x.why))]),
@@ -1038,6 +1061,19 @@ function wilson(settled) {
   const mid = p + z * z / (2 * n), half = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n));
   return Math.round(100 * (mid - half) / d) + '\u2013' + Math.round(100 * (mid + half) / d) + '%';
 }
+// What the paper locks have done so far, said plainly, including when that is nothing.
+function recordBox(r) {
+  if (!r) return null;
+  const units = v => (v > 0 ? '+' : '') + v.toFixed(2) + ' units';
+  return box(head('Your paper record', badge('NOT PROVEN', null, 'off')),
+    row('Paper locks', String(r.locks)), row('With an exchange result', String(r.resulted)), row('Still waiting', String(r.waiting)),
+    ...(r.resulted ? [row('Won', String(r.won)), r.dead_heats ? row('Dead heats', String(r.dead_heats)) : null, row('Lost', String(r.lost)),
+      r.void ? row('Void (scratched)', String(r.void)) : null, row('One unit each, before commission', units(r.net_units)),
+      row('Longest losing run', String(r.worst_run))] : []),
+    note('No predictive advantage has been shown. These are exchange results, not official ones, and no money was bet.'),
+    r.without_evidence ? note('Locked before the full inputs were saved, so they cannot be rebuilt: ' + r.without_evidence + '.') : null);
+}
+
 // How each way of reading a race has done, against the winners the exchange reported.
 function scoreBox(s) {
   const lines = s.same_races.length ? s.same_races : s.all_races.races ? [s.all_races] : [];
@@ -1359,7 +1395,7 @@ const screens = {
   async ledger() {
     const [d, self, cards, who] = await Promise.all([api('/ledger'), api('/self-test'), api('/cards'), api('/me')]);
     const seen_ = (await api('/scores').catch(() => ({locks: {}}))).locks;
-    const exchange = r => ({WINNER: 'EXCHANGE: WON', LOSER: 'EXCHANGE: LOST'})[seen_[r.ticket_id]] || 'PENDING';
+    const exchange = r => ({WINNER: 'EXCHANGE: WON', LOSER: 'EXCHANGE: LOST', 'DEAD HEAT': 'EXCHANGE: DEAD HEAT', REMOVED: 'EXCHANGE: VOID'})[seen_[r.ticket_id]] || 'PENDING';
     const COLUMNS = ['Starts', 'Card', 'Locked', 'Closing', 'CLV SAMPLED', 'Result', 'Paper P/L'];
     const line = (cells, kind) => el('tr', '', ...cells.map((x, i) => { const c = el(kind, '', x); c.dataset.label = COLUMNS[i]; return c; }));
     const signed = v => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
@@ -1539,6 +1575,7 @@ const screens = {
   async sheet(id) { return sheetScreen(id); },
   async playroom() { return playroomScreen(); },
   async reports() { return reportsScreen(); },
+  async help() { return helpScreen(); },
   async evolution() { return evolutionScreen(); },
   async plugins() { return pluginsScreen(); },
   async foundations() { return foundationsScreen(); },
@@ -1613,7 +1650,7 @@ async function render(quiet) {
   const mine = ++latest;
   document.body.classList.toggle('simple', screen === 'profile' && stored('detail') !== '1');
   document.querySelectorAll('nav a').forEach(a =>
-    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', multis: 'boards', pick: 'boards', futures: 'boards', staff: 'jedi', teams: 'jedi', evolution: 'jedi', plugins: 'jedi', foundations: 'jedi', sheet: 'jedi', playroom: 'jedi', reports: 'jedi'}[screen] || screen)
+    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', multis: 'boards', pick: 'boards', futures: 'boards', staff: 'jedi', teams: 'jedi', evolution: 'jedi', plugins: 'jedi', foundations: 'jedi', sheet: 'jedi', playroom: 'jedi', reports: 'jedi', help: 'jedi'}[screen] || screen)
       ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   const arg = decodeURIComponent(rest.join('/'));
   const draw = async memory => {

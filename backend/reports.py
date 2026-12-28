@@ -68,22 +68,21 @@ def calibration(conn):
     bands, fields = {}, {}
     races = evidence.resulted(conn)
     held = evidence.load(conn, [r[0] for r in races])
-    for market_id, _, start, winner in races:
+    for market_id, _, start, winners, removed in races:
         prices = evidence._prices(held[market_id], start)
-        found = evidence.tracks_from(held[market_id], start)
-        if not winner or "market" not in found or winner not in found["market"]:
+        q = evidence.without(evidence.tracks_from(held[market_id], start).get("market", {}), removed)
+        if not winners or not q or not all(w in q for w in winners):
             continue
-        q = found["market"]
         for runner, p in q.items():
             band = next(i for i, (top, _) in enumerate(BANDS) if prices[runner][0] <= top)
             cell = bands.setdefault(band, [0, 0, 0.0])
             cell[0] += 1
-            cell[1] += runner == winner
+            cell[1] += (runner in winners) / len(winners)
             cell[2] += p
         size = "2 runners" if len(q) == 2 else "3 to 7" if len(q) < 8 else "8 to 11" if len(q) < 12 else "12 or more"
         cell = fields.setdefault(size, [0, 0])
         cell[0] += 1
-        cell[1] += max(q, key=q.get) == winner
+        cell[1] += evidence.score(q, winners)[2]
     return {"bands": [{"band": BANDS[i][1], "runners": n, "won": round(100 * w / n, 1),
                        "market_said": round(100 * s / n, 1)} for i, (n, w, s) in sorted(bands.items())],
             "fields": [{"size": k, "races": n, "favourite_won": round(100 * w / n, 1)}

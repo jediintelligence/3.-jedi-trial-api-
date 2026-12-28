@@ -10,6 +10,12 @@ os.environ["JEDI_PHASE4_DB"] = os.path.join(tempfile.mkdtemp(), "test.sqlite")
 
 
 @pytest.fixture(autouse=True)
+def ai_data_permitted(monkeypatch):
+    """The AI paths are tested as if permission were held; the default is off."""
+    monkeypatch.setenv("AI_DATA_PERMITTED", "1")
+
+
+@pytest.fixture(autouse=True)
 def no_live_weather(monkeypatch):
     """Tests never call the weather service."""
     import weather
