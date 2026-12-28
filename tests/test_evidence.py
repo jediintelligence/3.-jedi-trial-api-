@@ -121,3 +121,32 @@ def test_an_ai_figure_from_nowhere_is_dropped():
     parse = dispatch.reads_parser(["TB_FORM"], {"A", "B"}, "draw 3 weight 57")
     said = parse(json.dumps({"agents": {"TB_FORM": {"probabilities": {"A": .9, "B": .9}, "veto": [], "note": "won 12 of 14"}}}))
     assert said["TB_FORM"]["probabilities"] == {} and said["TB_FORM"]["note"].startswith("Note dropped")
+
+
+def test_reports_ask_the_database_the_same_few_times_however_many_races():
+    from backend import reports
+
+    class Counting:
+        def __init__(self, conn):
+            self.conn, self.asked = conn, 0
+
+        def execute(self, *args):
+            self.asked += 1
+            return self.conn.execute(*args)
+
+    def asked():
+        conn = db.connect()
+        counting = Counting(conn)
+        reports.build(counting, NOW)
+        evidence.scoreboard(counting)
+        conn.close()
+        return counting.asked
+
+    race("1.1")
+    record(Exchange())
+    few = asked()
+    for n in range(2, 30):
+        race(f"1.{n}")
+        race(f"2.{n}", start=30)
+    record(Exchange())
+    assert asked() <= few + 10 and asked() < 40

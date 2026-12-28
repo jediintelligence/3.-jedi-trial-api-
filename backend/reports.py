@@ -66,12 +66,11 @@ def calibration(conn):
     """Against recorded winners: by price band, how often runners won and how often
     the market said they would; and the favourite by field size."""
     bands, fields = {}, {}
-    for market_id, start in conn.execute(
-            "SELECT DISTINCT m.market_id, m.event_start_utc FROM market m JOIN race_result r "
-            "ON r.market_id = m.market_id").fetchall():
-        winner = evidence.winner_of(conn, market_id)
-        prices = evidence._last_prices(conn, market_id, start)
-        found = evidence.tracks(conn, market_id, start)
+    races = evidence.resulted(conn)
+    held = evidence.load(conn, [r[0] for r in races])
+    for market_id, _, start, winner in races:
+        prices = evidence._prices(held[market_id], start)
+        found = evidence.tracks_from(held[market_id], start)
         if not winner or "market" not in found or winner not in found["market"]:
             continue
         q = found["market"]
@@ -94,10 +93,12 @@ def calibration(conn):
 def disagreements(conn, now):
     """Upcoming runners the sporting view likes much more than the market. Nothing locks."""
     out = []
-    for market_id, start, venue, race, name in conn.execute(
-            "SELECT market_id, event_start_utc, venue, race_no, market_name FROM market WHERE event_start_utc > ?",
-            (now.strftime(FORMAT),)).fetchall():
-        found = evidence.tracks(conn, market_id, start)
+    ahead = conn.execute(  # only a race an agent has read can have a sporting view
+        "SELECT market_id, event_start_utc, venue, race_no, market_name FROM market WHERE event_start_utc > ? "
+        "AND EXISTS (SELECT 1 FROM signal s WHERE s.market_id = market.market_id)", (now.strftime(FORMAT),)).fetchall()
+    held = evidence.load(conn, [r[0] for r in ahead])
+    for market_id, start, venue, race, name in ahead:
+        found = evidence.tracks_from(held[market_id], start)
         for runner, p in found.get("sport", {}).items():
             gap = p - found["market"].get(runner, 0)
             if gap >= APART:

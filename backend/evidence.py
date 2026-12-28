@@ -30,14 +30,36 @@ def keep_ids(conn, market_id, names):
                      [(market_id, int(i), name) for i, name in names.items()])
 
 
+def load(conn, market_ids):
+    """Everything stored about these markets, in five requests to the database."""
+    ids = list(dict.fromkeys(market_ids))
+    data = {i: {"quotes": [], "signals": [], "runners": [], "names": {}} for i in ids}
+    for start in range(0, len(ids), 500):
+        part = ids[start:start + 500]
+        marks = "(" + ",".join("?" * len(part)) + ")"
+        for market_id, runner, back, lay, at in conn.execute(
+                "SELECT market_id, runner, price, lay, fetched_at_utc FROM quote_history WHERE market_id IN "
+                + marks + " ORDER BY fetched_at_utc", part).fetchall():
+            data[market_id]["quotes"].append((runner, back, lay, at))
+        for market_id, feature, runner, value, at in conn.execute(
+                "SELECT market_id, feature, runner, value, at_utc FROM signal WHERE market_id IN "
+                + marks + " ORDER BY at_utc", part).fetchall():
+            data[market_id]["signals"].append((feature, runner, value, at))
+        for market_id, selection_id, stored in conn.execute(
+                "SELECT market_id, selection_id, form_record FROM runner WHERE market_id IN " + marks, part).fetchall():
+            data[market_id]["runners"].append((selection_id, stored))
+        for market_id, selection_id, runner in conn.execute(
+                "SELECT market_id, selection_id, runner FROM runner_id WHERE market_id IN " + marks, part).fetchall():
+            data[market_id]["names"][selection_id] = runner
+        for market_id, stored in conn.execute(
+                "SELECT market_id, runners FROM field_snapshot WHERE market_id IN " + marks + " ORDER BY at_utc",
+                part).fetchall():
+            data[market_id]["names"].update({int(i): name for i, name in json.loads(stored).items()})
+    return data
+
+
 def _names(conn, market_id):
-    found = {r[0]: r[1] for r in conn.execute(
-        "SELECT selection_id, runner FROM runner_id WHERE market_id = ?", (market_id,)).fetchall()}
-    row = conn.execute("SELECT runners FROM field_snapshot WHERE market_id = ? ORDER BY at_utc DESC LIMIT 1",
-                       (market_id,)).fetchone()
-    if row:
-        found.update({int(i): name for i, name in json.loads(row[0]).items()})
-    return found
+    return load(conn, [market_id])[market_id]["names"]
 
 
 def due(conn, now):
@@ -88,26 +110,27 @@ def log_gates(conn, market_id, runner, failed, flags, stamp, conditions=None):
                                           json.dumps(conditions, default=str) if conditions else None))
 
 
-def _last_prices(conn, market_id, before):
+def _prices(held, before):
     """{runner: (back, lay)} from the last quote taken before the start."""
+    return {runner: (back, lay) for runner, back, lay, at in held["quotes"] if at < before}
+
+
+def _agents(held, before, kind):
+    """{agent: {runner: probability}} as last published before the start."""
     out = {}
-    for runner, back, lay in conn.execute(
-            "SELECT runner, price, lay FROM quote_history WHERE market_id = ? AND fetched_at_utc < ? "
-            "ORDER BY fetched_at_utc", (market_id, before)).fetchall():
-        out[runner] = (back, lay)
+    for feature, runner, value, at in held["signals"]:
+        agent, _, what = feature.partition(".")
+        if what == kind and at < before:
+            out.setdefault(agent, {})[runner] = value
     return out
+
+
+def _last_prices(conn, market_id, before):
+    return _prices(load(conn, [market_id])[market_id], before)
 
 
 def _reads(conn, market_id, before, kind):
-    """{agent: {runner: probability}} as last published before the start."""
-    out = {}
-    for feature, runner, value in conn.execute(
-            "SELECT feature, runner, value FROM signal WHERE market_id = ? AND at_utc < ? ORDER BY at_utc",
-            (market_id, before)).fetchall():
-        agent, _, what = feature.partition(".")
-        if what == kind:
-            out.setdefault(agent, {})[runner] = value
-    return out
+    return _agents(load(conn, [market_id])[market_id], before, kind)
 
 
 def capture(conn, now=None):
@@ -133,12 +156,11 @@ def capture(conn, now=None):
     return len(found)
 
 
-def trial_form(conn, market_id, names_priced):
+def trial_form(held, names_priced):
     """{track: {runner: p}} from the racecard's finishing places, two untested ways."""
-    ids = _names(conn, market_id)
+    ids = held["names"]
     runs = {}
-    for selection_id, stored in conn.execute(
-            "SELECT selection_id, form_record FROM runner WHERE market_id = ?", (market_id,)).fetchall():
+    for selection_id, stored in held["runners"]:
         record = json.loads(stored) if stored else None
         places = [r["place"] for r in record["runs"] if r["place"]] if record else []
         if ids.get(selection_id) in names_priced and places:
@@ -162,17 +184,17 @@ def trial_form(conn, market_id, names_priced):
     return out
 
 
-def tracks(conn, market_id, start):
+def tracks_from(held, start):
     """{track: {runner: probability}} for one race, from what was stored before it."""
-    prices = _last_prices(conn, market_id, start)
+    prices = _prices(held, start)
     if len(prices) < 2:
         return {}
     q, _ = fusion.devig({r: markets.mid(back, lay) for r, (back, lay) in prices.items()})
     if not q:
         return {}
-    out = {"market": q, **trial_form(conn, market_id, set(q))}
+    out = {"market": q, **trial_form(held, set(q))}
     for name, kind in (("sport", "win_prob"), ("ai", "ai_prob")):
-        read = _reads(conn, market_id, start, kind)
+        read = _agents(held, start, kind)
         read = {a: r for a, r in read.items() if a.endswith(("_FORM", "_STRUCTURE")) or a == "WEATHER"}
         full = fusion.normalised(read, q)
         if full:
@@ -180,6 +202,10 @@ def tracks(conn, market_id, start):
             if name == "sport":
                 out["blend"] = fusion.pool(full, q, fusion.BETA)
     return out
+
+
+def tracks(conn, market_id, start):
+    return tracks_from(load(conn, [market_id])[market_id], start)
 
 
 def brier(probabilities, winner):
@@ -193,14 +219,26 @@ def winner_of(conn, market_id):
     return found[0][0] if len(found) == 1 else None  # a dead heat is left out
 
 
+def resulted(conn):
+    """[(market, sport, start, winner or None)] for every market with a result."""
+    winners, races = {}, {}
+    for market_id, sport, start, runner, status in conn.execute(
+            "SELECT m.market_id, m.sport, m.event_start_utc, r.runner, r.status FROM market m "
+            "JOIN race_result r ON r.market_id = m.market_id").fetchall():
+        races[market_id] = (sport, start)
+        if status == "WINNER":
+            winners.setdefault(market_id, []).append(runner)
+    return [(i, sport, start, winners[i][0] if len(winners.get(i, [])) == 1 else None)  # dead heats left out
+            for i, (sport, start) in races.items()]
+
+
 def scoreboard(conn):
     """Each track on the races where the sporting read exists, and the market on all."""
-    races = conn.execute("SELECT DISTINCT m.market_id, m.sport, m.event_start_utc FROM market m "
-                         "JOIN race_result r ON r.market_id = m.market_id").fetchall()
+    races = resulted(conn)
     every, shared, sports = [], {key: [] for key, _ in TRACKS}, {}
-    for market_id, sport, start in races:
-        winner = winner_of(conn, market_id)
-        found = tracks(conn, market_id, start) if winner else {}
+    held = load(conn, [r[0] for r in races])
+    for market_id, sport, start, winner in races:
+        found = tracks_from(held[market_id], start) if winner else {}
         if not found or winner not in found["market"]:
             continue
         score = {key: (-math.log(max(p.get(winner, 0.0), 1e-6)), brier(p, winner),
@@ -235,13 +273,13 @@ def verdict(conn, ticket_id):
     t = found[0]
     start = t["event_start_utc"] or engine.now_utc()
     pick, market_id = t["selection"], t["market_id"]
-    board = tracks(conn, market_id, start)
-    q = board.get("market", {})
+    held = load(conn, [market_id])[market_id]
+    q = tracks_from(held, start).get("market", {})
     even = 1 / len(q) if q else None
     supporting, against, missing = [], [], []
     if pick in q:
         supporting.append(f"The market gives it {q[pick]:.0%}; an even field would be {even:.0%}.")
-    reads = _reads(conn, market_id, start, "win_prob")
+    reads = _agents(held, start, "win_prob")
     sporting = {a: r for a, r in reads.items() if a.endswith(("_FORM", "_STRUCTURE")) or a == "WEATHER"}
     for agent, read in sorted(sporting.items()):
         if pick in read and read:
@@ -255,7 +293,7 @@ def verdict(conn, ticket_id):
         against.append(f"Stopped by the {gate.replace('_', ' ')} check.")
     if not sporting:
         missing.append("No sporting read: this rests on price alone.")
-    if not _reads(conn, market_id, start, "ai_prob"):
+    if not _agents(held, start, "ai_prob"):
         missing.append("No AI has read this race.")
     missing.append("The rules have not been fitted or proven against results.")
     return {"supporting": supporting, "against": against, "missing": missing}
