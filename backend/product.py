@@ -43,6 +43,14 @@ def board():
 
     found = store.run(query)
     try:  # outside the database call: a slow price service must not hold a connection
+        waiting = store.run(lambda conn: boards.unpriced(
+            conn, horizon, now, {r["market_id"] for r in boards.entries(conn, horizon, now, COMMISSION)}))
+        book = shop_prices.favourites(waiting, horizon)
+        if book:
+            found.update(store.run(lambda conn: boards.build(conn, horizon, now, COMMISSION, book)))
+    except Exception as exc:
+        print(f"[shop] unpriced rows left as they are ({type(exc).__name__})", flush=True)
+    try:
         found["shop_credit"] = shop_prices.attach(found, horizon)
     except Exception as exc:
         found["shop_credit"] = None

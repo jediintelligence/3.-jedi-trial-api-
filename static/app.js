@@ -534,7 +534,7 @@ function boardRow(r, n, commission) {
   const losing = badge('NEGATIVE EV', null, 'loss');
   const show = () => {
     const typed = Number(shop.value);
-    const ev = typed > 1 ? p * typed - 1 : p * netPrice(price, commission) - 1;
+    const ev = typed > 1 ? p * typed - 1 : p * netPrice(price, legs.every(l => l.source === 'book') ? 0 : commission) - 1;
     value.textContent = 'EV ' + pct(ev) + (typed > 1 ? ' at your price' : '');
     losing.hidden = ev >= 0;
   };
@@ -552,8 +552,8 @@ function boardRow(r, n, commission) {
       el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, kindWords(l), startAt(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
     el('div', 'head', value), evidenceBars(p, price, (p * 100).toFixed(1) + '% chance \u2022 see why'),
     shopBlock(r.shop, multi),
-    el('div', 'tabs marks', r.stale ? badge('STALE', null, 'loss') : null, r.market_only ? badge('MARKET-ONLY', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing),
-    shop, one && one.ticket_id ? secondary('Pick detail', '#pick/' + encodeURIComponent(one.ticket_id)) : null, r.actionable || held ? add : el('span', 'muted small', 'Can be acted on in the last 30 minutes.'), ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
+    el('div', 'tabs marks', r.stale ? badge('STALE', null, 'loss') : null, r.market_only ? badge('MARKET-ONLY', null, 'off') : null, legs.some(l => l.source === 'book') ? badge('BOOKMAKER PRICE', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing),
+    shop, one && one.ticket_id ? secondary('Pick detail', '#pick/' + encodeURIComponent(one.ticket_id)) : null, r.actionable || held ? add : el('span', 'muted small', legs.some(l => l.source === 'book') ? 'No exchange price yet, so it cannot go on the slip.' : 'Can be acted on in the last 30 minutes.'), ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
 }
 function slipBox(d) {
   const legs = [...slip.values()];

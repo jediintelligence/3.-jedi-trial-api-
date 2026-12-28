@@ -175,6 +175,63 @@ def _show(quotes):
             "age_min": round(max(age for _, age in quotes.values()) / 60)}
 
 
+BOOK_RANGE = (0.90, 1.60)   # sum of 1/best price: outside this the book is not whole
+
+
+def _match_runners(row, events):
+    """{team: best price} for a match the exchange has not priced yet."""
+    best = {}
+    for event in events:
+        teams = (event.get("home_team"), event.get("away_team"))
+        if not all(t and _words(t) in _words(row["event"]) for t in teams):
+            continue
+        for name in [*teams, "Draw"]:
+            quotes = _match_quotes({"market": "Match Odds", "market_type": "MATCH", "runner": name,
+                                    "event": row["event"], "start_utc": row["start_utc"]}, [event])
+            if quotes:
+                best[name] = max(price for price, _ in quotes.values())
+    return best
+
+
+def _race_runners(row, cards):
+    """{runner: best price} for a race the exchange has not priced yet."""
+    found = re.match(r"^(.*?) R(\d+)$", row["event"] or "")
+    if not found or row["market_type"] != "WIN":
+        return {}
+    venue, number = _words(found.group(1)), int(found.group(2))
+    names = {}
+    for card in cards:
+        for race in card or []:
+            if (CATEGORY.get(race.get("category")) == row["sport"] and race.get("race_number") == number
+                    and venue in (_words(race.get("venue")), _words(race.get("venue_canonical")))
+                    and _near(race.get("start_time"), row["start_utc"], 20)):
+                for horse in race.get("runners") or []:
+                    if horse.get("name"):
+                        names.setdefault(_words(horse["name"]), horse["name"])
+    best = {}
+    for name in names.values():
+        quotes = _race_quotes({**row, "runner": name}, cards)
+        if quotes:
+            best[name] = max(price for price, _ in quotes.values())
+    return best
+
+
+def favourites(open_rows, horizon):
+    """{market_id: {runner: highest bookmaker price}} for rows with no exchange price.
+    Display only: never stored, never an input to the engine, a ticket or a result."""
+    if not key() or horizon not in ("today", "48h") or not open_rows or not _affordable():
+        return {}
+    cards, events = _fetch(horizon, open_rows)
+    out = {}
+    for row in open_rows:
+        prices = (_race_runners(row, cards) if row["sport"] in CATEGORY.values()
+                  else _match_runners(row, events.get(row["sport"], [])))
+        if len(prices) >= 2 and BOOK_RANGE[0] <= sum(1 / v for v in prices.values()) <= BOOK_RANGE[1]:
+            out[row["market_id"]] = prices
+    print(f"[shop] bookmaker prices found for {len(out)} of {len(open_rows)} unpriced markets", flush=True)
+    return out
+
+
 def attach(built, horizon):
     """Add `shop` to every priced single and multi on the board. Returns the credit
     line when any price is shown, else None."""

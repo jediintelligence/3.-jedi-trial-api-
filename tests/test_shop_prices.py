@@ -100,3 +100,19 @@ def test_48_hours_uses_best_price(feed):
     row = leg()
     shop.attach({"singles": [row], "multis": [], "best": []}, "48h")
     assert row["shop"] == {"books": [], "top": ["BetRight", 6.5], "age_min": 0}
+
+
+def test_unpriced_race_takes_bookmaker_prices(feed):
+    feed[0]["/v1/racing/next-to-go"] = [{**card(8, book("tab", 1.8)), "runners": [
+        {"name": "Fast One", "bookmakers": [book("tab", 1.8), book("neds", 1.9)]},
+        {"name": "Slow Two", "bookmakers": [book("tab", 2.0)]}]}]
+    waiting = {"market_id": "m1", "sport": "TB", "event": "Gosford R8", "market": "R8 1000m",
+               "market_type": "WIN", "start_utc": START}
+    assert shop.favourites([waiting], "today") == {"m1": {"Fast One": 1.9, "Slow Two": 2.0}}
+
+
+def test_half_a_field_is_not_a_book(feed):
+    feed[0]["/v1/racing/next-to-go"] = [card(8, book("tab", 8.0))]
+    waiting = {"market_id": "m1", "sport": "TB", "event": "Gosford R8", "market": "R8 1000m",
+               "market_type": "WIN", "start_utc": START}
+    assert shop.favourites([waiting], "today") == {}

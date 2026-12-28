@@ -108,6 +108,23 @@ def unpriced(conn, horizon, now, held):
     return out
 
 
+def from_bookmakers(open_rows, book, now):
+    """Rows priced by the bookmakers because the exchange has no price yet. Always
+    market-only, never actionable: there is no exchange price to log."""
+    out = []
+    for row in open_rows:
+        prices = book.get(row["market_id"])
+        if not prices:
+            continue
+        runner = min(prices, key=lambda r: (prices[r], r))
+        price = prices[runner]
+        p = (1 / price) / sum(1 / v for v in prices.values())
+        out.append({**row, "two_way": len(prices) == 2, "runner": runner, "p": p, "price": price,
+                    "ev": p * price - 1, "source": "book", "priced_utc": now.strftime(FORMAT),
+                    "stale": False, "actionable": False})
+    return out
+
+
 def _rotated(multis):
     """The best twenty, with no leg in more than LEG_REPEAT of them."""
     used, out = {}, []
@@ -172,13 +189,16 @@ def _best(pool):
     return [row for row in ranked if row in out]
 
 
-def build(conn, horizon, now, commission):
+def build(conn, horizon, now, commission, book=None):
     if horizon not in HORIZONS:
         raise ValueError("horizon must be today, 48h or week")
     every = entries(conn, horizon, now, commission)
     # Board one lists the catalogue: what starts soonest first, so it can be priced,
     # then the rest by chance, then what has no price yet.
-    listed = every + unpriced(conn, horizon, now, {r["market_id"] for r in every})
+    waiting = unpriced(conn, horizon, now, {r["market_id"] for r in every})
+    every = every + from_bookmakers(waiting, book or {}, now)
+    held = {r["market_id"] for r in every}
+    listed = every + [r for r in waiting if r["market_id"] not in held]
     singles = _capped(sorted(listed, key=lambda r: (not r["soon"], r["p"] is None, -(r["p"] or 0),
                                                    r["start_utc"] if r["p"] is None else "", r["market_id"])))
     multis = []
