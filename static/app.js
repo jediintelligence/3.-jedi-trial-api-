@@ -73,6 +73,7 @@ const EMPTY = {
   '/competitions': {competitions: [], owner: false},
   '/tracks': {unmatched: [], owner: false},
   '/operators': {operators: []},
+  '/reports': {stopped: {checked: 0, passed: 0, counts: [], latest: []}, spread: [], calibration: {bands: [], fields: []}, disagreements: [], replay: [], coverage: []},
   '/scores': {recorded: 0, all_races: {races: 0}, same_races: [], locks: {}},
   '/agents/data': {agents: [], providers: [], switched_off: [], notes: [], proposals: [], used_today: 0, cap: 0, owner: false, throttled: false},
   '/me': {}, '/version': {commit: '', mode: ''}
@@ -652,7 +653,7 @@ async function futuresScreen() {
 }
 // The engine screens, in the order of the design preview. Names and wording come from it.
 const jediMenu = here => el('div', 'rail', ...[['boards', 'Boards'], ['multis', 'Multis'], ['jedi', 'Master Jedi'], ['staff', 'Coaching Staff'],
-  ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['ledger', 'Ledger'], ['foundations', 'Foundations'], ['playroom', 'Playroom']]
+  ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['ledger', 'Ledger'], ['foundations', 'Foundations'], ['playroom', 'Playroom'], ['reports', 'Reports']]
   .map(([id, text]) => link((id === here ? 'primary-button' : 'secondary-button') + ' small-button', '#' + id, text)));
 const standby = () => badge('STANDBY \u2022 awaiting activation', null, 'off');
 // STANDBY until the server has recorded a call for that agent.
@@ -675,12 +676,20 @@ const SAMPLE_MULTIS = [['Double', 'Golden Harbour + Southern Comet', '$5.46', '2
 const sampleMultis = () => [note('Made-up names and prices, to show the layout. These are not picks.'),
   ...SAMPLE_MULTIS.map(([kind, legs, price, chance]) => box(el('div', 'head', el('strong', '', kind, el('span', 'tag', 'Sample')), el('span', 'price side', price)),
     el('p', 'small', legs), el('span', 'muted small num', chance + ' all legs')))];
+const repeatedLegs = multis => {
+  const seen_ = new Map();
+  multis.forEach(m => m.legs.forEach(l => seen_.set(l.runner, (seen_.get(l.runner) || 0) + 1)));
+  const again = [...seen_].filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1]);
+  return again.length ? box(head('Repeated legs'), ...again.map(([name, n]) => row(name, 'in ' + n + ' of ' + multis.length))) : null;
+};
 async function multisScreen() {
   if (view_.horizon === 'futures') view_.horizon = 'today';
   const d = await api('/boards?horizon=' + view_.horizon);
   return [brand(), title('Multis'), jediMenu('multis'), el('h2', '', boardTime(d.multis.flatMap(m => m.legs))),
     note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
     toggles(view_.horizon, HORIZONS_SHOWN, v => { view_.horizon = v; }), windowNote(view_.horizon),
+    note('A multi\u2019s chance assumes its legs are independent. That has not been proven.'),
+    repeatedLegs(d.multis),
     ...(d.multis.length ? d.multis.map((r, i) => boardRow(r, i + 1, d.commission))
       : [box(note('No multi yet. It needs a pick that passed every gate, and one other sport.')), ...sampleMultis()]), slipBox(d)];
 }
@@ -890,6 +899,61 @@ function toast(text) {
   document.body.append(t);
   setTimeout(() => t.remove(), 3500);
 }
+const sportWord = code => SPORTS[code] || code;
+async function reportsScreen() {
+  const d = await api('/reports');
+  const s = d.stopped, said = el('p', 'muted small', '');
+  const part = (title_, empty, rows, after) => box(head(title_), ...(rows.length ? rows : [note(empty)]), after ? note(after) : null);
+  const line = (a, b) => el('div', 'note-row', el('strong', 'small', a), el('span', 'muted small num', b));
+  const save = el('button', 'secondary-button', 'Download the record (CSV)');
+  save.onclick = async () => {
+    const res = await fetch('/export.csv', {headers: {Authorization: 'Bearer ' + token()}});
+    if (!res.ok) { said.textContent = 'Download failed.'; return; }
+    const a = el('a', '');
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = 'jedi-record.csv';
+    a.click();
+  };
+  return [brand(), title('Reports'), jediMenu('reports'), note('What the stored records show. None of this changes a pick.'),
+    part('Why picks were stopped', 'Nothing checked in the last two days.',
+      [...(s.checked ? [line(s.passed + ' of ' + s.checked + ' passed', 'last two days')] : []), ...s.counts.map(([k, n]) => row(k, String(n))),
+        ...s.latest.map(x => line(x.race + ' \u2022 ' + x.runner, x.why))]),
+    part('Price spread check', 'No prices stored yet.', d.spread.map(x => row(sportWord(x.sport) + ' \u2022 ' + x.lead, x.passed + ' of ' + x.of)),
+      'Multis need a model pick whose market passes this.'),
+    part('By price band', 'No winners recorded yet.', d.calibration.bands.map(x => line(x.band, x.runners + ' runners \u2022 won ' + x.won + '% \u2022 market said ' + x.market_said + '%'))),
+    part('Favourite by field size', 'No winners recorded yet.', d.calibration.fields.map(x => line(x.size, x.races + ' races \u2022 favourite won ' + x.favourite_won + '%'))),
+    part('Sporting view against the market', 'No runner stands well above the market now.',
+      d.disagreements.map(x => line(x.race + ' \u2022 ' + x.runner, 'sporting ' + x.sport + '% \u2022 market ' + x.market + '% \u2022 ' + startAt(x.start_utc))), 'A research list. Nothing here locks.'),
+    part('Locks rebuilt from saved evidence', 'Saved evidence starts with the next lock.',
+      d.replay.map(x => line(x.runner, 'locked ' + (x.locked === null ? dash : (100 * x.locked).toFixed(1) + '%') + ' \u2022 rebuilt ' + (x.rebuilt ? (100 * x.rebuilt).toFixed(1) + '%' : dash)))),
+    part('Form data that arrives', 'No racecards stored yet.', d.coverage.map(x => line(sportWord(x.sport) + ' \u2022 ' + x.runners + ' runners',
+      'form ' + x.form + '% \u2022 barrier ' + x.barrier + '% \u2022 weight ' + x.weight + '% \u2022 rider ' + x.rider + '%'))),
+    box(head('Backup'), save, said)];
+}
+
+// Drag a card by its handle: onto the bench to disable it, back onto the board to return it.
+function dragHandle(card, a) {
+  const handle = el('span', 'drag', '\u2261');
+  handle.setAttribute('aria-label', 'Drag ' + roleOf(a.name).name);
+  handle.onclick = e => e.preventDefault();
+  handle.onpointerdown = down => {
+    down.preventDefault();
+    handle.setPointerCapture(down.pointerId);
+    card.classList.add('lifted');
+    handle.onpointerup = async up => {
+      card.classList.remove('lifted');
+      const over = document.elementFromPoint(up.clientX, up.clientY);
+      const toBench = over && over.closest('.play-bench, .play-empty');
+      const toBoard = over && over.closest('.play-grid.board');
+      if (a.benched ? !toBoard : !toBench) return;
+      try { await send('/agents/data/' + a.name, {action: a.benched ? 'unbench' : 'bench'}); render(true); }
+      catch (err) { toast(err.message); }
+    };
+    handle.onpointercancel = () => card.classList.remove('lifted');
+  };
+  card.prepend(handle);
+  return card;
+}
 // The Playroom: board and bench. Everyone can look; only the owner can change.
 const STATES = [['healthy', 'Active, healthy'], ['throttled', 'Throttled at 80%'], ['breaker', 'Breaker open'], ['shadow', 'Shadow running'],
   ['manual', 'Pending manual'], ['benched', 'Disabled, on the bench'], ['promoted', 'Promoted today'], ['empty', 'No plugins']];
@@ -936,14 +1000,15 @@ async function playroomScreen() {
   const agents = d.agents.filter(a => roleOf(a.name)).map(a => ({...a, left}));
   const groups = [...TEAMS.map(t => [t[1], agents.filter(a => a.sport === t[0])]), ['Staff', agents.filter(a => a.sport === 'SHARED')]];
   const benched = agents.filter(a => a.benched);
+  const drag = (card, a) => d.owner ? dragHandle(card, a) : card;
   const sample = {version: 1, left: 12, plugins: ['get_runner_profile'], sample: 0, name: ''};
   return [brand(), title('The Playroom'), jediMenu('playroom'), el('div', 'play-band', el('span', '', 'BOARD AND BENCH'), el('span', '', d.owner ? 'OWNER' : 'READ ONLY')),
     d.throttled || !usable ? el('div', 'play-bar', 'AGENTS THROTTLED \u2022 rules only') : null,
     el('h3', '', 'COACH FEED'), d.notes.length ? el('div', 'play-feed', ...d.notes.map(noteRow)) : box(note('No notes yet. The coach reports after settlement.')),
     ...groups.flatMap(([sport, list]) => { const on = list.filter(a => !a.benched);
-      return [el('h3', '', sport.toUpperCase()), on.length ? el('div', 'play-grid', ...on.map(a => playCard(a, d, state(a)))) : note('No agents on this sport.')]; }),
-    el('h3', '', 'BENCH'), benched.length ? el('div', 'play-bench', ...benched.map(a => playCard(a, d, 'benched')))
-      : el('div', 'play-empty', el('span', '', 'BENCH EMPTY'), note('Open an agent\u2019s sheet to move it here.')),
+      return [el('h3', '', sport.toUpperCase()), on.length ? el('div', 'play-grid board', ...on.map(a => drag(playCard(a, d, state(a)), a))) : note('No agents on this sport.')]; }),
+    el('h3', '', 'BENCH'), benched.length ? el('div', 'play-bench', ...benched.map(a => drag(playCard(a, d, 'benched'), a)))
+      : el('div', 'play-empty', el('span', '', 'BENCH EMPTY'), note(d.owner ? 'Drag a card here by its handle.' : 'Only the owner can move agents.')),
     el('h3', '', 'CARD STATES \u2022 SAMPLE'), note('The eight ways a card can look. These are examples, not your agents.'),
     el('div', 'play-grid', ...STATES.map(([id, text]) => el('div', '', playCard(sample, d, id, {name: 'Sample'}), micro(text))))];
 }
@@ -1456,6 +1521,7 @@ const screens = {
   async teams() { return teamsScreen(); },
   async sheet(id) { return sheetScreen(id); },
   async playroom() { return playroomScreen(); },
+  async reports() { return reportsScreen(); },
   async evolution() { return evolutionScreen(); },
   async plugins() { return pluginsScreen(); },
   async foundations() { return foundationsScreen(); },
@@ -1530,7 +1596,7 @@ async function render(quiet) {
   const mine = ++latest;
   document.body.classList.toggle('simple', screen === 'profile' && stored('detail') !== '1');
   document.querySelectorAll('nav a').forEach(a =>
-    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', multis: 'boards', pick: 'boards', futures: 'boards', staff: 'jedi', teams: 'jedi', evolution: 'jedi', plugins: 'jedi', foundations: 'jedi', sheet: 'jedi', playroom: 'jedi'}[screen] || screen)
+    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', multis: 'boards', pick: 'boards', futures: 'boards', staff: 'jedi', teams: 'jedi', evolution: 'jedi', plugins: 'jedi', foundations: 'jedi', sheet: 'jedi', playroom: 'jedi', reports: 'jedi'}[screen] || screen)
       ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   const arg = decodeURIComponent(rest.join('/'));
   const draw = async memory => {
@@ -1556,7 +1622,7 @@ async function render(quiet) {
     const parts = content.filter(Boolean);
     const foot = n => n.classList && n.classList.contains('dock');
     document.getElementById('dock').replaceChildren(...parts.filter(foot));
-    view.replaceChildren(...parts.filter(n => !foot(n)));
+    view.replaceChildren(...parts.filter(n => !foot(n)), note('18+ only. Paper trial: no bets are placed. Gambling help 1800 858 858.'));
     view.classList.toggle('dimmed', parts.some(n => n.classList && n.classList.contains('auth')));
     ticked();
     if (fresh) { view.scrollTop = 0; enter(); }
@@ -1568,7 +1634,7 @@ async function render(quiet) {
   clearTimeout(waiting);
   show(first, true);
   // Then fetch again, and redraw only if something changed and nothing is being typed.
-  const words = view.textContent;
+  const words = el('div', '', ...first.filter(Boolean)).textContent;
   const next = await draw(false);
   const typing = view.querySelector('details[open], .sheet.open') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
   if (mine === latest && !typing && el('div', '', ...next.filter(Boolean)).textContent !== words) show(next, false);

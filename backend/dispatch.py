@@ -4,6 +4,7 @@ Every agent also has a rules path that needs no call, so the app works with
 every provider dead. Reads here are advice: they never change a locked pick.
 """
 import json
+import re
 import threading
 import time
 import uuid
@@ -162,8 +163,10 @@ def parse_json(text):
     return found if isinstance(found, dict) else None
 
 
-def reads_parser(names, runners):
-    """Accepts only listed agents, listed runners and probabilities from 0 to 1."""
+def reads_parser(names, runners, data=None):
+    """Accepts only listed agents, listed runners and probabilities from 0 to 1. A
+    spread that does not add to about one is dropped, and so is a note quoting a
+    figure that was not in what the agent was shown."""
     def parse(text):
         found = (parse_json(text) or {}).get("agents")
         if not isinstance(found, dict):
@@ -179,8 +182,12 @@ def reads_parser(names, runners):
             if any(r not in runners or isinstance(p, bool) or not isinstance(p, (int, float))
                    or not 0 <= p <= 1 for r, p in probs.items()):
                 return None
-            out[name] = {"probabilities": probs, "veto": [v for v in veto if v in runners],
-                         "note": str(one.get("note", ""))[:400]}
+            if probs and not 0.9 <= sum(probs.values()) <= 1.1:
+                probs = {}
+            note = str(one.get("note", ""))[:400]
+            if data is not None and any(n not in data for n in re.findall(r"\d+(?:\.\d+)?", note)):
+                note = "Note dropped: it quoted a figure that was not in the data."
+            out[name] = {"probabilities": probs, "veto": [v for v in veto if v in runners], "note": note}
         return out
     return parse
 
@@ -261,7 +268,7 @@ def run_market(market_id, sport, cycle, call=True, abandoned=None):
             user = json.dumps({"runners": sorted(runners), "data": gather([sheet], market_id)},
                               default=str)[:12000]
             answer, provider, call_id = ask(name, "sport", chain_for(sheet), system_prompt([sheet]), user,
-                                            reads_parser([name], runners), market_id, cycle)
+                                            reads_parser([name], runners, user), market_id, cycle)
             if answer:
                 # The rules keep the numbers. The model's view is stored beside them and scored.
                 signals[name]["body"] = {**signals[name]["body"], "ai": answer[name]["probabilities"],

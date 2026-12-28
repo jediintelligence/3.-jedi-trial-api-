@@ -8,7 +8,7 @@ from flask import Blueprint, Response, g, jsonify, request
 
 import engine
 
-from backend import ondemand
+from backend import ondemand, reports
 from backend import coach, dispatch, evidence, privacy, providers, sheets, store, telemetry, upgrade
 
 agents = Blueprint("agents", __name__)
@@ -40,6 +40,17 @@ def scores():
     def query(conn):
         return {**evidence.scoreboard(conn), "counter": ondemand.counter(conn, datetime.now(timezone.utc))}
     return jsonify(store.run(query))
+
+
+@agents.get("/reports")
+def report():
+    return jsonify(store.run(lambda c: reports.build(c, datetime.now(timezone.utc))))
+
+
+@agents.get("/export.csv")
+def export_record():
+    return Response(store.run(reports.export), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=jedi-record.csv"})
 
 
 @agents.get("/verdict/<ticket_id>")

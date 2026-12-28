@@ -102,3 +102,22 @@ def test_money_talk_is_cut_from_a_note_before_an_agent_reads_it():
     from backend.plugins import registry
     said = registry.MONEY.sub("[removed]", "Backed from $8 to 4.50, now favourite. Cast a shoe in barrier 3.")
     assert "8" not in said and "4.50" not in said and "favourite" not in said and "shoe in barrier 3" in said
+
+
+def test_reports_build_from_stored_records_and_export():
+    from backend import reports
+    race()
+    record(Exchange())
+    race("1.2", start=30)
+    store.run(lambda c: evidence.log_gates(c, "1.2", "Alpha", "band", "", stamp(0)))
+    got = store.run(lambda c: reports.build(c, NOW))
+    assert got["stopped"]["counts"] == [["band", 1]] and got["spread"] and got["calibration"]["fields"]
+    assert got["disagreements"][0]["runner"] == "Bravo"
+    assert "winner,1.1" in store.run(reports.export)
+
+
+def test_an_ai_figure_from_nowhere_is_dropped():
+    from backend import dispatch
+    parse = dispatch.reads_parser(["TB_FORM"], {"A", "B"}, "draw 3 weight 57")
+    said = parse(json.dumps({"agents": {"TB_FORM": {"probabilities": {"A": .9, "B": .9}, "veto": [], "note": "won 12 of 14"}}}))
+    assert said["TB_FORM"]["probabilities"] == {} and said["TB_FORM"]["note"].startswith("Note dropped")

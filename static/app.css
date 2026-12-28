@@ -529,3 +529,5 @@ body[data-screen=today] .tile2>img{height:26px}
 .ledger-table tr{padding:8px 0;border-bottom:1px solid var(--line)}
 .ledger-table td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;white-space:normal;text-align:right}
 .ledger-table td::before{content:attr(data-label);color:var(--faint);font-size:10px;letter-spacing:1.4px;text-transform:uppercase;text-align:left}}
+.drag{align-self:flex-end;margin:-6px -4px -10px;min-width:44px;min-height:32px;text-align:right;font-size:20px;color:var(--muted);touch-action:none;cursor:grab;user-select:none}
+.play-card.lifted{opacity:.5;border-style:dashed}

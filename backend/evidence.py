@@ -15,7 +15,9 @@ RESULT_CALLS_A_DAY, RESULT_BATCH = 3, 40
 RESULT_WAIT = timedelta(minutes=20)  # after the start, before asking who won
 RESULT_KEPT = timedelta(days=85)     # Betfair holds runner status for 90
 SETTLED = ("WINNER", "LOSER", "REMOVED", "PLACED")
-TRACKS = (("market", "Market only"), ("sport", "Sporting only"), ("blend", "Blend in use"), ("ai", "AI reads"))
+TRACKS = (("market", "Market only"), ("sport", "Sporting only"), ("blend", "Blend in use"), ("ai", "AI reads"),
+          ("recent", "Trial: recent runs count more"), ("shrunk", "Trial: short records pulled to average"))
+HALF_RUNS, PRIOR_RUNS, MIDFIELD = 2, 3, 5.5
 
 
 def _stamp(when):
@@ -131,6 +133,35 @@ def capture(conn, now=None):
     return len(found)
 
 
+def trial_form(conn, market_id, names_priced):
+    """{track: {runner: p}} from the racecard's finishing places, two untested ways."""
+    ids = _names(conn, market_id)
+    runs = {}
+    for selection_id, stored in conn.execute(
+            "SELECT selection_id, form_record FROM runner WHERE market_id = ?", (market_id,)).fetchall():
+        record = json.loads(stored) if stored else None
+        places = [r["place"] for r in record["runs"] if r["place"]] if record else []
+        if ids.get(selection_id) in names_priced and places:
+            runs[ids[selection_id]] = places
+    if len(runs) < len(names_priced) or not runs:
+        return {}
+    out = {}
+    for key in ("recent", "shrunk"):
+        score = {}
+        for runner, places in runs.items():
+            if key == "recent":  # newest last: each step back counts for less
+                weights = [0.5 ** (age / HALF_RUNS) for age in range(len(places) - 1, -1, -1)]
+                score[runner] = sum(w * p for w, p in zip(weights, places)) / sum(weights)
+            else:
+                score[runner] = (sum(places) + PRIOR_RUNS * MIDFIELD) / (len(places) + PRIOR_RUNS)
+        mean = sum(score.values()) / len(score)
+        sd = math.sqrt(sum((v - mean) ** 2 for v in score.values()) / len(score))
+        if sd:
+            raw = {r: math.exp(-0.25 * (v - mean) / sd) for r, v in score.items()}
+            out[key] = {r: v / sum(raw.values()) for r, v in raw.items()}
+    return out
+
+
 def tracks(conn, market_id, start):
     """{track: {runner: probability}} for one race, from what was stored before it."""
     prices = _last_prices(conn, market_id, start)
@@ -139,7 +170,7 @@ def tracks(conn, market_id, start):
     q, _ = fusion.devig({r: markets.mid(back, lay) for r, (back, lay) in prices.items()})
     if not q:
         return {}
-    out = {"market": q}
+    out = {"market": q, **trial_form(conn, market_id, set(q))}
     for name, kind in (("sport", "win_prob"), ("ai", "ai_prob")):
         read = _reads(conn, market_id, start, kind)
         read = {a: r for a, r in read.items() if a.endswith(("_FORM", "_STRUCTURE")) or a == "WEATHER"}
