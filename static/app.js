@@ -774,6 +774,7 @@ async function pickScreen(id) {
     grid('', box(cell('Price', now ? dollars(now) : dash, c.price_taken ? 'Locked' : 'Latest')),
       box(cell('Market', share(now ? 1 / now : 0), 'Implied by price')),
       box(cell('Engine', marketOnly(c) ? dash : share(c.confidence), marketOnly(c) ? 'Market only' : 'Uncalibrated'))),
+    historyBox(c.history),
     box(head('Voices'), vote('The Book', 'PRICE'),
       ...(team ? [vote(team[2][0] + ' \u2022 Form AI', sport + '_FORM'), vote(team[3][0] + ' \u2022 Structure AI', sport + '_STRUCTURE')] : []),
       vote('The Auditor', 'SKEPTIC'), vote('Track Whisper', 'WEATHER'),
@@ -783,6 +784,16 @@ async function pickScreen(id) {
       note(c.price_taken ? 'Locked on paper at ' + dollars(c.price_taken) + ', ' + clock(c.lock_time_utc) + '. It cannot be edited.' : 'Not locked.')),
     shopBox(c, now), operatorBox(ops, now),
     secondary('Full card', '#card/' + encodeURIComponent(id))];
+}
+
+// Only what our own records held before the start. No price is used.
+function historyBox(h) {
+  if (!h) return null;
+  if (!h.starts) return box(head('Seen before'), empty('No earlier run of this one is in our records yet.'));
+  return box(head('Seen before'), row('Days since last run', String(h.days_since)), row('Won', h.wins + ' of ' + h.starts),
+    h.here_starts ? row('This track and distance', h.here_wins + ' of ' + h.here_starts) : null,
+    h.jockey_rides ? row('Jockey or driver', h.jockey_wins + ' of ' + h.jockey_rides) : null,
+    note('From races this app has recorded, which is not the full career.'));
 }
 
 // What a price typed in from a shop is worth against the chance held for this pick.
