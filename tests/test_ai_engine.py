@@ -95,10 +95,10 @@ def test_every_provider_dead_still_reads_every_sport(monkeypatch):
 def test_forced_429_advances_the_chain(monkeypatch):
     """Item 26, second half. One call per agent, so each is its own answer."""
     keys(monkeypatch)
-    calls = fake(monkeypatch, fail={"gemini"})
+    calls = fake(monkeypatch, fail={"groq"})
     market()
     dispatch.run_market("ai-1", "AFL", "c1")
-    assert calls == ["gemini", "groq", "groq"]  # gemini rests after its refusal; form and set-up only
+    assert calls == ["groq", "cloudflare", "cloudflare"]  # groq rests after its refusal; form and set-up only
     dispatch.run_market("ai-1", "AFL", "c1")  # inside the cache window: no call
     assert len(calls) == 3
 
@@ -244,3 +244,21 @@ def test_the_skeptic_is_told_the_pick_and_shown_no_price(monkeypatch):
     market()
     dispatch.run_skeptic("ai-1", "c1", pick="Home")
     assert '"pick": "Home"' in seen[0] and "price" not in seen[0] and "get_live_odds" not in seen[0]
+
+
+def test_no_price_reaches_any_model_in_any_sport(monkeypatch):
+    keys(monkeypatch, rpd=1000)
+    seen = []
+    monkeypatch.setattr(providers, "call", lambda p, m, s, u: seen.append(u) or (None, 0))
+    for number, sport in enumerate(sheets.SPORTS):
+        market(f"p-{number}", sport)
+        dispatch.run_market(f"p-{number}", sport, "c1")
+        dispatch.run_skeptic(f"p-{number}", "c1", pick="Home")
+    assert seen and not any(w in u for u in seen for w in ("price", "get_live_odds", "1.8", "2.1"))
+
+
+def test_nothing_goes_out_on_any_path_without_permission(monkeypatch):
+    keys(monkeypatch)
+    calls = fake(monkeypatch)
+    monkeypatch.delenv("AI_DATA_PERMITTED", raising=False)
+    assert dispatch.ask("COACH", "coach", ("groq",), "s", "u", str) == (None, "rules", "rules") and calls == []

@@ -18,16 +18,16 @@ from backend import providers, rules, sheets, store
 from backend.plugins import registry
 
 PERTH = ZoneInfo("Australia/Perth")
-CAP, CACHE_SECONDS, SKEPTIC_CAP = 200, 300, 20
+CAP, CACHE_SECONDS, SKEPTIC_CAP = 200, 6 * 3600, 20  # unchanged evidence is not asked twice
 # Share of the day's cap at which a role stops calling.
 STOPS = {"sport": 160, "weather": 160, "scratchings": 160, "price": 160, "skeptic": 180, "coach": 200}
 CHAINS = {
-    "sport": ("gemini", "groq", "cloudflare", "openrouter"),
-    "weather": ("gemini", "groq", "cloudflare", "openrouter"),
-    "scratchings": ("gemini", "groq", "cloudflare", "openrouter"),
-    "price": ("gemini", "groq", "cloudflare", "openrouter"),
-    "skeptic": ("groq", "cloudflare", "gemini", "openrouter"),
-    "coach": ("groq", "gemini", "cloudflare", "openrouter"),
+    "sport": ("groq", "cloudflare", "gemini", "openrouter"),
+    "weather": ("cloudflare", "groq", "gemini", "openrouter"),
+    "scratchings": ("groq", "cloudflare", "gemini", "openrouter"),
+    "price": ("groq", "cloudflare", "gemini", "openrouter"),
+    "skeptic": ("gemini", "openrouter", "cloudflare", "groq"),
+    "coach": ("openrouter", "groq", "cloudflare", "gemini"),
 }
 _lock = threading.Lock()
 _breaker, _cache = {}, {}
@@ -113,6 +113,8 @@ def _finish(call_id, status, tokens, started, breaker_s=0):
 
 def ask(agent, role, chain, system, user, parse, market_id=None, cycle=None):
     """(parsed answer, provider, call id) from the first provider that answers, else (None, 'rules', 'rules')."""
+    if not may_send():
+        return None, "rules", "rules"
     key = (agent, market_id, system, user)
     hit = _cache.get(key)
     if hit and _clock().timestamp() - hit[0] < CACHE_SECONDS:
@@ -202,6 +204,14 @@ def system_prompt(agent_sheets):
     return "\n".join(parts)
 
 
+PRICED = ("get_live_odds", "run_price_blockers", "get_ledger_row")
+
+
+def blind(data):
+    """What may go to a model: nothing that carries a price, whatever a sheet lists."""
+    return {k: v for k, v in data.items() if k not in PRICED}
+
+
 def gather(agent_sheets, market_id):
     wanted = sorted({p for s in agent_sheets for p in s["plugins"]})
     return {name: registry.run(name, market_id, wanted) for name in wanted}
@@ -266,7 +276,7 @@ def worth_asking(data):
     if data.get("get_scratchings", {}).get("scratched"):
         return True
     # A price is not something to read: it is what these agents are meant to be apart from.
-    return any(v.get("available") for k, v in data.items() if k not in ("get_scratchings", "get_live_odds"))
+    return any(v.get("available") for k, v in data.items() if k != "get_scratchings" and k not in PRICED)
 
 
 def run_market(market_id, sport, cycle, call=True, abandoned=None):
@@ -283,7 +293,7 @@ def run_market(market_id, sport, cycle, call=True, abandoned=None):
             sheet = active[name]
             if name == "WEATHER" and not signals[name]["body"]["probabilities"]:
                 continue  # calm, dry or unknown
-            data = gather([sheet], market_id)
+            data = blind(gather([sheet], market_id))
             if not worth_asking(data):
                 continue
             user = json.dumps({"runners": sorted(runners), "data": data}, default=str)[:12000]
@@ -308,7 +318,7 @@ def run_skeptic(market_id, cycle, call=True, pick=None):
     signal = _rules(sheet, market_id)
     runners = store.run(lambda c: live_runners(c, market_id))
     if signal and call and runners and may_send():
-        data = gather([sheet], market_id)
+        data = blind(gather([sheet], market_id))
         answer = None
         if worth_asking(data):
             user = json.dumps({"pick": pick, "runners": sorted(runners), "data": data}, default=str)[:12000]

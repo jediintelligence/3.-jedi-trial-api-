@@ -92,9 +92,11 @@ def call(provider, model, system, user, post=_post):
         if provider == "cloudflare":
             account = os.environ["PROVIDER_CLOUDFLARE_ACCOUNT"]
             url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/chat/completions"
-        data = post(url, {"Authorization": f"Bearer {key}"},
-                    {"model": model, "messages": [{"role": "system", "content": system},
-                                                  {"role": "user", "content": user}]})
+        body = {"model": model, "messages": [{"role": "system", "content": system},
+                                             {"role": "user", "content": user}]}
+        if provider == "openrouter":  # only hosts that do not keep or train on what is sent
+            body["provider"] = {"data_collection": "deny"}
+        data = post(url, {"Authorization": f"Bearer {key}"}, body)
         return data["choices"][0]["message"]["content"], (data.get("usage") or {}).get("total_tokens")
     except (KeyError, IndexError, TypeError):
         raise Failed("ERROR") from None
