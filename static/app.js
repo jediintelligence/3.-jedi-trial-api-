@@ -553,7 +553,7 @@ function boardRow(r, n, commission) {
     el('div', 'head', value), evidenceBars(p, price, (p * 100).toFixed(1) + '% chance \u2022 see why'),
     shopBlock(r.shop, multi),
     el('div', 'tabs marks', r.stale ? badge('STALE', null, 'loss') : null, r.market_only ? badge('MARKET-ONLY', null, 'off') : null, legs.some(l => l.source === 'book') ? badge('BOOKMAKER PRICE', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing),
-    shop, one && one.ticket_id ? secondary('Pick detail', '#pick/' + encodeURIComponent(one.ticket_id)) : null, r.actionable || held ? add : el('span', 'muted small', legs.some(l => l.source === 'book') ? 'No exchange price yet, so it cannot go on the slip.' : 'Can be acted on in the last 30 minutes.'), ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
+    shop, one ? watchButton(one) : null, one && one.ticket_id ? secondary('Pick detail', '#pick/' + encodeURIComponent(one.ticket_id)) : null, r.actionable || held ? add : el('span', 'muted small', legs.some(l => l.source === 'book') ? 'No exchange price yet, so it cannot go on the slip.' : 'Can be acted on in the last 30 minutes.'), ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
 }
 function slipBox(d) {
   const legs = [...slip.values()];
@@ -582,10 +582,17 @@ function slipBox(d) {
   };
   const clear = el('button', 'secondary-button', 'Clear slip');
   clear.onclick = () => { slip.clear(); render(true); };
+  const saved = el('p', 'muted small', '');
+  const bank = el('button', 'secondary-button', 'Save to paper bank');
+  bank.onclick = () => {
+    const why = bankAdd(legs.map(l => l.runner).join(' + '), Number(stake.value), combined);
+    saved.textContent = why || 'Saved. See Paper Bank.';
+    bank.disabled = !why;
+  };
   return box(head('Slip', badge(legs.length + (legs.length === 1 ? ' leg' : ' legs'))),
     ...legs.map(l => row(l.runner, dollars(l.shop || l.price))),
     row('Combined price after commission', dollars(combined)), row('Combined EV', pct(p * combined - 1)),
-    note('The chance assumes the legs do not affect each other.'), stake, back, out, copy, clear,
+    note('The chance assumes the legs do not affect each other.'), stake, back, out, copy, bank, saved, clear,
     el('div', 'tabs', ...d.operators.map(o => {
       const b = o.url ? el('a', 'secondary-button small-button', o.name) : el('button', 'secondary-button small-button', o.name);
       if (o.url) { b.href = o.url; b.target = '_blank'; b.rel = 'noopener noreferrer'; } else b.disabled = true;
@@ -644,7 +651,6 @@ async function boardsScreen() {
     const [first, heading, ...rest] = await futuresScreen();
     return [first, title('Boards'), jediMenu('boards'), tabs, ...rest];
   }
-  if (view_.board === 'multis') view_.board = 'singles';
   const d = await api('/boards?horizon=' + view_.horizon);
   const rows = d[view_.board].filter(r => !view_.sport || (r.sports || [r.sport]).includes(view_.sport));
   const why = {singles: 'No open market in this window yet.', multis: 'No multi yet. It needs two priced races or matches in this window.',
@@ -659,7 +665,7 @@ async function boardsScreen() {
       b.onclick = () => { view_.sport = x.id; render(true); };
       return b;
     })),
-    toggles(view_.board, [['singles', 'Singles'], ['best', 'Best 20']], v => { view_.board = v; }),
+    toggles(view_.board, [['singles', 'Singles'], ['multis', 'Multis'], ['best', 'Best 20']], v => { view_.board = v; }),
     view_.sport ? note(SPORT_BASIS[view_.sport] || '') : null,
     ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(empty(why))]),
     creditLine(d.shop_credit), bookBox(), slipBox(d), await trackBox(), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
@@ -690,7 +696,7 @@ async function futuresScreen() {
     ...(offered.length ? offered : [box(note('None loaded yet.'))]), secondary('Back to Ledger', '#ledger')];
 }
 // The engine screens, in the order of the design preview. Names and wording come from it.
-const jediMenu = here => el('div', 'rail', ...[['playroom', 'AI All Stars'], ['boards', 'Boards'], ['multis', 'Multis'], ['jedi', 'Master J.E.D.I.'], ['staff', 'Coaching Staff'],
+const jediMenu = here => el('div', 'rail', ...[['playroom', 'AI All Stars'], ['boards', 'Boards'], ['multis', 'Multis'], ['watch', 'Watch List'], ['bank', 'Paper Bank'], ['calc', 'Calculators'], ['jedi', 'Master J.E.D.I.'], ['staff', 'Coaching Staff'],
   ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['ledger', 'Ledger'], ['foundations', 'Foundations'], ['reports', 'Reports'], ['help', 'Help']]
   .map(([id, text]) => link((id === here ? 'primary-button' : 'secondary-button') + ' small-button', '#' + id, text)));
 const standby = () => badge('STANDBY \u2022 awaiting activation', null, 'off');
@@ -993,7 +999,7 @@ async function reportsScreen() {
       d.replay.map(x => line(x.runner, 'locked ' + (x.locked === null ? dash : (100 * x.locked).toFixed(1) + '%') + ' \u2022 rebuilt ' + (x.rebuilt ? (100 * x.rebuilt).toFixed(1) + '%' : dash)))),
     part('Form data that arrives', 'No racecards stored yet.', d.coverage.map(x => line(sportWord(x.sport) + ' \u2022 ' + x.runners + ' runners',
       'form ' + x.form + '% \u2022 barrier ' + x.barrier + '% \u2022 weight ' + x.weight + '% \u2022 rider ' + x.rider + '%'))),
-    box(head('Backup'), save, said)];
+    box(head('Download the record'), copyBox('Copy the record (spreadsheet text)', recordCsv), window.JediApp ? null : save, said)];
 }
 
 // Drag a card by its handle: onto the bench to disable it, back onto the board to return it.
@@ -1327,11 +1333,165 @@ async function agentSheet(name) {
   }
   return [...out, secondary('All agents', '#agents')];
 }
+// Phone tools: watch list, paper bank and calculators. All kept on this phone; nothing is placed or sent.
+const readStore = (key, fallback) => { try { return JSON.parse(stored(key)) || fallback; } catch (e) { return fallback; } };
+const writeStore = (key, v) => keep(key, JSON.stringify(v));
+const BANK_LOCK = 0.35, BANK_VAULT = 0.5;
+const cents = n => Math.round(n * 100) / 100;
+// Half of each paper win is set aside. A fall of 35% from the best the bank has been locks it.
+function bankState() {
+  const b = readStore('bank', null);
+  if (!b) return null;
+  let active = b.start, vault = 0, peak = b.start, locked = false, open = 0;
+  b.bets.filter(x => x.done).sort((x, y) => x.done - y.done).forEach(x => {
+    if (x.status === 'won') { const profit = x.stake * (x.odds - 1); vault += profit * BANK_VAULT; active += profit * (1 - BANK_VAULT); }
+    if (x.status === 'lost') active -= x.stake;
+    peak = Math.max(peak, active);
+    if ((peak - active) / peak >= BANK_LOCK) locked = true;
+  });
+  b.bets.forEach(x => { if (x.status === 'open') open += x.stake; });
+  return {b, active: cents(active), vault: cents(vault), open: cents(open), free: cents(active - open),
+    fall: peak ? (peak - active) / peak : 0, locked};
+}
+function bankAdd(text, stake, odds) {
+  const state = bankState();
+  if (!state) return 'Set a starting paper bank first: open Paper Bank.';
+  if (state.locked) return 'The paper bank is locked after a 35% fall. Start a new bank to carry on.';
+  if (!(stake > 0)) return 'Enter a stake first.';
+  if (!(odds > 1)) return 'The price must be above $1.';
+  if (stake > state.free) return 'Only ' + dollars(state.free) + ' is free in the paper bank.';
+  state.b.bets.push({id: Date.now() + '-' + state.b.bets.length, text, stake: cents(stake), odds: cents(odds), status: 'open'});
+  return writeStore('bank', state.b) ? '' : 'This phone would not save it.';
+}
+function bankCsv() {
+  const state = bankState();
+  const quote = t => '"' + String(t).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
+  return ['selection,stake,price,result', ...(state ? state.b.bets.map(x => [quote(x.text), x.stake, x.odds, x.status].join(',')) : [])].join('\n');
+}
+// A copy box works inside the phone app, where a file download does not.
+function copyBox(label, make) {
+  const out = el('textarea', 'field'), b = el('button', 'secondary-button', label), said = el('p', 'muted small', '');
+  out.readOnly = true; out.hidden = true;
+  out.setAttribute('aria-label', label);
+  b.onclick = async () => {
+    try {
+      out.value = await make();
+      out.hidden = false;
+      try { await navigator.clipboard.writeText(out.value); said.textContent = 'Copied. Paste it into a note, email or spreadsheet.'; }
+      catch (e) { out.select(); said.textContent = 'Press and hold the text to copy it.'; }
+    } catch (e) { said.textContent = e.message; }
+  };
+  return el('div', '', b, out, said);
+}
+async function recordCsv() {
+  const res = await fetch('/export.csv', {headers: {Authorization: 'Bearer ' + token()}});
+  if (!res.ok) throw new Error('The record could not be read (' + res.status + ').');
+  return res.text();
+}
+async function bankScreen() {
+  const state = bankState();
+  const top = [brand(), title('Paper Bank'), jediMenu('bank'), note('Pretend money only. It shows how your picks would have gone. Kept on this phone.')];
+  const start = field('Starting paper bank (AUD)', 'number');
+  const begin = el('button', 'primary-button', state ? 'Start a new bank' : 'Start the bank');
+  const said = el('p', 'muted small', '');
+  begin.onclick = () => {
+    if (!(Number(start.value) > 0)) { said.textContent = 'Enter an amount above zero.'; return; }
+    if (state && begin.dataset.sure !== '1') { begin.dataset.sure = '1'; begin.textContent = 'Tap again to clear the old bank'; return; }
+    writeStore('bank', {start: cents(Number(start.value)), bets: []});
+    render(true);
+  };
+  if (!state) return [...top, box(head('Set up'), start, begin, said), note('Then add picks with \u201cSave to paper bank\u201d on the slip.')];
+  const mark = (x, status) => { const b = readStore('bank', null); const bet = b.bets.find(y => y.id === x.id);
+    bet.status = status; bet.done = status === 'open' ? 0 : Date.now(); writeStore('bank', b); render(true); };
+  const button = (text, x, status) => { const b = el('button', 'secondary-button small-button', text); b.onclick = () => mark(x, status); return b; };
+  return [...top,
+    state.locked ? box(head('Locked', badge('35% FALL', null, 'loss')), note('No new paper picks until you start a new bank.')) : null,
+    box(head('Bank'), row('Playing bank', dollars(state.active)), row('Set aside (half of wins)', dollars(state.vault)),
+      row('In open picks', dollars(state.open)), row('Free to use', dollars(state.free)),
+      row('Down from its best', (state.fall * 100).toFixed(1) + '% (locks at 35%)')),
+    ...state.b.bets.slice().reverse().map(x => box(head(x.text, badge(x.status.toUpperCase(), null, x.status === 'lost' ? 'loss' : 'off')),
+      row('Stake and price', dollars(x.stake) + ' at ' + dollars(x.odds)),
+      el('div', 'tabs', ...(x.status === 'open' ? [button('Won', x, 'won'), button('Lost', x, 'lost'), button('Void', x, 'void')] : [button('Undo result', x, 'open')])))),
+    state.b.bets.length ? box(head('Download my picks'), copyBox('Copy my paper picks', async () => bankCsv())) : box(empty('No paper picks yet. Add one from the slip on Boards.')),
+    box(head('New bank'), start, begin, said)];
+}
+const watchList = () => readStore('watch', {});
+const watchKey = l => l.market_id + '|' + l.runner;
+function watchButton(l) {
+  const on = () => Boolean(watchList()[watchKey(l)]);
+  const b = el('button', 'secondary-button small-button', on() ? 'Watching \u2713' : 'Watch');
+  b.onclick = () => {
+    const list = watchList();
+    if (list[watchKey(l)]) delete list[watchKey(l)];
+    else list[watchKey(l)] = {runner: l.runner, event: [l.event, l.market].filter(Boolean).join(' \u2022 '), price: l.price, start: l.start_utc};
+    writeStore('watch', list);
+    b.textContent = on() ? 'Watching \u2713' : 'Watch';
+  };
+  return b;
+}
+const minutesTo = iso => Math.round((new Date(iso) - Date.now()) / 60000);
+function watchAlerts() {
+  const list = watchList();
+  Object.entries(list).forEach(([key, w]) => {
+    const left = minutesTo(w.start);
+    if (!w.told && left > 0 && left <= 30) { w.told = true; writeStore('watch', list); toast(w.runner + ' starts in ' + left + ' min'); }
+  });
+}
+async function watchScreen() {
+  const boards = await Promise.all(['today', '48h', 'week'].map(h => api('/boards?horizon=' + h).catch(() => null)));
+  const now = new Map();
+  boards.filter(Boolean).forEach(d => d.singles.forEach(r => (r.legs || [r]).forEach(l => now.set(watchKey(l), l.price))));
+  const list = Object.entries(watchList()).sort((a, b) => String(a[1].start).localeCompare(String(b[1].start)));
+  const card = ([key, w]) => {
+    const price = now.get(key), moved = price && w.price ? (price / w.price - 1) * 100 : null, left = minutesTo(w.start);
+    const remove = el('button', 'secondary-button small-button', 'Stop watching');
+    remove.onclick = () => { const all = watchList(); delete all[key]; writeStore('watch', all); render(true); };
+    return box(head(w.runner, left <= 0 ? badge('STARTED', null, 'off') : left <= 30 ? badge('STARTS IN ' + left + ' MIN', null, 'loss') : null),
+      note(w.event + ' \u2022 ' + startAt(w.start)), row('Price when you watched it', dollars(w.price)),
+      row('Price now', price ? dollars(price) : dash),
+      moved !== null && Math.abs(moved) >= 5 ? row('Price alert', (moved > 0 ? 'Out ' : 'In ') + Math.abs(moved).toFixed(0) + '%') : null, remove);
+  };
+  return [brand(), title('Watch List'), jediMenu('watch'), note('Alerts show while the app is open. Nothing is sent to your phone when it is closed.'),
+    ...(list.length ? list.map(card) : [box(empty('Nothing watched yet. Tap Watch on any row on Boards.'))])];
+}
+// How many ways a boxed bet can come in, from how many runners are picked.
+const BOXED = [['Quinella', 2, false], ['Exacta', 2, true], ['Trifecta', 3, true], ['First four', 4, true]];
+function combos(n, size, ordered) {
+  let ways = 1;
+  for (let i = 0; i < size; i++) ways *= n - i;
+  if (!ordered) for (let i = 2; i <= size; i++) ways /= i;
+  return n >= size ? ways : 0;
+}
+async function calcScreen() {
+  const prices = field('Prices, with a space between: 2.50 3.00 1.80', 'text'), stake = field('Stake (AUD)', 'number'), out = el('p', 'num', '');
+  const multi = () => {
+    const list = prices.value.split(/[^0-9.]+/).filter(Boolean).map(Number);
+    if (list.length < 2 || list.some(p => !(p > 1))) { out.textContent = 'Enter two or more prices above 1.'; return; }
+    const all = list.reduce((a, b) => a * b, 1);
+    out.textContent = list.length + ' legs pay ' + dollars(all) + (Number(stake.value) > 0 ? ', returns ' + dollars(all * Number(stake.value)) : '');
+  };
+  prices.oninput = stake.oninput = multi;
+  const runners = field('How many runners in the box', 'number'), spend = field('Total spend (AUD)', 'number'), found = el('div', '');
+  const exotic = () => {
+    const n = Math.floor(Number(runners.value));
+    if (!(n >= 2 && n <= 30)) { found.replaceChildren(note('Enter 2 to 30 runners.')); return; }
+    found.replaceChildren(...BOXED.filter(([, size]) => n >= size).map(([name, size, ordered]) => {
+      const ways = combos(n, size, ordered), money = Number(spend.value);
+      return row(name + ' (boxed)', ways + (ways === 1 ? ' combination' : ' combinations') + (money > 0 ? ' \u2022 ' + (money / ways * 100).toFixed(1) + '% of a $1 unit' : ''));
+    }));
+  };
+  runners.oninput = spend.oninput = exotic;
+  return [brand(), title('Calculators'), jediMenu('calc'), note('Sums only. No bet is placed.'),
+    box(head('Multi'), prices, stake, out), box(head('Exotics'), runners, spend, found)];
+}
+const toolsBox = () => box(head('Your tools'), el('div', 'tabs', secondary('Top 20 multis', '#multis'), secondary('Watch list', '#watch'),
+  secondary('Paper bank', '#bank'), secondary('Calculators', '#calc'), secondary('Coaching staff', '#playroom'), secondary('Futures', '#futures')));
+
 const screens = {
   async today() {
     if (!navigator.onLine) return offlineScreen();
     const found = await api('/tracks').catch(() => ({unmatched: [], owner: false}));
-    return todayScreen(await api('/cards'), found.owner ? found.unmatched.length : 0);
+    return [...await todayScreen(await api('/cards'), found.owner ? found.unmatched.length : 0), toolsBox()];
   },
   async locked(id) {
     if (!id) return screens.today();
@@ -1638,6 +1798,9 @@ const screens = {
   },
   async boards() { return boardsScreen(); },
   async multis() { return multisScreen(); },
+  async watch() { return watchScreen(); },
+  async bank() { return bankScreen(); },
+  async calc() { return calcScreen(); },
   async pick(id) { return pickScreen(id); },
   async jedi() { return jediScreen(); },
   async staff() { return staffScreen(); },
@@ -1720,7 +1883,7 @@ async function render(quiet) {
   const mine = ++latest;
   document.body.classList.toggle('simple', screen === 'profile' && stored('detail') !== '1');
   document.querySelectorAll('nav a').forEach(a =>
-    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', multis: 'boards', pick: 'boards', futures: 'boards', jedi: 'playroom', staff: 'playroom', teams: 'playroom', evolution: 'playroom', plugins: 'playroom', foundations: 'playroom', sheet: 'playroom', reports: 'playroom', help: 'playroom'}[screen] || screen)
+    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', multis: 'boards', pick: 'boards', futures: 'boards', watch: 'boards', bank: 'boards', calc: 'boards', jedi: 'playroom', staff: 'playroom', teams: 'playroom', evolution: 'playroom', plugins: 'playroom', foundations: 'playroom', sheet: 'playroom', reports: 'playroom', help: 'playroom'}[screen] || screen)
       ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   const arg = decodeURIComponent(rest.join('/'));
   const draw = async memory => {
@@ -1798,6 +1961,7 @@ addEventListener('online', () => render());
 addEventListener('offline', () => render());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
 setInterval(poll, 15000);
+setInterval(watchAlerts, 30000);
 join().finally(() => {
   render();
   poll();
