@@ -801,13 +801,11 @@ function roleOf(key) {
   const form = kind === 'FORM';
   const [name, initials, own] = team[form ? 2 : 3];
   const mate = team[form ? 3 : 2][0];
-  const isolated = sportCode === 'GRY';  // no form source, so it is never called
+  const isolated = !['TB', 'HRN'].includes(sportCode);  // only these two sports' AIs are ever called
   return {key, name, initials, role: team[1] + ' \u2022 ' + (form ? 'Form AI' : 'Structure AI'), isolated, sport: team[1],
     does: form ? 'Recent results and figures.' : own || 'Weighs ' + team[4] + '.',
-    support: isolated ? 'ISOLATED. There is no greyhound form source, so this AI is never called and nothing reads it.'
-      : RACING_CODES.includes(sportCode)
-        ? 'Depends on the racecard. Its read is blended with ' + mate + '\u2019s ' + (form ? 'set-up' : 'form') + ' read and then checked by The Fence.'
-        : 'No form source for this sport yet: it works from the price feed. Blended with ' + mate + '\u2019s read and then checked by The Fence.'};
+    support: isolated ? 'ISOLATED. ' + (sportCode === 'GRY' ? 'There is no greyhound form source' : 'This sport is picked on price alone') + ', so this AI is never called and nothing reads it.'
+      : 'Depends on the racecard. Its read is blended with ' + mate + '\u2019s ' + (form ? 'set-up' : 'form') + ' read and then checked by The Fence.'};
 }
 const running = (list, key) => {
   const found = list.find(a => a.name === key);
