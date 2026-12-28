@@ -1,0 +1,296 @@
+"""Straya AI search: turns a shopper's plain question into product search terms.
+
+The store's search box sends the question here; this service asks a free AI
+(Groq, then Gemini, then OpenRouter, whichever key is set) for a short reply
+and up to 4 search terms. With no key, or if every AI fails, it falls back to
+a keyword helper, so the search box always works. Products themselves come
+from the store's own Shopify search, so the catalogue never has to be copied.
+"""
+import json
+import os
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections import OrderedDict, defaultdict, deque
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+ALLOWED_ORIGINS = {
+    o.strip().rstrip("/")
+    for o in os.environ.get(
+        "ALLOWED_ORIGINS",
+        "https://strayacommandcentre.myshopify.com,"
+        "https://strayacommandcentre.com.au,"
+        "https://www.strayacommandcentre.com.au,"
+        "https://xzaqxu-5q.myshopify.com",
+    ).split(",")
+    if o.strip()
+}
+MAX_Q = 160
+AI_TIMEOUT = float(os.environ.get("AI_TIMEOUT", "6"))
+PER_MINUTE = int(os.environ.get("PER_IP_PER_MINUTE", "20"))
+DAILY_AI_CAP = int(os.environ.get("DAILY_AI_CAP", "1500"))
+
+SYSTEM_PROMPT = (
+    "You help shoppers at Straya Command Centre, an Australian online store for all ages "
+    "selling sports gear, boxing and fight training, gym and fitness, health and wellness "
+    "products, and cosplay. Turn the shopper's question into product search terms. "
+    "Reply with JSON only, exactly: "
+    '{"reply": "<one friendly sentence, under 20 words, Australian English>", '
+    '"terms": ["<1 to 3 word product search phrase>", ...]} '
+    "Give up to 4 terms, most likely first, using plain product words that would appear in "
+    "product titles (for example: boxing gloves, hand wraps, skipping rope, yoga mat). "
+    "Never give medical advice or health claims. If the question is not about shopping in "
+    "these areas, or asks for anything adult, weapons or drugs, return an empty terms list "
+    "and a reply that points them back to the store's ranges."
+)
+
+STOP = set(
+    """a an and any are as at be best buy can do does find for from get gift give good great have
+    help i im i'm in is it looking me my need needs of on or please recommend show some something
+    stuff that the their them they this to want what whats what's which who will with you your
+    got any cheap new kids kid adult adults man men woman women boy girl boys girls
+    beginner beginners starter start starting gear things thing item items product products after
+    before really very ideal suitable around under over price cost dollars bucks wear use using
+    hi hey hello thanks mate""".split()
+)
+SYNONYMS = {
+    "boxer": ["boxing gloves", "hand wraps"],
+    "boxing": ["boxing gloves", "hand wraps", "punching bag"],
+    "mma": ["mma gloves", "shin guards"],
+    "ufc": ["mma gloves", "shin guards"],
+    "muay": ["muay thai shorts", "shin guards"],
+    "gym": ["dumbbells", "resistance bands", "gym bag"],
+    "workout": ["resistance bands", "dumbbells", "yoga mat"],
+    "fitness": ["resistance bands", "dumbbells", "skipping rope"],
+    "cardio": ["skipping rope", "fitness tracker"],
+    "run": ["running", "water bottle"],
+    "running": ["running", "water bottle"],
+    "yoga": ["yoga mat", "yoga blocks"],
+    "pilates": ["pilates", "yoga mat"],
+    "stretch": ["foam roller", "resistance bands"],
+    "sore": ["foam roller", "massage gun"],
+    "recovery": ["foam roller", "massage gun"],
+    "sleep": ["sleep", "eye mask"],
+    "wellness": ["wellness", "massage"],
+    "cosplay": ["cosplay costume", "cosplay wig"],
+    "costume": ["costume", "cosplay"],
+    "party": ["costume", "party"],
+    "halloween": ["halloween costume", "mask"],
+    "footy": ["football", "afl"],
+    "cricket": ["cricket bat", "cricket"],
+    "soccer": ["soccer ball", "shin guards"],
+    "basketball": ["basketball"],
+    "tennis": ["tennis"],
+    "swim": ["swimming goggles", "swim"],
+    "bike": ["cycling", "bike"],
+    "hydration": ["water bottle", "shaker"],
+    "protein": ["shaker bottle"],
+}
+
+_cache = OrderedDict()
+_cache_lock = threading.Lock()
+_hits = defaultdict(deque)
+_hits_lock = threading.Lock()
+_ai_day = {"day": "", "count": 0}
+
+
+def _norm(q):
+    q = re.sub(r"\s+", " ", (q or "").strip())[:MAX_Q]
+    return q
+
+
+def keyword_terms(q):
+    words = re.findall(r"[a-z0-9']+", q.lower())
+    terms = []
+    for w in words:
+        for t in SYNONYMS.get(w, []):
+            if t not in terms:
+                terms.append(t)
+    plain = [w for w in words if w not in STOP and w not in SYNONYMS and len(w) > 2]
+    if plain and len(terms) < 3:
+        phrase = " ".join(plain[:2])
+        if phrase not in terms:
+            terms.append(phrase)
+    return terms[:4]
+
+
+def _post_json(url, payload, headers):
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json", **headers},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=AI_TIMEOUT) as r:
+        return json.loads(r.read().decode())
+
+
+def _env(*names):
+    for n in names:
+        v = os.environ.get(n, "").strip()
+        if v:
+            return v
+    return ""
+
+
+def _ask_openai_style(url, key, model, q, extra_headers=None):
+    data = _post_json(
+        url,
+        {
+            "model": model,
+            "temperature": 0.2,
+            "max_tokens": 200,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": q},
+            ],
+        },
+        {"Authorization": "Bearer " + key, **(extra_headers or {})},
+    )
+    return data["choices"][0]["message"]["content"]
+
+
+def _ask_gemini(key, model, q):
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        + model
+        + ":generateContent"
+    )
+    data = _post_json(
+        url,
+        {
+            "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "contents": [{"role": "user", "parts": [{"text": q}]}],
+            "generationConfig": {
+                "temperature": 0.2,
+                "maxOutputTokens": 200,
+                "responseMimeType": "application/json",
+            },
+        },
+        {"x-goog-api-key": key},
+    )
+    return data["candidates"][0]["content"]["parts"][0]["text"]
+
+
+def providers():
+    out = []
+    k = _env("GROQ_API_KEY", "PROVIDER_GROQ_KEY")
+    if k:
+        out.append(("groq", lambda q, k=k: _ask_openai_style(
+            "https://api.groq.com/openai/v1/chat/completions", k,
+            os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant"), q)))
+    k = _env("GEMINI_API_KEY", "PROVIDER_GEMINI_KEY")
+    if k:
+        out.append(("gemini", lambda q, k=k: _ask_gemini(
+            k, os.environ.get("GEMINI_MODEL", "gemini-flash-latest"), q)))
+    k = _env("OPENROUTER_API_KEY", "PROVIDER_OPENROUTER_KEY")
+    if k:
+        out.append(("openrouter", lambda q, k=k: _ask_openai_style(
+            "https://openrouter.ai/api/v1/chat/completions", k,
+            os.environ.get("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free"), q,
+            {"X-Title": "Straya AI search"})))
+    return out
+
+
+def parse_ai(text):
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        raise ValueError("no json")
+    obj = json.loads(m.group(0))
+    reply = str(obj.get("reply", "")).strip()[:200]
+    terms = []
+    for t in obj.get("terms", []) or []:
+        t = re.sub(r"[^\w\s'&-]", "", str(t)).strip().lower()[:40]
+        if t and t not in terms:
+            terms.append(t)
+    return reply, terms[:4]
+
+
+def _ai_budget_ok():
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    if _ai_day["day"] != day:
+        _ai_day.update(day=day, count=0)
+    if _ai_day["count"] >= DAILY_AI_CAP:
+        return False
+    _ai_day["count"] += 1
+    return True
+
+
+def answer(q, allow_ai=True):
+    if allow_ai and _ai_budget_ok():
+        for name, fn in providers():
+            try:
+                reply, terms = parse_ai(fn(q))
+                if terms or reply:
+                    return {"mode": "ai", "provider": name, "reply": reply, "terms": terms}
+            except (urllib.error.URLError, TimeoutError, ValueError, KeyError,
+                    IndexError, json.JSONDecodeError, OSError) as e:
+                app.logger.warning("provider %s failed: %s", name, type(e).__name__)
+    terms = keyword_terms(q)
+    reply = "Here's what matches your search." if terms else "Try a sport, a fitness goal or a costume idea."
+    return {"mode": "keyword", "provider": None, "reply": reply, "terms": terms}
+
+
+def _rate_ok(ip):
+    now = time.time()
+    with _hits_lock:
+        dq = _hits[ip]
+        while dq and now - dq[0] > 60:
+            dq.popleft()
+        if len(dq) >= PER_MINUTE:
+            return False
+        dq.append(now)
+        if len(_hits) > 5000:
+            _hits.clear()
+        return True
+
+
+@app.after_request
+def cors(resp):
+    origin = (request.headers.get("Origin") or "").rstrip("/")
+    if origin in ALLOWED_ORIGINS:
+        resp.headers["Access-Control-Allow-Origin"] = origin
+        resp.headers["Vary"] = "Origin"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/health")
+def health():
+    return jsonify(ok=True, ai=[n for n, _ in providers()])
+
+
+@app.get("/search")
+def search():
+    q = _norm(request.args.get("q"))
+    if len(q) < 2:
+        return jsonify(mode="none", reply="", terms=[]), 200
+    key = q.lower()
+    with _cache_lock:
+        if key in _cache:
+            _cache.move_to_end(key)
+            return jsonify(_cache[key])
+    ip = (request.headers.get("X-Forwarded-For") or request.remote_addr or "").split(",")[0].strip()
+    result = answer(q, allow_ai=_rate_ok(ip))
+    if result["mode"] == "ai":
+        with _cache_lock:
+            _cache[key] = result
+            if len(_cache) > 800:
+                _cache.popitem(last=False)
+    return jsonify(result)
+
+
+@app.get("/")
+def root():
+    return jsonify(service="Straya AI search", use="/search?q=your+question")
+
+
+if __name__ == "__main__":
+    app.run(port=int(os.environ.get("PORT", "8000")))
