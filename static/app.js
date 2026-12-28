@@ -35,6 +35,7 @@ async function join(code) {
   const reply = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(reply.error || 'Sign-in failed (' + res.status + ')');
   if (!keep('member', reply.token)) throw new Error('This browser will not keep the sign-in.');
+  seen.clear();
   if (window.caches) await caches.delete(DATA_CACHE);
 }
 async function send(path, body) {
@@ -42,12 +43,22 @@ async function send(path, body) {
     headers: {Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json'}});
   const reply = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(reply.error || 'Request failed (' + res.status + ')');
+  seen.clear();
   return reply;
 }
 // Trial: every member starts PREMIUM ACTIVE so selections show. Nothing is on sale or charged.
 const premium = () => stored('premiumPreview') !== '0';
 
+// Last answer to each request, so a tapped tab draws at once.
+const seen = new Map();
+let fromMemory = false;
 async function api(path) {
+  if (fromMemory && seen.has(path)) return seen.get(path);
+  const reply = await load(path);
+  seen.set(path, reply);
+  return reply;
+}
+async function load(path) {
   const res = await fetch(path, {headers: {Authorization: 'Bearer ' + token()}});
   document.getElementById('stub').hidden = res.headers.get('X-JEDI-Stub') !== '1';
   document.getElementById('uncal').hidden = res.headers.get('X-JEDI-Uncalibrated') !== '1';
@@ -131,9 +142,9 @@ const item = (icon, strong, small, end, hash) => {
 };
 let status = null;
 function paintLive(node) {
-  const busy = Boolean(status && (status.fetching || status.due));
+  const busy = Boolean(status && status.fetching);
   node.classList.toggle('on', busy);
-  node.lastChild.textContent = !status ? 'No status' : status.fetching ? 'Fetching' : status.due ? 'Cycle due'
+  node.lastChild.textContent = !status ? '' : status.fetching ? 'Updating prices'
     : status.last_fetch_utc ? 'Updated ' + new Date(status.last_fetch_utc).toLocaleTimeString('en-AU',
       {timeZone: 'Australia/Perth', hour: 'numeric', minute: '2-digit'}) : 'No fetch yet';
 }
@@ -703,23 +714,33 @@ async function render(quiet) {
   document.querySelectorAll('nav a').forEach(a =>
     a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile'}[screen] || screen)
       ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-  let content;
-  document.body.dataset.screen = screen;
-  try { content = await screens[screen](decodeURIComponent(rest.join('/'))); }
-  catch (e) {
-    content = navigator.onLine ? [brand(), box(head('Unavailable'), el('p', 'muted', e.message)), primary('Profile', '#profile')]
-      : await offlineScreen();
-  }
-  if (mine !== latest) return;
-  const swap = () => {
-    view.replaceChildren(...content.filter(Boolean));
-    if (quiet !== true) { scrollTo(0, 0); enter(); }
+  const arg = decodeURIComponent(rest.join('/'));
+  const draw = async memory => {
+    fromMemory = memory;
+    const made = screens[screen](arg);
+    try { return await made; }
+    catch (e) {
+      return navigator.onLine ? [brand(), box(head('Unavailable'), el('p', 'muted', e.message)), primary('Profile', '#profile')]
+        : await offlineScreen();
+    } finally { fromMemory = false; }
   };
-  if (quiet !== true && !still() && document.startViewTransition) {
-    const fade = document.startViewTransition(swap);
-    fade.ready.catch(() => {});  // a quicker second tap skips the fade; the screen still swaps
-  }
-  else swap();
+  const show = (content, fresh) => {
+    if (mine !== latest) return;
+    document.body.dataset.screen = screen;
+    view.replaceChildren(...content.filter(Boolean));
+    if (fresh) { scrollTo(0, 0); enter(); }
+  };
+  if (quiet === true) return show(await draw(false), false);
+  // Never leave the previous tab's page under the new tab: blank it unless the answer is instant.
+  const waiting = setTimeout(() => show([brand(), note('Loading\u2026')], false), 120);
+  const first = await draw(true);
+  clearTimeout(waiting);
+  show(first, true);
+  // Then fetch again, and redraw only if something changed and nothing is being typed.
+  const words = view.textContent;
+  const next = await draw(false);
+  const typing = view.querySelector('details[open]') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+  if (mine === latest && !typing && el('div', '', ...next.filter(Boolean)).textContent !== words) show(next, false);
 }
 
 // The header light, and a quiet redraw when a fetch has written new prices.
@@ -743,3 +764,4 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
 setInterval(poll, 15000);
 render();
 poll();
+if (token()) setTimeout(() => ['/cards', '/ledger', '/self-test', '/me', '/version'].forEach(p => api(p).catch(() => {})), 800);

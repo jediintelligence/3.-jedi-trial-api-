@@ -97,8 +97,10 @@ class Cursor:
 class Connection:
     isolation_level = ""  # engine.py sets this; transactions are handled here
 
-    def __init__(self, target):
-        """target is a connection string, or a dict of psycopg connect arguments."""
+    def __init__(self, target, keep=False):
+        """target is a connection string, or a dict of psycopg connect arguments.
+        A kept connection survives close(), which only drops an open transaction."""
+        self.keep = keep
         url, parts = ("", target) if isinstance(target, dict) else (target, {})
         try:
             self.raw = psycopg.connect(url, autocommit=True, connect_timeout=10, **parts)
@@ -137,8 +139,23 @@ class Connection:
         self.rollback() if kind else self.commit()
         return False
 
+    def alive(self):
+        """One round trip. A connection the server dropped is replaced."""
+        try:
+            self.raw.execute("SELECT 1")
+            return True
+        except psycopg.Error:
+            self.raw.close()
+            return False
+
     def close(self):
-        self.raw.close()
+        if not self.keep:
+            self.raw.close()
+            return
+        try:
+            self.rollback()
+        except psycopg.Error:
+            self.raw.close()
 
     def migrate(self):
         """Apply the numbered files in order. All are safe to run again."""

@@ -5,6 +5,7 @@ tests only, since Render's disk is wiped on every deploy.
 """
 import os
 import sqlite3
+import threading
 
 import engine
 from operators import OPERATORS
@@ -36,10 +37,16 @@ def backend():
     return "postgres" if postgres_target() else "sqlite"
 
 
+_kept = threading.local()
+
+
 def connect():
     if backend() == "postgres":
         import pg
-        return pg.Connection(postgres_target())
+        conn = getattr(_kept, "conn", None)
+        if conn is None or not conn.alive():
+            conn = _kept.conn = pg.Connection(postgres_target(), keep=True)
+        return conn
     conn = sqlite3.connect(os.getenv("JEDI_PHASE4_DB", engine.DB_PATH), timeout=10)
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
