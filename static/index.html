@@ -12,7 +12,12 @@
 </head>
 <body>
 <!-- Glyphs drawn by Claude after the design screens; not exported artwork. -->
-<svg class="sprite" xmlns="http://www.w3.org/2000/svg">
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<defs>
+<linearGradient id="gold-icon" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="20" y2="20"><stop offset="0" stop-color="#8A6A1F"/><stop offset=".62" stop-color="#C9A227"/><stop offset=".88" stop-color="#F3DFA2"/><stop offset="1" stop-color="#A87F2A"/></linearGradient>
+<linearGradient id="gold-line" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="300" y2="60"><stop offset="0" stop-color="#8A6A1F"/><stop offset=".62" stop-color="#C9A227"/><stop offset=".88" stop-color="#F3DFA2"/><stop offset="1" stop-color="#A87F2A"/></linearGradient>
+<linearGradient id="gold-ring" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="80" y2="80"><stop offset="0" stop-color="#8A6A1F"/><stop offset=".62" stop-color="#C9A227"/><stop offset=".88" stop-color="#F3DFA2"/><stop offset="1" stop-color="#A87F2A"/></linearGradient>
+</defs>
 <symbol id="g-today" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="13" rx="2"/><path d="M7 2v4M13 2v4M3 8h14M7 12.5h0M10 12.5h0M13 12.5h0"/></symbol>
 <symbol id="g-card" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M3 8h14M6 12h5"/></symbol>
 <symbol id="g-ledger" viewBox="0 0 20 20"><rect x="6" y="2" width="8" height="16" rx="1.5"/><path d="M8 6h4M8 10h4M8 14h4"/></symbol>
@@ -35,7 +40,6 @@
 <div id="uncal" class="alert" role="status" hidden>UNCALIBRATED &mdash; agent rules not yet tested against results.</div>
 <main id="view" class="screen"></main>
 <nav aria-label="Main">
-<img class="nav-art" src="/d-nav.webp" alt="">
 <a href="#today"><svg class="glyph" aria-hidden="true"><use href="#g-today"/></svg><span>Today</span></a>
 <a href="#ledger"><svg class="glyph" aria-hidden="true"><use href="#g-ladder"/></svg><span>Ledger</span></a>
 <a href="#gates"><svg class="glyph" aria-hidden="true"><use href="#g-evidence"/></svg><span>Gates</span></a>

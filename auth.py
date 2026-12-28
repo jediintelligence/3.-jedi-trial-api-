@@ -68,7 +68,7 @@ def bind(conn, member_id, device):
 def find(conn, token, now=None):
     """The member holding this token, else None. Using it renews it."""
     now = now or datetime.now(timezone.utc)
-    row = conn.execute("SELECT member_id, can_settle, expires_at_utc FROM members WHERE token_hash = ?",
+    row = conn.execute("SELECT member_id, can_settle, expires_at_utc, owner FROM members WHERE token_hash = ?",
                        (_hash(token),)).fetchone()
     if not row or row[2] <= _stamp(now):
         return None
@@ -77,7 +77,7 @@ def find(conn, token, now=None):
         with conn:
             conn.execute("UPDATE members SET expires_at_utc = ? WHERE member_id = ?", (renewed, row[0]))
         expires = renewed
-    return {"member_id": row[0], "can_settle": bool(row[1]), "expires_at_utc": expires}
+    return {"member_id": row[0], "can_settle": bool(row[1]), "expires_at_utc": expires, "owner": bool(row[3])}
 
 
 def second_member_exists(conn, member_id, now=None):

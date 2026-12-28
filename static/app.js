@@ -332,80 +332,62 @@ function settleForm(r, who) {
   return el('div', 'settle', ...parts);
 }
 
-// Today is the owner's own picture, cut into pieces, with live figures laid on it.
-// Numbers below are pixel positions in that 1152 x 2048 picture.
-function piece(src, x0, y0, width, height) {
-  const node = el('div', 'piece', image(src));
-  node.put = (content, x, y, size, cls) => {
-    const item = el('span', 'on ' + (cls || ''), content);
-    item.style.left = (x - x0) / width * 100 + '%';
-    item.style.top = (y - y0) / height * 100 + '%';
-    item.style.fontSize = size / width * 100 + 'cqw';
-    node.append(item);
-    return item;
-  };
-  node.tap = (label, hash, x, y, w, h) => {
-    const a = link('tap', hash);
-    a.setAttribute('aria-label', label);
-    a.style.left = (x - x0) / width * 100 + '%';
-    a.style.top = (y - y0) / height * 100 + '%';
-    a.style.width = w / width * 100 + '%';
-    a.style.height = h / height * 100 + '%';
-    node.append(a);
-  };
-  return node;
+// A footer that stays above the nav.
+const dock = (...children) => el('div', 'dock', ...children);
+const chip = (text, cls) => el('span', 'chip ' + (cls || ''), text);
+function gateRail(d, c, hash) {
+  const g = gateStates(d, c);
+  return el('div', 'rail', ...d.gates.map(name => {
+    const state = g.state(name);
+    const tone = state === 'FAIL' ? 'fail' : state === 'PASS' ? 'pass' : state === 'NOT RUN' ? 'idle' : 'flag';
+    const words = state.startsWith('PASS \u2022 ') ? state.slice(7).toLowerCase() : '';
+    return link('chip state ' + tone, hash, (state.startsWith('PASS') ? '\u2713 ' : state === 'FAIL' ? '\u2717 ' : '') +
+      (GATE_LABELS[name] || name) + (words ? ' \u2022 ' + words : ''));
+  }));
 }
-const money = v => v ? dollars(v) : dash;
-const tick = (node, key, value) => { node.dataset.tick = key; node.dataset.price = value || ''; };
-function todayArt(data) {
+function todayScreen(data, d) {
   const cards = data.cards.filter(ahead);
   const c = cards.find(x => x.selection_source === 'FUSION') || cards[0];
-  const top = piece('/d-top.webp', 22, 72, 1108, 946);
-  top.put(cards.length + (cards.length === 1 ? ' RACE' : ' RACES'), 490, 954, 25, 'chip');
-  top.tap('Known issues', '#feedback', 58, 105, 94, 84);
-  top.tap('Profile', '#profile', 1004, 103, 96, 86);
+  const top = el('div', 'today-hero', image('/today-hero.webp', 'JEDI Sports Intelligence: gold glove, horse and greyhound'),
+    el('div', 'tools', round('issues', '#feedback', 'Known issues'), round('profile', '#profile', 'Profile')));
   if (!c) {
     return [top, box(head('No race to run'), el('p', 'muted',
       'Next meeting: ' + (data.next_meeting_utc ? when(data.next_meeting_utc) : 'none loaded')))];
   }
   const locked = Boolean(c.price_taken);
-  const panels = piece('/d-panels.webp', 22, 1018, 1108, 402);
-  panels.put(locked ? 'LOCKED PRICE (AUD)' : 'PRICE NOW (AUD)', 308, 1157, 22);
-  const figure = panels.put(money(locked ? c.price_taken : c.price), 298, 1211, 66, 'gold');
-  tick(figure, 'top ' + c.ticket_id, locked ? c.price_taken : c.price);
-  if (locked) figure.dataset.count = c.price_taken;
-  panels.put(money(c.floor_price), 190, 1334, 40, 'gold');
-  panels.put(c.confidence ? (c.confidence * 100).toFixed(1) + '%' : dash, 857, 1177, 56, 'gold');
-  panels.put('UNCALIBRATED', 857, 1250, 20);
-  panels.put(c.stake ? c.stake.toFixed(1) + '% OF BANK' : dash, 672, 1345, 28, 'gold left');
-  if (c.confidence) {
-    const arc = svg('svg', {viewBox: '0 0 100 100', class: 'arc'}, svg('circle', {cx: 50, cy: 50, r: 45,
-      pathLength: 100, 'stroke-dasharray': c.confidence * 100 + ' 100', transform: 'rotate(-90 50 50)'}));
-    panels.put(arc, 697, 1187, 102);
-    const fill = panels.put('', 766, 1224, 10, 'fill left');
-    fill.style.width = c.confidence * 259 / 1108 * 100 + '%';
-  }
-  panels.tap('Open the card for ' + raceName(c), cardHash(c), 68, 1036, 1018, 344);
-  const tiles = cards.map(x => {
-    const hound = x.sport === 'GRY';
-    const t = piece(hound ? '/d-tile-hound.webp' : '/d-tile-horse.webp', 64, 1496, 500, 314);
-    t.put((SPORTS[x.sport] || x.sport).toUpperCase() + (x.race_no ? ' \u2013 RACE #' + x.race_no : ''), 313, 1616, 30);
-    t.put(x.price_taken ? 'LOCKED PRICE' : 'PRICE NOW', 196, 1676, 21);
-    tick(t.put(money(x.price_taken || x.price), 200, 1714, 38, 'gold'), x.ticket_id, x.price_taken || x.price);
-    t.put(money(x.floor_price), 427, 1714, 38, 'gold');
-    t.tap(raceName(x), cardHash(x), 64, 1496, 500, 314);
-    return t;
+  const value = locked ? c.price_taken : c.price;
+  const figure = el('span', 'price primary', value ? dollars(value) : dash);
+  figure.dataset.tick = 'top ' + c.ticket_id;
+  figure.dataset.price = value || '';
+  if (locked) figure.dataset.count = value;
+  const small = ['Floor ' + (c.floor_price ? dollars(c.floor_price) : dash),
+    'Confidence ' + (c.confidence ? (c.confidence * 100).toFixed(1) + '%' : dash),
+    'Stake ' + (c.stake ? c.stake.toFixed(1) + '%' : dash)].join(' \u2022 ');
+  const model = link('card model', cardHash(c),
+    el('div', 'head', micro(locked ? 'At locked price' : 'At price now'), chip('Uncalibrated', 'flag')),
+    figure, el('div', 'muted', raceName(c) + ' \u2022 ' + selection(c)), el('div', 'values num', small));
+  const rows = cards.map(x => {
+    const shown = x.price_taken || x.price;
+    const right = el('span', 'price side', shown ? dollars(shown) : dash);
+    right.dataset.tick = x.ticket_id;
+    right.dataset.price = shown || '';
+    return link('card pick', cardHash(x), headSlot(x.sport),
+      el('div', 'grow', el('strong', '', (SPORTS[x.sport] || x.sport) + (x.race_no ? ' \u2013 Race ' + x.race_no : '')),
+        el('span', 'muted small', [x.venue, clock(x.event_start_utc)].filter(Boolean).join(' \u2022 ')),
+        el('span', 'small', selection(x))),
+      el('div', 'end', right, micro(x.price_taken ? 'Locked' : 'Now')));
   });
-  const divider = piece('/d-divider.webp', 22, 1420, 1108, 74);
-  return [top, panels, divider, el('div', 'tiles', ...tiles),
-    el('div', 'under', cta(premium() ? 'View Full Card' : 'View Full Card with PREMIUM, AUD $49/month', raceName(c), cardHash(c)))];
+  return [top, el('p', 'micro center', 'WA racing \u2022 ' + cards.length + (cards.length === 1 ? ' race' : ' races') + ' to run'),
+    model, gateRail(d, c, '#gates/' + encodeURIComponent(c.ticket_id)), micro('Today\u2019s selections'), ...rows,
+    dock(primary(premium() ? 'View Operator Rows' : 'View Full Card with PREMIUM, AUD $49/month',
+      premium() ? '#operators/' + encodeURIComponent(c.ticket_id) : cardHash(c)))];
 }
 
 const screens = {
   async today() {
     if (!navigator.onLine) return offlineScreen();
-    const data = await api('/cards');
-    return todayArt(data);
+    const [data, d] = await Promise.all([api('/cards'), api('/self-test')]);
+    return todayScreen(data, d);
   },
   async locked(id) {
     if (!id) return screens.today();
@@ -428,30 +410,33 @@ const screens = {
     const [data, d] = await Promise.all([getData(id), api('/self-test')]);
     const c = data.card, at = encodeURIComponent(c.ticket_id), g = gateStates(d, c);
     const top = edgeHero(c);
-    if (c.price_taken) top.dataset.locked = '1';
-    const why = (icon, strong, small, mark) => item(icon, strong, small, el('span', 'tick', mark));
-    const separated = c.gates_failed === null || c.gates_failed === 'no reads' ? null : !c.gates_failed.split(',').includes('separation');
-    return [brand(badge(c.price_taken ? 'Locked card' : 'Not locked', 'lock')), top,
-      el('div', 'head', link('', '#today', '\u2039 Back to Today\u2019s Card'), micro(c.lock_time_utc ? 'Issued ' + clock(c.lock_time_utc) : 'Not issued')),
-      box(head(c.selection, badge(c.price_taken ? 'Locked at issue' : 'Not locked')), note(raceName(c) + ' \u2022 ' + about(c)),
-        why('card', 'Model separation', separated === null ? 'Not run for this race' : separated ? 'Clear of an even share of the field' : 'Too close to an even share of the field',
-          separated === null ? dash : separated ? '\u2713' : '\u2717'),
-        why('evidence', 'Price against floor', c.floor_price ? (belowFloor(c) ? 'Below floor, passed flagged' : 'At or above floor') + ' \u2022 uncalibrated' : 'No floor for this race',
-          c.floor_price && !belowFloor(c) ? '\u2713' : dash),
-        why('safer', 'All gates reviewed', flaggedWords(g), gateCount(g)),
-        c.lock_hash ? row('Lock hash', c.lock_hash.slice(0, 12)) : null),
-      box(strip(cell('Locked price', lockedPrice(c), 'Decimal \u2022 AUD'), cell('Floor price', price(c.floor_price), 'Uncalibrated'),
-          cell('Confidence', c.confidence ? (c.confidence * 100).toFixed(1) + '%' : dash, 'Uncalibrated'),
-          cell('Paper stake', c.stake ? c.stake.toFixed(2) + '%' : dash, 'Of bank \u2022 paper')),
-        note(c.closing_price ? 'Closing price ' + dollars(c.closing_price) : asAt(c))),
-      grid('', box(head('Evidence'), spark(c.points)), noFalsifier()),
-      el('div', '', bar(g.passed || 0, g.total), note(g.passed === null ? 'Gates not run' : g.passed + ' of ' + g.total + ' gates passed')),
+    top.classList.add('bleed');
+    const locked = Boolean(c.price_taken);
+    const figure = el('span', 'price locked-price', locked ? dollars(c.price_taken) : c.price ? dollars(c.price) : dash);
+    if (locked) { top.dataset.locked = '1'; figure.dataset.count = c.price_taken; }
+    const gateRow = (name, i) => {
+      const state = g.state(name);
+      const tone = state === 'FAIL' ? 'fail' : state === 'PASS' ? 'pass' : state === 'NOT RUN' ? 'idle' : 'flag';
+      return el('div', 'gate-row', el('span', 'mark', String(i + 1)), el('div', 'grow', el('strong', '', GATE_LABELS[name] || name)),
+        el('span', 'small state ' + tone, state));
+    };
+    const more = el('details', 'card disclosure', el('summary', '', 'Falsifier and gate results (' + gateCount(g) + ')'),
+      noFalsifier(), note(flaggedWords(g)), ...d.gates.map(gateRow), c.lock_hash ? row('Lock hash', c.lock_hash.slice(0, 12)) : null);
+    return [brand(badge(locked ? 'Locked card' : 'Not locked', 'lock')), top,
+      el('div', 'head', link('', '#today', '\u2039 Back to Today'), micro(c.lock_time_utc ? 'Issued ' + clock(c.lock_time_utc) : 'Not issued')),
+      el('div', 'center', micro(locked ? 'Locked price (AUD)' : 'Price now (AUD)'), figure,
+        el('div', 'values num', ['Floor ' + (c.floor_price ? dollars(c.floor_price) : dash),
+          'Confidence ' + (c.confidence ? (c.confidence * 100).toFixed(1) + '%' : dash),
+          'Stake ' + (c.stake ? c.stake.toFixed(1) + '%' : dash)].join(' \u2022 ')), chip('Uncalibrated', 'flag')),
+      box(head(c.selection), note(raceName(c) + ' \u2022 ' + about(c)),
+        note(c.closing_price ? 'Closing price ' + dollars(c.closing_price) : asAt(c)), spark(c.points)),
+      more,
       box(item('card', 'Full Analysis', 'Price movement and model', null, '#analytics/' + at),
         item('evidence', 'Gate results', 'Evidence gates', null, '#gates/' + at),
         item('ledger', 'Paper Trial Log', 'Track this card on the ledger', null, '#ledger')),
       box(head('All runners'), ...(data.runners.length ? data.runners.map(r => row(r.name, price(r.points[r.points.length - 1])))
         : [note('Prices start with the next fetch.')])),
-      cta('View Operator Rows', atIssue(c), '#operators/' + at)];
+      dock(primary('View Operator Rows', '#operators/' + at))];
   },
   async operators(id) {
     if (!id) return screens.today();
@@ -535,15 +520,18 @@ const screens = {
     const paper = r => !r.price_taken || !r.stake ? dash : r.outcome === 'WIN' ? '+' + (r.stake * (r.price_taken - 1)).toFixed(2) + '%'
       : r.outcome === 'LOSS' ? '-' + r.stake.toFixed(2) + '%' : dash;
     const stateWord = r => !r.outcome ? 'No result' : r.outcome + ' ' + r.confirm_status;
-    const rows = d.rows.flatMap(r => {
-      const form = el('details', '', el('summary', '', !r.outcome ? 'Record result' : r.confirm_status === 'CONFIRMED' ? 'Confirmed' : r.confirm_status === 'SELF-CONFIRMED' ? 'SELF-CONFIRMED' : r.outcome === 'UNSETTLED' ? 'UNSETTLED \u2022 resolve' : 'UNCONFIRMED \u2022 confirm'),
-        settleForm(r, who));
-      const holder = el('td', '', form);
-      holder.colSpan = 7;
-      return [line([day(r.event_start_utc || r.entered_at_utc), raceName(r),
-        r.price_taken ? dollars(r.price_taken) : dash, r.closing_price ? dollars(r.closing_price) : r.price_taken ? 'Pending' : dash,
-        clvCell(r.clv), stateWord(r), paper(r)], 'td'), el('tr', 'action', holder)];
-    });
+    const rows = d.rows.map(r => line([day(r.event_start_utc || r.entered_at_utc), raceName(r),
+      r.price_taken ? dollars(r.price_taken) : dash, r.closing_price ? dollars(r.closing_price) : r.price_taken ? 'Pending' : dash,
+      clvCell(r.clv), stateWord(r), paper(r)], 'td'));
+    const waiting = d.rows.filter(r => r.confirm_status !== 'CONFIRMED' &&
+      !(r.event_start_utc && new Date(r.event_start_utc) > new Date()));
+    const close = el('button', 'secondary-button', 'Close');
+    const sheet = el('div', 'sheet', el('div', 'head', el('h2', '', 'Results'), close),
+      ...waiting.map(r => el('section', 'inner-panel', el('strong', '', raceName(r) + ' \u2022 ' + r.selection),
+        note(stateWord(r)), settleForm(r, who))));
+    const open = el('button', 'primary-button', waiting.some(r => r.outcome) ? 'Confirm or record results' : 'Record result');
+    open.onclick = () => sheet.classList.add('open');
+    close.onclick = () => sheet.classList.remove('open');
     const settled = d.rows.filter(r => (r.confirm_status === 'CONFIRMED' || r.confirm_status === 'SELF-CONFIRMED') && (r.outcome === 'WIN' || r.outcome === 'LOSS'));
     const rate = settled.length ? (100 * settled.filter(r => r.outcome === 'WIN').length / settled.length).toFixed(1) + '%' : dash;
     const measured = settled.filter(r => r.clv !== null);
@@ -567,7 +555,7 @@ const screens = {
       box(head('Hash chain', badge(chainWords[d.chain.status], null, d.chain.status === 'BROKEN' ? 'loss' : '')),
         note(d.chain.tickets_checked + (d.chain.tickets_checked === 1 ? ' lock, ' : ' locks, ') + d.chain.results_checked + ' results checked.'),
         d.chain.failures.length ? note(d.chain.failures.join(', ')) : null),
-      secondary('Evidence Gates', '#gates')];
+      secondary('Evidence Gates', '#gates'), waiting.length ? dock(open) : null, waiting.length ? sheet : null];
   },
   async premium() {
     const start = el('button', 'secondary-button', 'Start PREMIUM \u2014 not on sale yet');
@@ -653,7 +641,7 @@ const screens = {
       stored('member') ? null : el('details', '', el('summary', '', 'Use a test token'), input, save),
       el('div', 'extra', row('Trial state', trial)));
     if (token()) api('/me').then(who => memberRows.replaceChildren(...(who.member_id
-      ? [row('Member', who.member_id), row('Renews on use, until', when(who.expires_at_utc)), row('Can record results', who.can_settle ? 'Yes' : 'No')]
+      ? [row('Member', who.member_id + (who.owner ? ' \u2022 Owner\u2019s phone' : '')), row('Renews on use, until', when(who.expires_at_utc)), row('Can record results', who.can_settle ? 'Yes' : 'No')]
       : [note('Using a pasted test token.')]))).catch(e => memberRows.replaceChildren(note(e.message)));
     const view = el('div', 'toggle');
     const full = stored('detail') === '1';
@@ -761,7 +749,10 @@ async function render(quiet) {
     const made = screens[screen](arg);
     try { return await made; }
     catch (e) {
-      return navigator.onLine ? [brand(), box(head('Unavailable'), el('p', 'muted', e.message)), primary('Profile', '#profile')]
+      const again = el('button', 'primary-button', 'Try again');
+      again.onclick = async () => { await join(); render(); };
+      return navigator.onLine ? [crest(), box(head(/sign in/i.test(e.message) ? 'Signing you in' : 'Unavailable'),
+        el('p', 'muted', e.message)), again]
         : await offlineScreen();
     } finally { fromMemory = false; }
   };
@@ -781,7 +772,7 @@ async function render(quiet) {
   // Then fetch again, and redraw only if something changed and nothing is being typed.
   const words = view.textContent;
   const next = await draw(false);
-  const typing = view.querySelector('details[open]') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+  const typing = view.querySelector('details[open], .sheet.open') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
   if (mine === latest && !typing && el('div', '', ...next.filter(Boolean)).textContent !== words) show(next, false);
 }
 
@@ -795,7 +786,7 @@ async function poll() {
     status = await res.json();
     document.querySelectorAll('.live').forEach(paintLive);
     const screen = (location.hash.slice(1) || 'today').split('/')[0];
-    if (before && before !== status.last_fetch_utc && ['today', 'card', 'analytics', 'gates', 'ledger'].includes(screen) && !view.querySelector('details[open]')) render(true);  // never under an open form
+    if (before && before !== status.last_fetch_utc && ['today', 'card', 'analytics', 'gates', 'ledger'].includes(screen) && !view.querySelector('details[open], .sheet.open')) render(true);  // never under an open form
   } catch (e) { /* the light keeps its last reading */ }
 }
 

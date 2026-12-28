@@ -138,7 +138,7 @@ def me():
             second = auth.second_member_exists(conn, member["member_id"])
         finally:
             conn.close()
-    return jsonify(second_member=second, member_id=member.get("member_id"), expires_at_utc=member.get("expires_at_utc"),
+    return jsonify(second_member=second, owner=member.get("owner", False), member_id=member.get("member_id"), expires_at_utc=member.get("expires_at_utc"),
                    can_settle=g.may_write)
 
 

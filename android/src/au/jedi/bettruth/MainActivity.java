@@ -34,7 +34,8 @@ public class MainActivity extends Activity {
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setTextZoom(100);  // the layout is designed at one text size
+        // Follow the phone's text size, up to the 1.3 the layout is tested at.
+        settings.setTextZoom(Math.round(Math.min(getResources().getConfiguration().fontScale, 1.3f) * 100));
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         final SharedPreferences prefs = getSharedPreferences("jedi", MODE_PRIVATE);
