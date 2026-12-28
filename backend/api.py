@@ -81,6 +81,7 @@ def overview():
                          "privacy": privacy.NOTICES[key]})
         return {"agents": listed, "providers": rows, "switched_off": list(providers.PAID.values()),
                 "used_today": dispatch.used_today(conn, now), "cap": dispatch.CAP,
+                "health": telemetry.engine_health(conn), "sharing": dispatch.may_send(),
                 "near_cap": dispatch.used_today(conn, now) >= 0.8 * dispatch.CAP,
                 "throttled": dispatch.throttled(conn, now), "owner": owner, "read_on": privacy.READ_ON,
                 "notes": coach.notes(conn, limit=30),
@@ -213,6 +214,16 @@ def set_limits():
         "measured_at_utc = excluded.measured_at_utc",
         (d["provider"], d["model"], d["rpm"], d["rpd"], engine.now_utc())))
     return jsonify(status="saved")
+
+
+@agents.post("/agents/selftest")
+def self_test():
+    if not _owner():
+        return _forbidden()
+    name = _body().get("provider")
+    if name not in providers.FREE:
+        raise ValueError("only the free providers can be tested")
+    return jsonify(dispatch.self_test(name))
 
 
 @agents.get("/agents/telemetry.csv")

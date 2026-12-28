@@ -22,6 +22,24 @@ def per_provider(conn):
         "FROM agent_call GROUP BY provider").fetchall()}
 
 
+def engine_health(conn):
+    """How often the Auditor vetoes, what each job has managed, and any model that changed."""
+    one = lambda sql: conn.execute(sql).fetchone()[0] or 0
+    asked = one("SELECT COUNT(*) FROM agent_call WHERE role = 'skeptic' AND status = 'OK'")
+    vetoed = one("SELECT COUNT(*) FROM agent_veto WHERE agent = 'SKEPTIC' AND call_id <> 'rules'")
+    jobs = [{"job": r[0], "calls": r[1], "answered": r[2]} for r in conn.execute(
+        "SELECT role, COUNT(*), SUM(CASE WHEN status = 'OK' THEN 1 ELSE 0 END) FROM agent_call "
+        "WHERE agent <> 'SELFTEST' GROUP BY role ORDER BY role").fetchall()]
+    served = {}
+    for provider, model, name in conn.execute(
+            "SELECT DISTINCT c.provider, c.model, s.served FROM ai_served s "
+            "JOIN agent_call c ON c.call_id = s.call_id").fetchall():
+        served.setdefault((provider, model), []).append(name)
+    return {"skeptic_asked": asked, "skeptic_vetoed": vetoed, "jobs": jobs,
+            "changed": [{"provider": p, "asked_for": m, "answered_as": sorted(names)}
+                        for (p, m), names in sorted(served.items()) if len(names) > 1]}
+
+
 def export(conn):
     out = io.StringIO()
     writer = csv.writer(out)

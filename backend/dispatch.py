@@ -144,6 +144,7 @@ def ask(agent, role, chain, system, user, parse, market_id=None, cycle=None):
                     break
                 retried = True
                 continue
+            _note_served(call_id)
             answer = parse(text)
             _finish(call_id, "OK" if answer is not None else "BAD", tokens, started)
             if answer is None:
@@ -152,6 +153,45 @@ def ask(agent, role, chain, system, user, parse, market_id=None, cycle=None):
             _cache[key] = (_clock().timestamp(), answer, provider, call_id)
             return answer, provider, call_id
     return None, "rules", "rules"
+
+
+def _note_served(call_id):
+    served = getattr(providers.last, "model", None)
+    if served:
+        store.run(lambda c: c.execute("INSERT OR IGNORE INTO ai_served (call_id, served) VALUES (?,?)",
+                                      (call_id, str(served)[:100])))
+
+
+# Invented for the test, so it can be sent to any provider without anyone's permission.
+TEST_NAMES = ("Paper Lantern", "Tin Whistle", "Blue Kettle")
+TEST_RACE = json.dumps({"race": "a made-up race", "runners": [
+    {"name": n, "recent_finishes": f} for n, f in zip(TEST_NAMES, ([1, 2, 1], [6, 8, 7], [4, 3, 5]))]})
+
+
+def self_test(provider):
+    """One real call with fictional data. Says whether the provider answers usably."""
+    claim = _reserve(provider, "sport", "SELFTEST", None, None)
+    if not claim:
+        usable, why, _ = store.run(lambda c: state(c, provider, _clock()))
+        return {"ok": False, "said": why if not usable else "Today's calls are used up."}
+    call_id, model = claim
+    started = time.monotonic()
+    try:
+        text, tokens = providers.call(provider, model,
+                                      'The data is fictional. Reply with JSON only: {"pick": a runner name, '
+                                      '"reason": one sentence}.', TEST_RACE)
+    except providers.Failed as exc:
+        _finish(call_id, str(exc.status), None, started)
+        return {"ok": False, "said": {"429": "Refused as too fast.", "TIMEOUT": "Took too long."}.get(
+            str(exc.status), "The call failed. Check the key and the model name.")}
+    _note_served(call_id)
+    found = parse_json(text) or {}
+    good = found.get("pick") in TEST_NAMES
+    _finish(call_id, "OK" if good else "BAD", tokens, started)
+    took = round(time.monotonic() - started, 1)
+    if not good:
+        return {"ok": False, "said": "It answered, but not in the form asked for."}
+    return {"ok": True, "said": f"Picked {found['pick']} in {took} s. {str(found.get('reason', ''))[:200]}"}
 
 
 def parse_json(text):

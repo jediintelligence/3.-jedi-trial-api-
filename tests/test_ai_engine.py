@@ -263,3 +263,33 @@ def test_nothing_goes_out_on_any_path_without_permission(monkeypatch):
     calls = fake(monkeypatch)
     monkeypatch.delenv("AI_DATA_PERMITTED", raising=False)
     assert dispatch.ask("COACH", "coach", ("groq",), "s", "u", str) == (None, "rules", "rules") and calls == []
+
+
+def test_the_self_test_sends_only_a_made_up_race_and_needs_no_permission(monkeypatch):
+    keys(monkeypatch)
+    monkeypatch.delenv("AI_DATA_PERMITTED", raising=False)
+    seen = []
+
+    def reply(provider, model, system, user):
+        seen.append(user)
+        providers.last.model = "model-a"
+        return '{"pick": "Paper Lantern", "reason": "Best recent finishes."}', 40
+
+    monkeypatch.setattr(providers, "call", reply)
+    found = dispatch.self_test("groq")
+    assert found["ok"] and seen == [dispatch.TEST_RACE]
+
+
+def test_a_model_that_changes_is_reported(monkeypatch):
+    keys(monkeypatch)
+    names = iter(["model-a", "model-b"])
+
+    def reply(provider, model, system, user):
+        providers.last.model = next(names)
+        return '{"pick": "Paper Lantern"}', 1
+
+    monkeypatch.setattr(providers, "call", reply)
+    dispatch.self_test("groq")
+    dispatch.self_test("groq")
+    changed = store.run(telemetry.engine_health)["changed"]
+    assert changed[0]["answered_as"] == ["model-a", "model-b"]

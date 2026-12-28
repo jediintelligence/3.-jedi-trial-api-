@@ -1143,6 +1143,16 @@ const agentName = name => {
 const noteRow = n => el('div', 'note-row', micro(sportName(n.sport) + (n.structural ? ' \u2022 STRUCTURAL' : '') + (n.provisional ? ' \u2022 PROVISIONAL' : '')), el('p', 'small', n.note), note('Card ' + n.ticket_id));
 const coachNotes = notes => box(head('Coach notes'), ...(notes.length ? notes.map(noteRow) : [note('No notes yet. The coach writes one for each wrong pick once results are in.')]));
 const changeRow = p => row(agentName(p.agent || '') + ' \u2022 ' + p.field.replace('_', ' '), {SHADOW: 'In shadow', WATCH: 'Being watched', PROMOTED: 'Promoted', REJECTED: 'Not better', CLOSED: 'Closed', DEMOTE_PENDING: 'Needs your call', 'PENDING MANUAL': 'Waiting for you', BINNED: 'Binned'}[p.status] || p.status);
+function engineBox(d) {
+  const h = d.health, on = d.providers.filter(p => p.on).length;
+  return box(head('AI engine', badge(on ? 'On' : 'Waiting for keys', null, on ? '' : 'off')),
+    row('Free providers ready', on + ' of ' + d.providers.length), row('Calls today', d.used_today + ' of ' + d.cap),
+    row('Race data to outside AI', d.sharing ? 'Allowed' : 'Blocked'),
+    row('Auditor asked', String(h.skeptic_asked)), row('Auditor vetoed', String(h.skeptic_vetoed)),
+    ...h.jobs.map(j => row(j.job + ' answers', j.answered + ' of ' + j.calls)),
+    ...h.changed.map(c => note(c.provider + ' changed model: ' + c.answered_as.join(', ') + '. Treat its record as a new one.')),
+    d.sharing ? null : note('Blocked until the data owner\u2019s terms are confirmed. Each provider\u2019s test uses a made-up race, so it works now.'));
+}
 function providerCard(p, owner, said) {
   const trains = {YES: 'Trains on free data', NO: 'Does not train', DEPENDS: 'Some models may train'}[p.privacy.trains];
   const source = link('secondary-button small-button', p.privacy.source, 'Their terms');
@@ -1157,6 +1167,18 @@ function providerCard(p, owner, said) {
     row('Seconds resting', String(p.breaker_s || 0)),
     row('Daily limit in use', p.limit ? String(p.limit.rpd) : 'Not measured'), badge(trains, null, p.privacy.trains === 'NO' ? '' : 'off'),
     note(p.privacy.says), source];
+  if (owner && p.on) {
+    const result = el('p', 'small', '');
+    const test = el('button', 'secondary-button', 'Test with a made-up race');
+    test.onclick = async () => {
+      test.disabled = true;
+      result.textContent = 'Asking\u2026';
+      try { const r = await send('/agents/selftest', {provider: p.id}); result.textContent = (r.ok ? 'Working. ' : 'Not working. ') + r.said; }
+      catch (e) { result.textContent = e.message; }
+      test.disabled = false;
+    };
+    parts.push(test, result);
+  }
   if (owner) {
     const field = (text, type) => {
       const i = el('input', 'field');
@@ -1204,6 +1226,7 @@ async function agentList() {
       ...list.map(a => item('self-test', agentName(a.name), 'Version ' + a.version + ' \u2022 ' + a.calls + ' calls', el('span', 'muted', '\u203a'), '#agents/' + a.name)))),
     coachNotes(d.notes),
     box(head('Changes waiting'), ...(d.proposals.length ? d.proposals.map(changeRow) : [note('None.')])),
+    engineBox(d),
     head('Providers'), note('What each does with what it is sent, read from its own pages on ' + (d.read_on || 'no date') + '.'),
     ...d.providers.map(p => providerCard(p, d.owner, said)),
     box(head('Switched off'), note('Paid, so never called: ' + d.switched_off.join(', ') + '.')),

@@ -6,12 +6,14 @@ it arrives with the measured limits. Nothing here ever returns or logs a key.
 """
 import json
 import os
+import threading
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 TIMEOUT = 15
+last = threading.local()  # .model: what the reply to this thread's latest call said answered
 MEASURED_FOR = timedelta(days=7)
 
 FREE = {
@@ -79,6 +81,7 @@ def _post(url, headers, body):
 def call(provider, model, system, user, post=_post):
     """(text, tokens or None). Raises Failed."""
     key = os.environ[FREE[provider]["env"][0]]
+    last.model = None
     try:
         if provider == "gemini":
             data = post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
@@ -86,6 +89,7 @@ def call(provider, model, system, user, post=_post):
                         {"systemInstruction": {"parts": [{"text": system}]},
                          "contents": [{"role": "user", "parts": [{"text": user}]}]})
             text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+            last.model = data.get("modelVersion")
             return text, data.get("usageMetadata", {}).get("totalTokenCount")
         url = {"groq": "https://api.groq.com/openai/v1/chat/completions",
                "openrouter": "https://openrouter.ai/api/v1/chat/completions"}.get(provider)
@@ -97,6 +101,7 @@ def call(provider, model, system, user, post=_post):
         if provider == "openrouter":  # only hosts that do not keep or train on what is sent
             body["provider"] = {"data_collection": "deny"}
         data = post(url, {"Authorization": f"Bearer {key}"}, body)
+        last.model = data.get("model")
         return data["choices"][0]["message"]["content"], (data.get("usage") or {}).get("total_tokens")
     except (KeyError, IndexError, TypeError):
         raise Failed("ERROR") from None

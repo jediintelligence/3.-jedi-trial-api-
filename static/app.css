@@ -531,3 +531,14 @@ body[data-screen=today] .tile2>img{height:26px}
 .ledger-table td::before{content:attr(data-label);color:var(--faint);font-size:10px;letter-spacing:1.4px;text-transform:uppercase;text-align:left}}
 .drag{align-self:flex-end;margin:-6px -4px -10px;min-width:44px;min-height:32px;text-align:right;font-size:20px;color:var(--muted);touch-action:none;cursor:grab;user-select:none}
 .play-card.lifted{opacity:.5;border-style:dashed}
+
+/* House rules: gold is solid on text, nothing loops on the frame or faster than 2.4s. */
+body{font-variant-numeric:tabular-nums}
+.wordmark,h1,h2,h3,.price,.verdict,.title,.tick,.today-head .full-title{background:none;-webkit-background-clip:border-box;background-clip:border-box;color:var(--gold-300);-webkit-text-fill-color:currentColor}
+@media (prefers-reduced-motion:no-preference){
+nav a[aria-current]::before{animation:none;opacity:.6}
+body::after{animation:none}
+.live.on .dot{animation-duration:2.4s}
+.play-card.shadow{animation:breathe 2.4s ease-in-out infinite;box-shadow:0 0 10px var(--gold-500);border-color:var(--gold-300)}
+@keyframes breathe{50%{opacity:.72}}
+}
