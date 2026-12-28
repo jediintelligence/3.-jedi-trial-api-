@@ -510,7 +510,7 @@ function boardRow(r, n, commission) {
       el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, kindWords(l), when(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
     el('div', 'head', value, el('span', 'muted small num', (p * 100).toFixed(1) + '% chance')),
     el('div', 'tabs marks', r.stale ? badge('STALE', null, 'loss') : null, r.market_only ? badge('MARKET-ONLY', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing),
-    shop, r.actionable || held ? add : el('span', 'muted small', 'Can be acted on in the last 30 minutes.'), ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
+    shop, one && one.ticket_id ? secondary('Pick detail', '#pick/' + encodeURIComponent(one.ticket_id)) : null, r.actionable || held ? add : el('span', 'muted small', 'Can be acted on in the last 30 minutes.'), ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
 }
 function slipBox(d) {
   const legs = [...slip.values()];
@@ -597,22 +597,28 @@ async function trackBox() {
   return block;
 }
 async function boardsScreen() {
+  const tabs = toggles(view_.horizon, [...HORIZONS_SHOWN, ['futures', 'FUTURES']], v => { view_.horizon = v; });
+  if (view_.horizon === 'futures') {
+    const [first, heading, ...rest] = await futuresScreen();
+    return [first, title('Boards'), jediMenu('boards'), tabs, ...rest];
+  }
+  if (view_.board === 'multis') view_.board = 'singles';
   const d = await api('/boards?horizon=' + view_.horizon);
   const rows = d[view_.board].filter(r => !view_.sport || (r.sports || [r.sport]).includes(view_.sport));
   const why = {singles: 'No open market in this window yet.', multis: 'No multi yet. It needs a pick that passed every gate, and one other sport.',
     best: 'No open market in this window yet.'}[view_.board];
-  return [brand(), title('Boards'), note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
+  return [brand(), title('Boards'), jediMenu('boards'), el('h2', '', boardTime(d[view_.board].flatMap(r => r.legs || [r]))), note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
     d.price_limit ? note('At most ' + d.price_limit.markets + ' markets are priced a day (' + d.price_limit.pulls + ' pulls of up to ' + d.price_limit.cap + '). ' + d.price_limit.used + ' of ' + d.price_limit.pulls + ' used today.') : null,
     d.taps ? box(row('Tapped locks today', d.taps.used + ' of ' + d.taps.limit), note('Each tap spends one fetch. The count resets at midnight Perth time.')) : null,
     await trackBox(),
-    toggles(view_.horizon, [['today', 'Next 24 hours'], ['48h', '24 to 48 hours'], ['week', '2 to 7 days']], v => { view_.horizon = v; }),
+    tabs, windowNote(view_.horizon),
     el('div', 'rail', ...[{id: '', name: 'All', markets: null}, ...d.rail].map(x => {
       const b = el('button', x.id === view_.sport ? 'primary-button small-button' : 'secondary-button small-button',
         x.name + (x.temporary ? ' (TEMPORARY)' : '') + (x.markets === null ? '' : ' ' + x.markets));
       b.onclick = () => { view_.sport = x.id; render(true); };
       return b;
     })),
-    toggles(view_.board, [['singles', 'Singles'], ['multis', 'Multis'], ['best', 'Best 20']], v => { view_.board = v; }),
+    toggles(view_.board, [['singles', 'Singles'], ['best', 'Best 20']], v => { view_.board = v; }),
     ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(note(why))]),
     slipBox(d), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
 }
@@ -641,6 +647,142 @@ async function futuresScreen() {
     ...(held.length ? held : [box(note('Nothing held yet.'))]), head('Open futures markets'),
     ...(offered.length ? offered : [box(note('None loaded yet.'))]), secondary('Back to Ledger', '#ledger')];
 }
+// The engine screens, in the order of the design preview. Names and wording come from it.
+const jediMenu = here => el('div', 'rail', ...[['boards', 'Boards'], ['multis', 'Multis'], ['jedi', 'Master Jedi'], ['staff', 'Coaching Staff'],
+  ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['ledger', 'Ledger'], ['foundations', 'Foundations']]
+  .map(([id, text]) => link((id === here ? 'primary-button' : 'secondary-button') + ' small-button', '#' + id, text)));
+const standby = () => badge('STANDBY \u2022 awaiting activation', null, 'off');
+// STANDBY until the server has recorded a call for that agent.
+const agentState = (list, sheet) => {
+  const found = list.find(a => a.name === sheet);
+  return found && found.calls ? badge(found.calls + (found.calls === 1 ? ' call' : ' calls') + ' recorded') : standby();
+};
+const boardTime = rows => {
+  const latest = rows.map(r => r.priced_utc).filter(Boolean).sort().pop();
+  return 'BOARD AS AT ' + (latest ? new Date(latest).toLocaleTimeString('en-AU', {timeZone: 'Australia/Perth', hourCycle: 'h23', hour: '2-digit', minute: '2-digit'}) : dash);
+};
+const HORIZONS_SHOWN = [['today', 'TODAY'], ['48h', '48 HOURS'], ['week', 'WEEK']];
+const limitNote = d => d.price_limit ? note('At most ' + d.price_limit.markets + ' markets are priced a day (' + d.price_limit.pulls + ' pulls of up to ' + d.price_limit.cap + '). ' + d.price_limit.used + ' of ' + d.price_limit.pulls + ' used today.') : null;
+const windowNote = h => note({today: 'Races and matches in the next 24 hours.', '48h': '24 to 48 hours from now.', week: '2 to 7 days from now.'}[h]);
+
+async function multisScreen() {
+  if (view_.horizon === 'futures') view_.horizon = 'today';
+  const d = await api('/boards?horizon=' + view_.horizon);
+  return [brand(), title('Multis'), jediMenu('multis'), el('h2', '', boardTime(d.multis.flatMap(m => m.legs))),
+    note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
+    toggles(view_.horizon, HORIZONS_SHOWN, v => { view_.horizon = v; }), windowNote(view_.horizon),
+    ...(d.multis.length ? d.multis.map((r, i) => boardRow(r, i + 1, d.commission))
+      : [box(note('No multi yet. It needs a pick that passed every gate, and one other sport.'))]), slipBox(d)];
+}
+
+async function pickScreen(id) {
+  if (!id) return boardsScreen();
+  if (!premium()) return screens.locked(id);
+  const [c, d, agents] = await Promise.all([getCard(id), api('/self-test'), api('/agents/data')]);
+  const g = gateStates(d, c);
+  const share = v => v ? (v * 100).toFixed(1) + '%' : dash;
+  const now = c.price_taken || c.price;
+  const vote = (who, sheet) => el('div', 'note-row', el('strong', '', who), agentState(agents.agents, sheet));
+  const sport = c.sport === 'BOX' ? 'COMBAT' : c.sport;
+  const team = TEAMS.find(t => t[0] === sport);
+  const verdict = g.passed === null ? 'The rules have not been run for this one.'
+    : c.gates_failed === '' && !c.veto_reason ? 'Passes the rules (' + gateCount(g) + ').' : 'Does not pass: ' + (c.veto_reason || c.gates_failed) + '.';
+  return [brand(), title(c.selection), jediMenu('pick'), art(c.sport), note(raceName(c) + ' \u2022 ' + about(c)),
+    grid('', box(cell('Price', now ? dollars(now) : dash, c.price_taken ? 'Locked' : 'Latest')),
+      box(cell('Market', share(now ? 1 / now : 0), 'Implied by price')),
+      box(cell('Engine', marketOnly(c) ? dash : share(c.confidence), marketOnly(c) ? 'Market only' : 'Uncalibrated'))),
+    box(head('Voices'), vote('Price Coach', 'PRICE'),
+      ...(team ? [vote(team[2] + ' \u2022 Form AI', sport + '_FORM'), vote(team[3] + ' \u2022 Structure AI', sport + '_STRUCTURE')] : []),
+      vote('The Skeptic', 'SKEPTIC'), vote('Conditions Coach', 'WEATHER'),
+      note('No voice is shown as For or Against until it has really spoken on this pick. The rules answer in their place.')),
+    box(head('Master Jedi verdict'), el('p', 'small', verdict),
+      note(c.price_taken ? 'Locked on paper at ' + dollars(c.price_taken) + ', ' + clock(c.lock_time_utc) + '. It cannot be edited.' : 'Not locked.')),
+    secondary('Full card', '#card/' + encodeURIComponent(id))];
+}
+
+const STEPS = [['Price check', 'Only fair, complete markets get through.'], ['Price Coach', 'Watches which way the money is moving.'],
+  ['Form AI + Structure AI', 'The two sport specialists each give their read.'], ['The Skeptic', 'Argues against the pick.'],
+  ['Master Jedi', 'Combines the voices into one call.'], ['Rule gate', 'Hard rules. No AI can override them.'],
+  ['Paper lock', 'Stamped with time and price.'], ['Settle and review', 'One lesson written for every miss.'],
+  ['Evolution', 'Better methods are tested on the side first.']];
+const stepRow = ([name, text], i) => el('div', 'gate-row', el('span', 'mark', String(i + 1)), el('div', 'grow', el('strong', '', name), el('span', 'muted small', text)));
+async function jediScreen() {
+  const d = await api('/agents/data');
+  return [brand(), title('Master Jedi'), jediMenu('jedi'),
+    el('div', 'hero', image('/hero-ledger.webp', 'Two gold boxers'), el('div', 'shade', micro('Head coach of the engine'))),
+    agentState(d.agents, 'COACH'), box(head('From price to lesson'), ...STEPS.map(stepRow)),
+    note('Working today: price check, rule gate, paper lock, ledger. An AI voice counts as STANDBY until it has made a recorded call.'),
+    coachNotes(d.notes), secondary('Evidence Gates', '#gates')];
+}
+
+const STAFF = [['Master Jedi', 'Head coach', 'Reviews settled results, writes one lesson per wrong pick. Proposes changes; never applies them itself.', 'COACH'],
+  ['Price Coach', 'Market', 'Reports price drift between fetches.', 'PRICE'], ['The Skeptic', 'Devil\u2019s advocate', 'Argues against every shortlisted pick.', 'SKEPTIC'],
+  ['Scratchings Scout', 'Late mail', 'Vetoes only runners the data shows as withdrawn.', 'SCRATCHINGS'],
+  ['Conditions Coach', 'Weather and track', 'Acts only on a measured wet track or strong wind.', 'WEATHER'],
+  ['Risk Warden', 'Rules, not an AI', 'Caps, gates and paper stakes. Cannot be talked round.', null],
+  ['Evolution Coach', 'Improvement', 'Runs new ideas in the shadows and keeps score.', null]];
+async function staffScreen() {
+  const d = await api('/agents/data');
+  return [brand(), title('Coaching Staff'), jediMenu('staff'), note('The bench behind every sport.'),
+    ...STAFF.map(([name, role, text, sheet]) => box(head(name), micro(role), el('p', 'small', text),
+      sheet ? agentState(d.agents, sheet) : badge('Rules in code')))];
+}
+
+const TEAMS = [['TB', 'Thoroughbred', 'Blaze', 'Rail', 'draw, weight and track'], ['HRN', 'Harness', 'Stride', 'Sulky', 'draw, gait and conditions'],
+  ['GRY', 'Greyhound', 'Dash', 'Trap', 'box draw, weight and track'], ['AFL', 'AFL', 'Boot', 'Zone', 'venue, rest and line-up'],
+  ['NRL', 'NRL', 'Tackle', 'Ruck', 'venue, rest and line-up'], ['NBA', 'NBA', 'Hoop', 'Tempo', 'venue, rest and line-up'],
+  ['TENNIS', 'Tennis', 'Ace', 'Baseline', 'surface, schedule and rest'], ['CRICKET', 'Cricket', 'Willow', 'Wicket', 'venue, pitch and line-up'],
+  ['COMBAT', 'Combat', 'Jab', 'Guard', 'schedule, rest and match-up']];
+async function teamsScreen() {
+  const d = await api('/agents/data');
+  const one = (name, kind, text, sheet) => el('div', 'inner-panel', el('strong', '', name), micro(kind), el('p', 'muted small', text), agentState(d.agents, sheet));
+  return [brand(), title('Sport AI Teams'), jediMenu('teams'), note('Nine sports, eighteen AIs. Form AI reads how they have been going. Structure AI reads how the set-up favours them.'),
+    ...TEAMS.map(([code, sport, form, structure, weighs]) => box(head(sport), ART[code] ? art(code) : null,
+      grid('two', one(form, 'Form AI', 'Recent results and figures.', code + '_FORM'),
+        one(structure, 'Structure AI', 'Weighs ' + weighs + '.', code + '_STRUCTURE'))))];
+}
+
+async function evolutionScreen() {
+  const d = await api('/agents/data');
+  const stages = [['Propose', 'A coach suggests a new method after reviewing misses.'], ['Shadow run', 'It predicts beside the champion but counts for nothing.'],
+    ['Score', 'Both are measured on the same settled markets.'],
+    ['Promote', 'It goes live only after 14 days and 100 settled picks on which it scored better. If it cannot be scored, you decide.']];
+  return [brand(), title('Evolution Lab'), jediMenu('evolution'), note('Nothing is promoted on a hunch. A challenger must prove it on settled results.'),
+    box(...stages.map(stepRow)),
+    box(head('Changes on trial'), ...(d.proposals.length ? d.proposals.map(changeRow) : [note('None yet.')]))];
+}
+
+const PLUGIN_NAMES = ['Live odds', 'Runner profile', 'Weather and track', 'Scratchings', 'News window', 'Price checks', 'Gate results', 'Ledger'];
+async function pluginsScreen() {
+  return [brand(), title('Plugins'), jediMenu('plugins'), note('Tools each AI can carry.'),
+    box(el('div', 'chips', ...PLUGIN_NAMES.map(p => badge(p)))),
+    note('Live odds means the delayed Betfair feed. News is typed by hand: there is no news feed yet. Open an agent to see what it may look at.'),
+    secondary('All agents', '#agents')];
+}
+
+const CASES = [
+  ['Bill Benter', 'Horses, Hong Kong', 'Computer model blended with the public odds. Reported close to US$1 billion.', 'Your own form view plus the market beats either alone.', 'Blend is built. Form AIs not switched on.', 'https://www.bloomberg.com/news/features/2018-05-03/the-gambler-who-cracked-the-horse-racing-code', 'Bloomberg'],
+  ['Alan Woods', 'Horses, Hong Kong', 'Australian who teamed with Benter, then ran his own computer syndicate. Fortune estimated at $670 million.', 'Keep records and keep feeding the model.', 'Ledger is built.', 'https://qldbridge.com.au/players/alan-woods', 'qldbridge.com.au'],
+  ['Zeljko Ranogajec', 'Racing and more', 'Australian syndicate turning over a reported $3 billion plus a year, helped by rebates.', 'Rebates matter at huge volume.', 'Not available to us for free.', 'https://www.canberratimes.com.au/story/5408800/meet-the-joker-the-australian-who-is-the-biggest-gambler-in-the-world/', 'Canberra Times'],
+  ['Tony Bloom', 'Football', 'Statistical models through Starlizard. A High Court claim alleged about \u00a3600m a year; that is an allegation.', 'Price the game yourself, then compare.', 'Not built.', 'https://www.racingpost.com/news/britain/high-court-case-alleges-tony-blooms-betting-empire-makes-600m-a-year-so-what-do-we-know-about-his-starlizard-syndicate-aNlkE7t8daxQ/', 'Racing Post'],
+  ['Matthew Benham', 'Football', 'Used a published score model, then founded Smartodds.', 'Good published science is a strong start.', 'Not built.', 'https://en.wikipedia.org/wiki/Matthew_Benham', 'Wikipedia']];
+const WARNINGS = [
+  ['Kaunitz research team', 'Soccer, 2017 paper', 'Made money by spotting odds out of line with other bookmakers. Then their accounts were limited.', 'Winning can get you restricted.', 'Not built. Needs several bookmakers.', 'https://arxiv.org/abs/1710.02824', 'arXiv'],
+  ['Centaur Galileo fund', 'Sports fund, London', 'Launched 2010, liquidated with investor money lost.', 'Good software claims are not proof.', 'Paper only until results are scored.', 'https://complianceweek.com/first-ever-sports-betting-hedge-fund-craps-out/16908.article', 'Compliance Week'],
+  ['Courtside data race', 'Tennis, 2014', 'A data scout was arrested at the Australian Open. The charge was later dropped.', 'Speed games are not ours to play.', 'No in-play betting.', 'https://www.sbs.com.au/news/article/charge-dropped-in-vic-courtsiding-case/1dilma2cg', 'SBS']];
+const caseBox = ([name, sport, what, lesson, us, url, source]) => {
+  const out = el('a', 'small', 'Source: ' + source);
+  out.href = url; out.target = '_blank'; out.rel = 'noopener noreferrer';
+  return box(head(name), micro(sport), el('p', 'small', what), el('p', 'small', 'Lesson: ' + lesson), el('p', 'muted small', 'Our app: ' + us), out);
+};
+async function foundationsScreen() {
+  return [brand(), title('Foundations'), jediMenu('foundations'), note('Who has beaten the market. Checked 28 Dec 2026. Winnings are reported figures, not audited.'),
+    ...CASES.map(caseBox), head('Where it went wrong'), note('Three real cases, then two common traps.'), ...WARNINGS.map(caseBox),
+    box(head('Too little data'), el('p', 'small', 'A model learns luck instead of form. New ideas run in the shadows first.')),
+    box(head('Staking too big'), el('p', 'small', 'One bad run empties the bank. Paper stakes are capped, and small while unproven.')),
+    link('secondary-button', '#support', 'Safer gambling \u2022 1800 858 858')];
+}
+
 // The AI engine pages. The server holds the sheets; only the owner can change one.
 const sportName = code => ({...SPORTS, AFL: 'AFL', NRL: 'NRL', NBA: 'NBA', TENNIS: 'Tennis', CRICKET: 'One-day cricket', COMBAT: 'UFC and boxing', SHARED: 'Every sport'}[code] || code);
 const agentName = name => {
@@ -922,7 +1064,7 @@ const screens = {
     const clvCell = (v, sampled) => el('div', '', el('span', '', v === null ? dash : signed(v)), clvBar(v), sampled ? el('span', 'muted small', 'CLV SAMPLED') : null);
     const paper = r => !r.price_taken || !r.stake || !['CONFIRMED', 'SELF-CONFIRMED'].includes(r.confirm_status) ? dash : r.outcome === 'WIN' ? '+' + (r.stake * (r.price_taken - 1)).toFixed(2) + '%'
       : r.outcome === 'LOSS' ? '-' + r.stake.toFixed(2) + '%' : dash;
-    const stateWord = r => !r.outcome ? 'No result' : r.outcome + ' ' + r.confirm_status;
+    const stateWord = r => !r.outcome ? 'PENDING' : r.outcome + ' ' + r.confirm_status;
     const book = d.rows.filter(r => r.market_type === 'FUTURES');
     const daily = d.rows.filter(r => r.market_type !== 'FUTURES');
     const rows = daily.map(r => line([day(r.event_start_utc || r.entered_at_utc), raceName(r),
@@ -947,15 +1089,17 @@ const screens = {
     const g = gateStates(self, upcoming.find(x => x.selection_source === 'FUSION') || upcoming[0] || null);
     const chainWords = {VERIFIED: 'VERIFIED', BROKEN: 'BROKEN', EMPTY: 'NOTHING TO VERIFY'};
     const key = (icon, name, small) => el('div', 'cell', glyph(icon), el('strong', '', name), el('span', 'muted small', small));
-    return [brand(),
+    return [brand(), jediMenu('ledger'),
       el('div', 'hero tall', image('/hero-ledger.webp', 'Two gold boxers'), el('div', 'shade', el('div', 'hero-text', micro('Ledger'),
-        el('h1', '', 'RECORD & EVIDENCE GATES'), el('div', 'small', 'Paper trial. Every selection logged.'), badge('Paper trial \u2022 No wager placed in app')))),
+        el('h1', '', 'RECORD & EVIDENCE GATES'), el('div', 'small', 'Paper only. No real money moves.'), badge('Paper trial \u2022 No wager placed in app')))),
       grid('four', box(cell('Strike rate', rate, settled.length + ' settled')), box(cell('Wilson', dash, 'Not measured')),
         box(cell('Gates', gateCount(g), 'Next card')), box(cell('Avg CLV', average, measured.length + ' measured, ' + measured.filter(r => r.clv_sampled).length + ' CLV SAMPLED'))),
       box(head('Sign-off', badge(d.blockers.length ? 'Blocked' : 'Nothing outstanding', null, d.blockers.length ? 'loss' : '')),
         ...d.blockers.map(note), note('Races and futures. A self-confirm does not move the trial out of PENDING.')),
       box(head('Price model (AUD)'), strip(key('lock', 'Locked price', 'At issue'), key('card', 'Floor price', 'Minimum odds'),
         key('ledger', 'Paper stake', '% of bank'))),
+      box(head('Waiting for a result', badge(daily.filter(r => !r.outcome && r.price_taken).length + ' PENDING')),
+        ...daily.filter(r => !r.outcome && r.price_taken).map(r => row(r.selection + ' \u2022 ' + raceName(r) + ' \u2022 ' + dollars(r.price_taken), badge('PENDING', null, 'off')))),
       box(head('Ledger record', badge(daily.length + (daily.length === 1 ? ' lock' : ' locks'))), rows.length ? null : note('No locked card yet.'),
         el('div', 'scroll', el('table', 'ledger-table', line(['Date', 'Card', 'Locked', 'Closing', 'CLV', 'Result', 'Paper P/L'], 'th'), ...rows)),
         rows.length ? null : clvBar(null), note('CLV is locked over closing price, less one. A full bar is 10%.')),
@@ -1084,6 +1228,14 @@ const screens = {
     return name ? agentSheet(name) : agentList();
   },
   async boards() { return boardsScreen(); },
+  async multis() { return multisScreen(); },
+  async pick(id) { return pickScreen(id); },
+  async jedi() { return jediScreen(); },
+  async staff() { return staffScreen(); },
+  async teams() { return teamsScreen(); },
+  async evolution() { return evolutionScreen(); },
+  async plugins() { return pluginsScreen(); },
+  async foundations() { return foundationsScreen(); },
   async futures() { return futuresScreen(); },
   async offline() { return offlineScreen(); }
 };
@@ -1155,7 +1307,7 @@ async function render(quiet) {
   const mine = ++latest;
   document.body.classList.toggle('simple', screen === 'profile' && stored('detail') !== '1');
   document.querySelectorAll('nav a').forEach(a =>
-    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', boards: 'today', futures: 'ledger'}[screen] || screen)
+    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', multis: 'boards', pick: 'boards', futures: 'boards', staff: 'jedi', teams: 'jedi', evolution: 'jedi', plugins: 'jedi', foundations: 'jedi'}[screen] || screen)
       ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   const arg = decodeURIComponent(rest.join('/'));
   const draw = async memory => {

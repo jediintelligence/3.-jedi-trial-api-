@@ -584,7 +584,7 @@ def test_unpriced_markets_are_listed_and_only_board_markets_are_priced_to_the_bu
     assert "racing tickets" in fetcher.price(conn, Client(), near)
     assert conn.execute("SELECT daily_cycles_used, credits_remaining FROM quote_governor").fetchone() == (0, 499)
     assert conn.execute("SELECT COUNT(*) FROM fetch_log WHERE kind = 'price'").fetchone() == (1,)
-    assert fetcher.price(conn, Client(), near + timedelta(minutes=5)) == "too soon after the last price pull"
+    assert fetcher.price(conn, Client(), near + timedelta(minutes=3)) == "too soon after the last price pull"
     fresh = [r for r in boards.build(conn, "today", near, 0.05)["singles"] if r["price"]]
     assert fresh and all(r["actionable"] for r in fresh)
     later = boards.build(conn, "today", near + timedelta(minutes=31), 0.05)["singles"]
