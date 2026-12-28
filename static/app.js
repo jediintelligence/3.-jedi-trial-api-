@@ -26,8 +26,8 @@ const clock = iso => iso ? new Date(iso).toLocaleTimeString('en-AU', {timeZone: 
 const stored = key => { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } };
 const keep = (key, v) => { try { localStorage.setItem(key, v); return true; } catch (e) { return false; } };
 const token = () => stored('token');
-// Screen preview only. Nothing is on sale and nothing can be charged.
-const premium = () => stored('premiumPreview') === '1';
+// Trial: every member starts PREMIUM ACTIVE so selections show. Nothing is on sale or charged.
+const premium = () => stored('premiumPreview') !== '0';
 
 async function api(path) {
   const res = await fetch(path, {headers: {Authorization: 'Bearer ' + token()}});
@@ -52,11 +52,13 @@ const lockedPrice = c => {
 };
 const floorPrice = c => c.floor_price ? el('span', 'num', dollars(c.floor_price), tag('Uncalibrated')) : num(dash);
 const modelShare = c => c.confidence ? el('span', 'num', (c.confidence * 100).toFixed(1) + '%', tag('Uncalibrated')) : num(dash);
-const paperStake = c => num(c.stake ? c.stake.toFixed(2) + ' paper' : dash);
+const paperStake = c => num(c.stake ? c.stake.toFixed(2) + '% of bank' : dash);
 const belowFloor = c => (c.gates_flags || '').includes('BELOW_FLOOR') && c.selection_source === 'FUSION';
 
 const SPORTS = {TB: 'Horse', HRN: 'Harness', GRY: 'Greyhound'};
-const SPORTS_LINE = 'HORSE \u2022 GREYHOUND \u2022 BOXING \u2022 UFC \u2022 CRICKET';
+const SPORTS_LINE = 'HORSE \u2022 GREYHOUND \u2022 INTELLIGENCE';
+// Only Betfair is held. These three are what a best price needs.
+const BOOKS = [['tabtouch', 'TABtouch'], ['sportsbet', 'Sportsbet'], ['ladbrokes', 'Ladbrokes']];
 const GATE_LABELS = {mode: 'Mode', quorum: 'Quorum', slope: 'Slope', psi: 'PSI', band: 'Band', fresh: 'Fresh',
   veto: 'Veto', skeptic: 'Skeptic', coverage: 'Coverage', separation: 'Separation', floor: 'Floor price'};
 const getData = id => api('/cards/' + encodeURIComponent(id));
@@ -69,19 +71,22 @@ const selection = c => premium() ? c.selection : 'PREMIUM only';
 const cardHash = c => (premium() ? '#card/' : '#locked/') + encodeURIComponent(c.ticket_id);
 const asAt = c => c.fetched_at_utc ? 'Price at ' + clock(c.fetched_at_utc) : 'No price recorded';
 
-// Per gate, from what the fetch stored for this race. Null results mean it never ran.
+// Per gate, from what the fetch stored for this race. An unmeasured or
+// uncalibrated gate passes, and says so on its row.
 function gateStates(d, c) {
   const failed = c && c.gates_failed !== null && c.gates_failed !== 'no reads' ? c.gates_failed.split(',') : null;
   const flags = (c && c.gates_flags) || '';
-  const state = n => !failed ? 'NOT RUN' : !d.stub_mode && n === 'veto' ? 'NO REAL DATA'
-    : failed.includes(n) ? 'FAIL' : n === 'quorum' && flags.includes('DEGRADED') ? 'DEGRADED'
-    : n === 'floor' && flags.includes('BELOW_FLOOR') ? 'BELOW FLOOR'
-    : !d.stub_mode && ['mode', 'slope', 'psi', 'floor'].includes(n) ? 'UNCALIBRATED' : 'PASS';
-  // Only a measured pass counts; uncalibrated and unmeasured rows never do.
-  const passed = failed ? d.gates.filter(n => state(n) === 'PASS' || state(n) === 'DEGRADED').length : null;
-  return {state, passed, total: d.gates.length};
+  const open = !d.calibration_exists && !d.stub_mode;
+  const flag = n => open && n === 'mode' ? 'UNCALIBRATED' : open && (n === 'slope' || n === 'psi') ? 'UNMEASURED'
+    : !d.stub_mode && n === 'veto' ? 'NO DATA' : n === 'quorum' && flags.includes('DEGRADED') ? 'DEGRADED'
+    : n === 'floor' && flags.includes('BELOW_FLOOR') ? 'BELOW FLOOR' : open && n === 'floor' ? 'UNCALIBRATED' : '';
+  const state = n => !failed ? 'NOT RUN' : failed.includes(n) ? 'FAIL' : flag(n) ? 'PASS \u2022 ' + flag(n) : 'PASS';
+  const passed = failed ? d.gates.filter(n => !failed.includes(n)).length : null;
+  const flagged = failed ? d.gates.filter(n => !failed.includes(n) && flag(n)).length : 0;
+  return {state, passed, flagged, total: d.gates.length};
 }
-const gateCount = g => g.passed === null ? 'Not run' : g.passed + '/' + g.total + ' passed';
+const gateCount = g => g.passed === null ? 'Not run' : g.passed + '/' + g.total;
+const flaggedWords = g => g.passed === null ? 'Not run for this race' : g.flagged ? g.flagged + ' passed flagged' : 'None flagged';
 
 const image = (src, alt) => { const i = el('img'); i.src = src; i.alt = alt || ''; return i; };
 const link = (cls, hash, ...children) => { const a = el('a', cls, ...children); a.href = hash; return a; };
@@ -115,12 +120,34 @@ function liveMark() {
   return node;
 }
 // Header wordmark is held as in the pictures until the owner names it.
+const round = (icon, hash, label) => { const a = link('round', hash, glyph(icon)); a.setAttribute('aria-label', label); return a; };
+// Side header: card and ledger pictures.
 const brand = right => el('header', 'brand', image('/glove.webp'),
-  el('div', '', el('div', 'wordmark', 'JEDI'), micro('Sports Intelligence')), liveMark(), right || null);
+  el('div', 'grow', el('div', 'wordmark', 'JEDI'), micro('Sports Intelligence')), liveMark(), right || null);
+// Centred header: today and operator pictures carry the full name and both buttons.
+const masthead = () => el('header', 'mast full',
+  el('div', 'tools', round('issues', '#feedback', 'Known issues'), liveMark(), round('profile', '#profile', 'Profile')),
+  image('/glove.webp'), el('div', 'title', 'JEDI SPORTS INTELLIGENCE'), el('p', 'micro sports', SPORTS_LINE));
+// Centred header: analytics, profile, support and feedback pictures.
+const crest = () => el('header', 'mast', image('/glove.webp'), el('div', 'wordmark', 'JEDI'), micro('Sports Intelligence'), liveMark());
 const hero = (src, alt, ...caption) => el('div', 'hero', image(src, alt), caption.length ? el('div', 'shade', ...caption) : null);
 const edgeHero = c => hero('/hero-card.webp', 'Gold glove with a horse and a greyhound',
   el('div', '', micro('Today\u2019s'), el('h1', '', 'EDGE CARD'), el('div', 'small', raceName(c))),
   el('div', 'inner-panel', micro('Card no.'), el('span', 'small num', c.market_id)));
+// The picture's horse and greyhound head icons were not supplied as files: the slot is left empty.
+const headSlot = () => el('span', 'head-slot');
+const title = (text, extra) => el('div', 'title-row', el('h1', '', text), extra || null);
+const pillHead = (text, extra) => el('div', 'head', el('span', 'pill', text), extra || null);
+const cell = (label, v, small, cls) => el('div', 'cell', micro(label), el('span', cls || 'price', v), small ? el('span', 'muted small', small) : null);
+const strip = (...cells) => el('div', 'strip', ...cells);
+const bar = (part, whole) => {
+  const node = el('progress', 'meter');
+  node.max = whole; node.value = part;
+  return node;
+};
+const cta = (text, sub, hash) => link('primary-button cta', hash, glyph('lock'),
+  el('span', 'grow', el('strong', '', text), sub ? el('small', '', sub) : null), el('span', 'go', '\u203a'));
+const atIssue = c => c.price_taken ? 'Locked card \u2022 ' + dollars(c.price_taken) + ' AUD at issue' : 'Locks 35 min before the jump';
 
 function svg(tagName, attrs, ...children) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tagName);
@@ -137,6 +164,7 @@ function spark(points) {
   const parts = [svg('path', {class: 'axis', d: 'M0 59H300M1 0V59'})];
   if (values.length) {
     const d = values.map((v, i) => (i ? 'L' : 'M') + x(i) + ' ' + y(v)).join('');
+    if (values.length > 1) parts.push(svg('path', {class: 'area', d: d + 'V59H' + x(0) + 'Z'}));
     parts.push(svg('path', {class: 'trend', d: values.length === 1 ? d + 'h1' : d}));
   }
   const words = !values.length ? 'No price recorded yet'
@@ -154,13 +182,23 @@ function clvBar(clv) {
   }
   return svg('svg', {class: 'clv', viewBox: '0 0 100 8', 'aria-hidden': 'true'}, ...parts);
 }
+function ring(share) {
+  const parts = [svg('circle', {class: 'track', cx: 40, cy: 40, r: 34})];
+  if (share) parts.push(svg('circle', {class: 'fill', cx: 40, cy: 40, r: 34, pathLength: 100,
+    'stroke-dasharray': share * 100 + ' 100', transform: 'rotate(-90 40 40)'}));
+  return el('div', 'ring', svg('svg', {viewBox: '0 0 80 80', 'aria-hidden': 'true'}, ...parts),
+    el('span', 'price', share ? (share * 100).toFixed(1) + '%' : dash));
+}
 const noFalsifier = () => el('section', 'falsifier', el('h3', '', 'FALSIFIER'), el('p', '', 'None recorded for this race.'));
 
 function tile(c) {
-  return link('card enter', cardHash(c), el('div', 'head', el('h3', '', raceName(c)), glyph(c.sport === 'GRY' ? 'hound' : 'horse')),
-    el('div', 'muted small', about(c)), el('strong', '', selection(c)),
-    grid('', stat('Price', price(c.price), 'price'), stat('Locked', lockedPrice(c), 'num')),
-    spark(c.points), el('div', 'muted small', asAt(c)));
+  return link('card tile enter', cardHash(c), headSlot(),
+    el('h3', 'center', (SPORTS[c.sport] || c.sport) + (c.race_no ? ' \u2013 Race #' + c.race_no : '')),
+    el('div', 'muted small center', [c.venue, clock(c.event_start_utc)].filter(Boolean).join(' \u2022 ')),
+    el('strong', 'center', selection(c)),
+    strip(cell(c.price_taken ? 'Locked price' : 'Price now', c.price_taken ? lockedPrice(c) : price(c.price)),
+      cell('Floor', price(c.floor_price))),
+    spark(c.points), el('div', 'micro center', 'Decimal odds \u2022 AUD'));
 }
 
 async function offlineScreen() {
@@ -185,90 +223,114 @@ const screens = {
     if (!navigator.onLine) return offlineScreen();
     const data = await api('/cards');
     const cards = data.cards.filter(ahead);
-    const top = [brand(), el('p', 'micro sports', SPORTS_LINE),
-      hero('/hero-today.webp', 'A gold horse and greyhound running',
-        badge(cards.length + (cards.length === 1 ? ' race' : ' races') + ' to run', 'today'), micro('WA racing'))];
+    const top = [masthead(), hero('/hero-today.webp', 'A gold horse and greyhound running',
+      el('div', 'badges', badge('WA racing'), badge(cards.length + (cards.length === 1 ? ' race' : ' races') + ' to run')),
+      micro('Track intel'))];
     if (!cards.length) {
       return [...top, box(head('No race to run'), el('p', 'muted',
         'Next meeting: ' + (data.next_meeting_utc ? when(data.next_meeting_utc) : 'none loaded')))];
     }
-    return [...top, divider('Today\u2019s selections'), ...cards.map(tile),
-      primary(premium() ? 'View Full Card' : 'View Full Card with PREMIUM, AUD $49/month', cardHash(cards[0]))];
+    const c = cards.find(x => x.selection_source === 'FUSION') || cards[0];
+    return [...top,
+      grid('', box(pillHead('PRICE MODEL'),
+          cell(c.price_taken ? 'Locked price (AUD)' : 'Price now (AUD)', c.price_taken ? lockedPrice(c) : price(c.price), atIssue(c), 'price big'),
+          strip(cell('Floor price', price(c.floor_price)), cell('Odds basis', 'Decimal', 'AUD', 'num'))),
+        box(pillHead('CONFIDENCE'), ring(c.confidence), el('div', 'micro center', 'Model \u2022 Uncalibrated'),
+          cell('Paper stake', c.stake ? c.stake.toFixed(2) + '%' : dash, 'of bank', 'num'))),
+      el('div', 'divider', el('span', 'pill', 'TODAY\u2019S SELECTIONS')),
+      grid('', ...cards.map(tile)),
+      cta(premium() ? 'View Full Card' : 'View Full Card with PREMIUM, AUD $49/month', raceName(c), cardHash(c))];
   },
   async locked(id) {
     if (!id) return screens.today();
     if (premium()) return screens.card(id);
     const c = await getCard(id);
-    return [brand(badge('Locked', 'lock')), edgeHero(c),
-      box(micro('Full intelligence'), head('Locked Card Details'), note(raceName(c) + ' \u2022 ' + about(c)),
-        grid('', stat('Price', price(c.price)), stat('Locked price', lockedPrice(c))), note(asAt(c)),
+    const hidden = label => cell(label, 'PREMIUM', 'only', 'num');
+    return [brand(badge('Locked card', 'lock')), edgeHero(c),
+      box(el('div', 'operator', el('span', 'mark', glyph('lock')),
+          el('div', 'grow', micro('Full intelligence'), el('h2', '', 'Locked Card Details'), el('span', 'muted small', raceName(c) + ' \u2022 ' + about(c))),
+          cell(c.price_taken ? 'Locked price' : 'Price now', c.price_taken ? lockedPrice(c) : price(c.price), 'AUD decimal', 'price big')),
         el('div', 'badges', badge('Premium'), badge('Paper trial'), badge('No wager'))),
-      box(row('Selection', 'PREMIUM only'), row('Floor price', 'PREMIUM only'), row('Runner price lines', 'PREMIUM only'),
-        row('Model', 'PREMIUM only'), row('Falsifier', 'PREMIUM only')),
-      primary('View Full Card with PREMIUM, AUD $49/month', '#premium'),
+      box(strip(hidden('Selection'), hidden('Floor price'), hidden('Confidence')),
+        row('Paper stake', 'PREMIUM only'), row('Gate results', 'PREMIUM only'), row('Price lines', 'PREMIUM only'), row('Falsifier', 'PREMIUM only')),
+      cta('View Full Card with PREMIUM, AUD $49/month', asAt(c), '#premium'),
       secondary('Back to Today', '#today')];
   },
   async card(id) {
     if (!id) return screens.today();
     if (!premium()) return screens.locked(id);
-    const data = await getData(id), c = data.card;
-    const at = encodeURIComponent(c.ticket_id);
+    const [data, d] = await Promise.all([getData(id), api('/self-test')]);
+    const c = data.card, at = encodeURIComponent(c.ticket_id), g = gateStates(d, c);
     const top = edgeHero(c);
     if (c.price_taken) top.dataset.locked = '1';
-    return [brand(badge(c.price_taken ? 'Locked' : 'Not locked', 'lock')), top,
-      el('div', 'head', link('', '#today', '\u2039 Back to Today'), micro(c.lock_time_utc ? 'Issued ' + clock(c.lock_time_utc) : 'Not issued')),
-      box(head(c.selection, c.selection_source ? badge(c.selection_source) : null), note(raceName(c) + ' \u2022 ' + about(c)),
-        belowFloor(c) ? badge('Below floor \u2022 Uncalibrated', null, 'loss') : badge('No verdict \u2022 Uncalibrated', null, 'off'),
+    const why = (icon, strong, small, mark) => item(icon, strong, small, el('span', 'tick', mark));
+    const separated = c.gates_failed === null || c.gates_failed === 'no reads' ? null : !c.gates_failed.split(',').includes('separation');
+    return [brand(badge(c.price_taken ? 'Locked card' : 'Not locked', 'lock')), top,
+      el('div', 'head', link('', '#today', '\u2039 Back to Today\u2019s Card'), micro(c.lock_time_utc ? 'Issued ' + clock(c.lock_time_utc) : 'Not issued')),
+      box(head(c.selection, badge(c.price_taken ? 'Locked at issue' : 'Not locked')), note(raceName(c) + ' \u2022 ' + about(c)),
+        why('card', 'Model separation', separated === null ? 'Not run for this race' : separated ? 'Clear of an even share of the field' : 'Too close to an even share of the field',
+          separated === null ? dash : separated ? '\u2713' : '\u2717'),
+        why('evidence', 'Price against floor', c.floor_price ? (belowFloor(c) ? 'Below floor, passed flagged' : 'At or above floor') + ' \u2022 uncalibrated' : 'No floor for this race',
+          c.floor_price && !belowFloor(c) ? '\u2713' : dash),
+        why('safer', 'All gates reviewed', flaggedWords(g), gateCount(g)),
         c.lock_hash ? row('Lock hash', c.lock_hash.slice(0, 12)) : null),
-      box(grid('', stat('Price', price(c.price)), stat('Locked price', lockedPrice(c)),
-        stat('Floor price', floorPrice(c)), stat('Model', modelShare(c))), row('Paper stake', paperStake(c)), note(asAt(c))),
-      box(head('Runner prices'), ...(data.runners.length ? data.runners.map(r =>
-        el('div', r.name === c.selection ? 'inner-panel' : '', el('div', 'head', el('strong', '', r.name),
-          price(r.points[r.points.length - 1])), spark(r.points)))
-        : [spark([]), note('Lines start with the next fetch.')])),
-      noFalsifier(),
-      box(item('card', 'Full Analysis', 'Price movement', null, '#analytics/' + at),
+      box(strip(cell('Locked price', lockedPrice(c), 'Decimal \u2022 AUD'), cell('Floor price', price(c.floor_price), 'Uncalibrated'),
+          cell('Confidence', c.confidence ? (c.confidence * 100).toFixed(1) + '%' : dash, 'Uncalibrated'),
+          cell('Paper stake', c.stake ? c.stake.toFixed(2) + '%' : dash, 'Of bank \u2022 paper')),
+        note(c.closing_price ? 'Closing price ' + dollars(c.closing_price) : asAt(c))),
+      grid('', box(head('Evidence'), spark(c.points)), noFalsifier()),
+      el('div', '', bar(g.passed || 0, g.total), note(g.passed === null ? 'Gates not run' : g.passed + ' of ' + g.total + ' gates passed')),
+      box(item('card', 'Full Analysis', 'Price movement and model', null, '#analytics/' + at),
         item('evidence', 'Gate results', 'Evidence gates', null, '#gates/' + at),
-        item('ledger', 'Paper Trial Log', 'Results on the ledger', null, '#ledger')),
-      primary('View Operator Rows', '#operators/' + at)];
+        item('ledger', 'Paper Trial Log', 'Track this card on the ledger', null, '#ledger')),
+      box(head('All runners'), ...(data.runners.length ? data.runners.map(r => row(r.name, price(r.points[r.points.length - 1])))
+        : [note('Prices start with the next fetch.')])),
+      cta('View Operator Rows', atIssue(c), '#operators/' + at)];
   },
   async operators(id) {
     if (!id) return screens.today();
     if (!premium()) return screens.locked(id);
     const [c, ops] = await Promise.all([getCard(id), api('/operators')]);
-    const one = o => {
-      const out = o.link ? el('a', 'secondary-button', 'Open operator') : el('span', 'secondary-button', 'No verified link');
-      if (o.link) { out.href = o.link; out.target = '_blank'; out.rel = 'noopener noreferrer'; }
-      return box(el('div', 'operator-row', el('span', 'mark', o.name[0]),
-        el('div', 'grow', el('strong', '', o.name), el('span', 'muted small', o.note)),
-        el('span', 'price', price(o.held))), out);
-    };
-    // The three named operators. No price is held for any of them; the price row is Betfair's.
-    const named = [['tabtouch', 'TABtouch'], ['sportsbet', 'Sportsbet'], ['ladbrokes', 'Ladbrokes']].map(([key, name]) => {
+    const foot = () => strip(cell('Floor price', price(c.floor_price), null, 'num'),
+      cell('Paper stake', c.stake ? c.stake.toFixed(2) + '% of bank' : dash, null, 'num'));
+    const one = ([key, name]) => {
       const found = ops.operators.find(o => o.operator_id.startsWith(key)) || {};
-      return one({name, link: found.deep_link_template, held: null, note: 'No price held'});
-    });
-    return [brand(), el('h1', '', 'OPERATOR ROWS'), micro('Decimal odds (AUD)'),
-      box(head(raceName(c)), note(about(c) + ' \u2022 ' + c.selection)),
-      box(el('div', 'operator-row best', el('span', 'mark', 'B'),
+      const url = found.deep_link_template;
+      const out = url ? el('a', 'primary-button small-button', 'Open operator') : el('span', 'secondary-button small-button', 'No verified link');
+      if (url) { out.href = url; out.target = '_blank'; out.rel = 'noopener noreferrer'; }
+      return box(el('div', 'operator', el('span', 'mark', name[0]),
+        el('div', 'grow', el('strong', '', name), el('span', 'muted small', 'Price not held'),
+          key === 'tabtouch' ? badge('Unverified', null, 'off') : null),
+        el('span', 'price', dash), out), foot());
+    };
+    return [masthead(), title('OPERATOR ROWS', el('div', 'inner-panel', micro('Price checked'),
+        el('span', 'small', c.fetched_at_utc ? clock(c.fetched_at_utc) : none))), micro('Decimal odds (AUD)'),
+      box(el('div', 'operator', headSlot(), el('div', 'grow', el('strong', '', raceName(c)), el('span', 'muted small', about(c) + ' \u2022 ' + c.selection)),
+        cell('Held price', price(c.price)))),
+      el('section', 'card best', el('span', 'ribbon', 'ONLY PRICE HELD'), el('div', 'operator', el('span', 'mark', 'B'),
         el('div', 'grow', el('strong', '', 'Betfair exchange'), el('span', 'muted small', asAt(c))),
-        el('span', 'price', price(c.price)))),
-      ...named,
-      box(head('No wager placed in app'), note('Bets are not placed in this app. The link opens the operator only. Odds may change before you confirm.')),
+        el('span', 'price big', price(c.price))), foot()),
+      ...BOOKS.map(one),
+      box(head('Operator prices absent'), note('Only Betfair is held. A best price needs TABtouch, Sportsbet and Ladbrokes.')),
+      box(head('No wager placed in app'), note('Bets are not placed in this app. A link opens the operator only. Odds may change before you confirm.')),
       secondary('Back to Card Detail', '#card/' + encodeURIComponent(id))];
   },
   async analytics(id) {
     if (!id) return screens.today();
     if (!premium()) return screens.locked(id);
     const [c, d] = await Promise.all([getCard(id), api('/self-test')]);
-    const points = c.points, gates = gateStates(d, c);
-    const move = points.length > 1 ? dollars(points[0]) + ' to ' + dollars(points[points.length - 1]) : dash;
-    return [brand(), el('h1', '', 'ANALYTICS DETAIL'), note(raceName(c) + ' \u2022 ' + c.selection),
-      box(head('Price movement'), spark(points), grid('three', stat('Last price', price(c.price), 'num'),
-        stat('Floor price', floorPrice(c), 'num'), stat('Movement', move, 'num'))),
-      box(head('Model metrics'), grid('three', stat('Gates passed', gateCount(gates), 'num'),
-        stat('Sample size', 'Not measured', 'num'), stat('Wilson interval', 'Not measured', 'num')),
-        row('Model', modelShare(c)), row('Anomaly Detection', 'Not measured')),
+    const points = c.points, g = gateStates(d, c);
+    const change = points.length > 1 ? (points[points.length - 1] / points[0] - 1) * 100 : null;
+    return [crest(), title('ANALYTICS DETAIL'), note(raceName(c) + ' \u2022 ' + c.selection),
+      box(pillHead('PRICE MOVEMENT', change === null ? null : badge((change > 0 ? '+' : '') + change.toFixed(1) + '%')),
+        spark(points), strip(cell('Last price', price(c.price), 'AUD decimal'), cell('Floor price', price(c.floor_price), 'Uncalibrated'),
+          cell('Movement', change === null ? dash : (change > 0 ? '+' : '') + change.toFixed(1) + '%', 'Since first fetch'))),
+      grid('', box(pillHead('CONFIDENCE'), ring(c.confidence), el('div', 'micro center', 'Model \u2022 Uncalibrated')),
+        box(pillHead('PRICE MODEL'), row('Locked', price(c.price_taken)), row('Floor', price(c.floor_price)),
+          row('Paper stake', paperStake(c)), row('Closing', price(c.closing_price)))),
+      box(pillHead('MODEL METRICS'), strip(cell('Gates passed', gateCount(g), flaggedWords(g)),
+          cell('Sample size', dash, 'Not measured'), cell('Wilson interval', dash, 'Not measured')),
+        row('Liquidity', 'Not available'), row('Anomaly Detection', 'Not measured')),
       primary('Back to Card Detail', '#card/' + encodeURIComponent(id))];
   },
   async gates(id) {
@@ -278,42 +340,55 @@ const screens = {
     const g = gateStates(d, c);
     const gateRow = (name, i) => {
       const state = g.state(name);
-      const kind = state === 'FAIL' || state === 'BELOW FLOOR' ? ' bad' : state === 'PASS' ? '' : ' none';
+      const kind = state === 'FAIL' ? ' bad' : state === 'PASS' ? '' : ' none';
       return el('div', 'gate-row', el('span', 'gate-fill' + kind), el('span', 'mark', String(i + 1)),
         el('div', 'grow', el('strong', '', GATE_LABELS[name] || name)), el('span', 'small', state));
     };
-    return [brand(), el('h1', '', 'EVIDENCE GATES'),
+    return [brand(), title('EVIDENCE GATES'),
       note(c ? raceName(c) + ' \u2022 checked on ' + (premium() ? c.gates_pick || c.selection : 'PREMIUM only') : 'No race to show.'),
       upcoming.length > 1 ? el('div', 'chips', ...upcoming.map(x => link('badge' + (c && x.ticket_id === c.ticket_id ? '' : ' off'),
         '#gates/' + encodeURIComponent(x.ticket_id), raceName(x)))) : null,
-      box(head('Nine hard gates', badge(gateCount(g))), ...d.gates.map(gateRow)),
+      box(head('Nine hard gates', badge(gateCount(g))), note(flaggedWords(g)), ...d.gates.map(gateRow)),
       box(head('Separation and floor'), ...d.extra_checks.map((n, i) => gateRow(n, d.gates.length + i))),
-      note('Uncalibrated: rules not yet tested against results. Coverage is from racecard fields only.'),
+      box(head('Liquidity'), row('Market liquidity', 'Not available'), note('No volume in the feed. Not one of the nine.')),
+      note((d.calibration_exists ? 'Calibration is enforced.' : 'Uncalibrated: rules not yet tested against results. Calibration is enforced once it exists.') +
+        ' Coverage is from racecard fields only.'),
       note('Weather data by Open-Meteo.com (CC BY 4.0).'),
       box(head('Constitution'), d.constitution ? el('pre', '', d.constitution) : note('Not loaded on this server.'),
         row('Playbook hash', d.playbook_hash || 'Not loaded')),
       id && c ? primary('Back to Card Detail', '#card/' + encodeURIComponent(id)) : null];
   },
   async ledger() {
-    const d = await api('/ledger');
+    const [d, self, cards] = await Promise.all([api('/ledger'), api('/self-test'), api('/cards')]);
     const line = (cells, kind) => el('tr', '', ...cells.map(x => el(kind, '', x)));
     const day = iso => iso ? new Date(iso).toLocaleDateString('en-AU', {timeZone: 'Australia/Perth', day: 'numeric', month: 'short'}) : none;
-    const clvCell = v => el('div', '', el('span', '', v === null ? dash : (v > 0 ? '+' : '') + v.toFixed(1) + '%'), clvBar(v));
+    const signed = v => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
+    const clvCell = v => el('div', '', el('span', '', v === null ? dash : signed(v)), clvBar(v));
+    const paper = r => !r.price_taken || !r.stake ? dash : r.outcome === 'WIN' ? '+' + (r.stake * (r.price_taken - 1)).toFixed(2) + '%'
+      : r.outcome === 'LOSS' ? '-' + r.stake.toFixed(2) + '%' : dash;
     const rows = d.rows.map(r => line([day(r.event_start_utc || r.entered_at_utc), raceName(r),
-      r.price_taken ? dollars(r.price_taken) : dash, dash, clvCell(r.clv), r.outcome + ' ' + r.confirm_status], 'td'));
+      r.price_taken ? dollars(r.price_taken) : dash, r.closing_price ? dollars(r.closing_price) : r.price_taken ? 'Pending' : dash,
+      clvCell(r.clv), r.outcome ? r.outcome + ' ' + r.confirm_status : 'Pending', paper(r)], 'td'));
     const settled = d.rows.filter(r => r.confirm_status === 'CONFIRMED' && (r.outcome === 'WIN' || r.outcome === 'LOSS'));
     const rate = settled.length ? (100 * settled.filter(r => r.outcome === 'WIN').length / settled.length).toFixed(1) + '%' : dash;
+    const measured = settled.filter(r => r.clv !== null);
+    const average = measured.length ? signed(measured.reduce((t, r) => t + r.clv, 0) / measured.length) : dash;
+    const upcoming = cards.cards.filter(ahead);
+    const g = gateStates(self, upcoming.find(x => x.selection_source === 'FUSION') || upcoming[0] || null);
     const chainWords = {VERIFIED: 'VERIFIED', BROKEN: 'BROKEN', EMPTY: 'NOTHING TO VERIFY'};
+    const key = (icon, name, small) => el('div', 'cell', glyph(icon), el('strong', '', name), el('span', 'muted small', small));
     return [brand(),
-      hero('/hero-ledger.webp', 'Two gold boxers', el('div', '', micro('Ledger'), el('h1', '', 'RECORD & EVIDENCE GATES'),
-        el('div', 'small', 'Paper trial. No wager is placed in app.'))),
-      grid('three', box(stat('Strike rate', rate)), box(stat('Settled', String(settled.length))),
-        box(stat('Pending', String(d.unconfirmed_count)))),
-      box(head('Ledger record'), rows.length ? null : note('No results recorded yet.'),
-        el('div', 'scroll', el('table', 'ledger-table', line(['Date', 'Card', 'Locked', 'Closing', 'CLV', 'Result'], 'th'), ...rows)),
-        rows.length ? null : clvBar(null), note('CLV needs a closing price. None is stored yet. A full bar is 10%.')),
+      el('div', 'hero tall', image('/hero-ledger.webp', 'Two gold boxers'), el('div', 'shade', el('div', 'hero-text', micro('Ledger'),
+        el('h1', '', 'RECORD & EVIDENCE GATES'), el('div', 'small', 'Paper trial. Every selection logged.'), badge('Paper trial \u2022 No wager placed in app')))),
+      grid('four', box(cell('Strike rate', rate, settled.length + ' settled')), box(cell('Wilson', dash, 'Not measured')),
+        box(cell('Gates', gateCount(g), 'Next card')), box(cell('Avg CLV', average, measured.length + ' measured'))),
+      box(head('Price model (AUD)'), strip(key('lock', 'Locked price', 'At issue'), key('card', 'Floor price', 'Minimum odds'),
+        key('ledger', 'Paper stake', '% of bank'))),
+      box(head('Ledger record', badge(d.rows.length + (d.rows.length === 1 ? ' lock' : ' locks'))), rows.length ? null : note('No locked card yet.'),
+        el('div', 'scroll', el('table', 'ledger-table', line(['Date', 'Card', 'Locked', 'Closing', 'CLV', 'Result', 'Paper P/L'], 'th'), ...rows)),
+        rows.length ? null : clvBar(null), note('CLV is locked over closing price, less one. A full bar is 10%.')),
       box(head('Hash chain', badge(chainWords[d.chain.status], null, d.chain.status === 'BROKEN' ? 'loss' : '')),
-        note(d.chain.tickets_checked + ' locks, ' + d.chain.results_checked + ' results checked.'),
+        note(d.chain.tickets_checked + (d.chain.tickets_checked === 1 ? ' lock, ' : ' locks, ') + d.chain.results_checked + ' results checked.'),
         d.chain.failures.length ? note(d.chain.failures.join(', ')) : null),
       secondary('Evidence Gates', '#gates')];
   },
@@ -336,7 +411,7 @@ const screens = {
       return l;
     };
     const stop = 'https://www.betstop.gov.au/', help = 'https://www.gamblinghelponline.org.au/';
-    return [brand(), el('h1', 'center', 'SAFER GAMBLING'), el('p', 'muted small center', 'Health first. Support beside the record.'),
+    return [crest(), el('h1', 'center', 'SAFER GAMBLING'), el('p', 'muted small center', 'Health first. Support beside the record.'),
       box(item('card', 'Paper trial only', 'No wager placed in app.')),
       box(head('Take control'), item('safer', 'Deposit Limits', 'Set these with your operator, daily, weekly or monthly in AUD'),
         item('today', 'Take a Break', 'Set this with your operator'),
@@ -371,9 +446,10 @@ const screens = {
     const issues = ['Prices come from a delayed Betfair feed. They are not live.',
       'Uncalibrated: no probability here has been tested against results.',
       'Racing only.', 'Price lines start from the first fetch after 28 December.',
-      'Nothing can be recorded from this app.', 'Closing price and CLV are not stored yet.',
+      'Operator prices are absent. Only Betfair is held.',
+      'Results cannot be entered from this app yet.',
       'Operator links are not an account or bet test.'];
-    return [brand(), el('h1', '', 'Feedback'), note('Tell us what\u2019s working and what isn\u2019t.'), micro('What broke?'),
+    return [crest(), el('h1', '', 'Feedback'), note('Tell us what\u2019s working and what isn\u2019t.'), micro('What broke?'),
       ...choices, micro('Your message'), message, send, note('Opens your email app. Attach a screenshot there.'),
       box(head('Known issues', badge(issues.length + ' open')), ...issues.map(note)),
       secondary('Back to Support', '#support')];
@@ -395,23 +471,32 @@ const screens = {
     preview.onclick = () => { if (keep('premiumPreview', premium() ? '0' : '1')) render(); };
     const planned = () => badge('Planned', null, 'off');
     const trial = el('span', '', 'Needs a token');
-    const out = [brand(), el('h1', 'center', 'SETTINGS & HEALTH SUPPORT'),
-      el('p', 'muted small center', 'Manage your experience. We\u2019re here to help.'),
-      box(head('Access'), input, save, row('Trial state', trial)),
-      box(head('Members', badge(premium() ? 'Premium active' : 'Premium inactive', null, premium() ? '' : 'off')),
-        row('Subscription', 'AUD $49/month'), premium() ? note('Preview only. No subscription exists and nothing is charged.') : null,
-        preview, secondary('View PREMIUM', '#premium')),
+    const access = box(head('Access'), input, save, el('div', 'extra', row('Trial state', trial)));
+    const view = el('div', 'toggle');
+    const full = stored('detail') === '1';
+    [['0', 'Simple'], ['1', 'Full Detail']].forEach(([value, text]) => {
+      const b = el('button', (value === '1') === full ? 'primary-button small-button' : 'secondary-button small-button', text);
+      b.onclick = () => { if (keep('detail', value)) render(true); };
+      view.append(b);
+    });
+    const out = [crest(), el('h1', 'center', 'SETTINGS & HEALTH SUPPORT'),
+      el('p', 'muted small center', 'Manage your experience. We\u2019re here to help.'), view,
+      token() ? null : access,
       box(head('Settings'), item('issues', 'Notifications', 'Selections and results', planned()),
         item('ledger', 'Odds Format', 'Decimal (AUD)'), item('feedback', 'Language', 'English (AU)'),
         item('settings', 'Appearance', 'Dark only'), item('lock', 'Data & Privacy', 'Your information, your control', planned())),
       box(head('Health & support'), item('feedback', 'Contact Support', 'Send feedback', null, '#feedback'),
         item('health', 'Your Wellbeing', 'Limits and help', null, '#support')),
       box(head('Safer gambling'), item('today', 'Reality Check', 'Reminders as you play', planned()),
-        item('safer', 'Self-Exclusion', 'And other controls', null, '#support'))];
+        item('safer', 'Self-Exclusion', 'And other controls', null, '#support')),
+      box(head('Members', badge(premium() ? 'Premium active' : 'Premium inactive', null, premium() ? '' : 'off')),
+        row('Subscription', 'AUD $49/month'), premium() ? note('Trial: every member is PREMIUM ACTIVE. No subscription exists and nothing is charged.') : null,
+        preview, secondary('View PREMIUM', '#premium'))];
     try {
+      if (token()) out.push(access);
       const [version, ledger] = await Promise.all([api('/version'), api('/ledger')]);
       trial.textContent = ledger.trial_state;
-      out.push(note('Version ' + version.commit + ' \u00b7 ' + version.mode));
+      out.push(el('div', 'extra', note('Version ' + version.commit + ' \u00b7 ' + version.mode)));
     } catch (e) { out.push(note(e.message)); }
     return out;
   },
@@ -455,6 +540,7 @@ async function render(quiet) {
   const wanted = Object.hasOwn(ALIASES, name) ? ALIASES[name] : name;
   const screen = Object.hasOwn(screens, wanted) ? wanted : 'today';
   const mine = ++latest;
+  document.body.classList.toggle('simple', screen === 'profile' && stored('detail') !== '1');
   document.querySelectorAll('nav a').forEach(a =>
     a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile'}[screen] || screen)
       ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));

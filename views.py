@@ -11,6 +11,7 @@ from operators import BY_ID
 import db
 import engine
 import hard_gates
+import locker
 import probe
 import scheduler
 
@@ -43,7 +44,7 @@ CARD_SQL = """SELECT t.ticket_id, t.selection, t.price_taken, t.market_id, m.spo
     COALESCE(t.event_start_utc, m.event_start_utc) AS event_start_utc,
     t.lock_hash, t.selection_source, m.venue, m.race_no, m.market_name,
     t.confidence, t.floor_price, t.stub, t.gates_failed, t.gates_pick,
-    t.gates_flags, q.fused_price AS price, q.fetched_at_utc
+    t.gates_flags, t.closing_price, q.fused_price AS price, q.fetched_at_utc
     FROM trial_ticket t JOIN market m ON m.market_id = t.market_id
     LEFT JOIN quote q ON q.ticket_id = t.ticket_id"""
 OPEN = """ WHERE NOT EXISTS (SELECT 1 FROM trial_result r
@@ -116,13 +117,14 @@ def shell_file(name):
 
 
 def _governor_due(conn, now_epoch):
-    """Whether engine.py's governor would allow a fetch now. Reads only."""
+    """Whether the loop would fetch now: engine.py's governor and the pacing. Reads only."""
     used, budget, last_reset, last_poll, hard_stop = conn.execute(
         "SELECT daily_cycles_used, daily_budget, last_reset_date_utc, last_poll_epoch, hard_stop "
         "FROM quote_governor WHERE id = 1").fetchone()
     if last_reset != engine.today_utc():
         used = 0
-    return not hard_stop and used < budget and (not last_poll or now_epoch - last_poll >= 1800)
+    allowed = not hard_stop and used < budget and (not last_poll or now_epoch - last_poll >= 1800)
+    return allowed and not locker.paced(conn)
 
 
 @views.get("/status")
@@ -164,21 +166,23 @@ def card(ticket_id):
         return jsonify(error="no such card"), 404
     # fused_probability is null for a FAVOURITE; reads are not stored.
     return jsonify(card=found, runners=runners, agent_reads=None, fused_probability=found["confidence"],
-                   gates=None, closing_price=None)
+                   gates=None, closing_price=found["closing_price"])
 
 
 @views.get("/ledger")
 def ledger():
     def query(conn):
-        rows = _rows(conn, """SELECT r.result_id, r.ticket_id, t.selection, t.operator_id,
-            t.price_taken, r.outcome, r.confirm_status, r.entered_at_utc,
+        rows = _rows(conn, """SELECT r.result_id, t.ticket_id, t.selection, t.operator_id,
+            t.price_taken, t.closing_price, t.lock_time_utc, t.stake, r.outcome, r.confirm_status, r.entered_at_utc,
             m.venue, m.race_no, m.market_name,
             COALESCE(t.event_start_utc, m.event_start_utc) AS event_start_utc
-            FROM trial_result r JOIN trial_ticket t ON t.ticket_id = r.ticket_id
-            JOIN market m ON m.market_id = t.market_id
-            WHERE r.superseded_by IS NULL ORDER BY r.entered_at_utc DESC""")
-        for row in rows:
-            row["clv"] = None  # no closing price is stored yet
+            FROM trial_ticket t JOIN market m ON m.market_id = t.market_id
+            LEFT JOIN trial_result r ON r.ticket_id = t.ticket_id AND r.superseded_by IS NULL
+            WHERE t.chain_seq IS NOT NULL OR r.result_id IS NOT NULL
+            ORDER BY COALESCE(t.event_start_utc, m.event_start_utc) DESC""")
+        for row in rows:  # CLV as a percent: locked / closing - 1
+            row["clv"] = (round((row["price_taken"] / row["closing_price"] - 1) * 100, 1)
+                          if row["price_taken"] and row["closing_price"] else None)
         state, unconfirmed = conn.execute(
             "SELECT state, unconfirmed_count FROM trial WHERE trial_id = 1").fetchone()
         return {"rows": rows, "trial_state": state, "unconfirmed_count": unconfirmed,
@@ -203,6 +207,7 @@ def self_test():
         chain=_read(verify_chain),
         gates=[name for name, _ in hard_gates.GATES],
         extra_checks=list(hard_gates.EXTRA_CHECKS),
+        calibration_exists=hard_gates.CALIBRATION_EXISTS,
         stub_mode=hard_gates.stub_allowed(),
         database=db.backend(),
         gate={"status": "NOT RECORDED",

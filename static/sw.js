@@ -1,5 +1,5 @@
 'use strict';
-const SHELL_CACHE = 'bt-shell-v30';
+const SHELL_CACHE = 'bt-shell-v31';
 const DATA_CACHE = 'bt-data';
 const SHELL = ['/', '/app.css', '/app.js', '/manifest.json', '/icon-192.png', '/icon-512.png', '/glove.webp', '/hero-today.webp', '/hero-card.webp', '/hero-ledger.webp'];
 

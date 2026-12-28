@@ -81,7 +81,7 @@ def init_db():
                         conn.execute(statement)
             for name, kind in (("confidence", "REAL"), ("floor_price", "REAL"),
                                ("stub", "INTEGER"), ("gates_failed", "TEXT"), ("gates_pick", "TEXT"),
-                               ("gates_flags", "TEXT")):
+                               ("gates_flags", "TEXT"), ("closing_price", "REAL")):
                 if name not in columns:
                     conn.execute(f"ALTER TABLE trial_ticket ADD COLUMN {name} {kind}")
             # Descriptive only: no hash or lock reads these.

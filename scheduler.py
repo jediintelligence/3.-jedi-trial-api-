@@ -9,6 +9,7 @@ import threading
 
 import db
 import fetcher
+import locker
 import monitor
 
 TICK_SECONDS = 60
@@ -26,23 +27,41 @@ class Scheduler:
         self.monitor = monitor.Monitor()
         self.governor = None
 
-    def tick(self):
-        """Run at most one fetch. A run still in progress is not stacked."""
+    def tick(self, pace=False):
+        """Run at most one fetch, then any lock that is due. Runs are not stacked."""
         if not _busy.acquire(blocking=False):
             return "SKIP:BUSY"
         self.governor = fetcher.last_governor = None
         try:
-            message = self._run()
+            message = "SKIP:PACED" if pace and self._paced() else self._run()
             self.governor = fetcher.last_governor
         except Exception as exc:
             message = f"RED {type(exc).__name__}"  # messages could echo secrets
         finally:
+            self._lock_due()
             _busy.release()
         if message != self.last:
             log(message)
             self.last = message
         self._watch(message)
         return message
+
+    def _paced(self):
+        conn = db.connect()
+        try:
+            return locker.paced(conn)
+        finally:
+            conn.close()
+
+    def _lock_due(self):
+        try:
+            conn = db.connect()
+            try:
+                locker.run(conn)
+            finally:
+                conn.close()
+        except Exception as exc:  # a failed lock is retried next minute
+            log(f"LOCK_FAILED {type(exc).__name__}")
 
     def _watch(self, message):
         try:
@@ -91,7 +110,7 @@ def _loop():
     if os.getenv("ALERT_TEST"):
         scheduler.monitor.test()
     while True:
-        scheduler.tick()
+        scheduler.tick(pace=True)
         pause.wait(TICK_SECONDS)
 
 
