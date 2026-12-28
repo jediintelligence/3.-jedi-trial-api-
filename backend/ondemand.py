@@ -1,7 +1,7 @@
 """A lock tapped by hand: one fresh fetch of that one market, then the lock.
 
 It does not wait for the 30-minute spacing, because the fetch is the freshness.
-It still counts: five a day, and against the day's and month's totals.
+It still counts: six a day, and against the day's and month's totals.
 """
 import json
 import os
@@ -12,9 +12,9 @@ import fetcher
 import hard_gates
 import locker
 
-from backend import market_only, sports, store
+from backend import market_only, racing_authorities, sports, store
 
-PER_DAY, ATTEMPTS = 5, 3
+PER_DAY, ATTEMPTS = 6, 3
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -51,11 +51,13 @@ def _ticket(conn, ticket_id, now):
     if conn.execute("SELECT 1 FROM agent_veto WHERE market_id = ? AND runner = ? AND agent = 'SKEPTIC'",
                     (t["market_id"], t["selection"])).fetchone():
         raise ValueError("the skeptic vetoed this pick")
+    if not racing_authorities.lockable(conn, t["market_id"]):
+        raise ValueError(racing_authorities.NO_BODY)
     return {**t, "market_only": only}
 
 
 def _budget(conn, now):
-    """Five on demand a day, inside the day's thirteen and the month's credits."""
+    """Six on demand a day, inside the day's twelve and the month's credits."""
     used, budget, last_reset, credits, hard = conn.execute(
         "SELECT daily_cycles_used, daily_budget, last_reset_date_utc, credits_remaining, hard_stop "
         "FROM quote_governor WHERE id = 1").fetchone()
@@ -63,7 +65,7 @@ def _budget(conn, now):
     tapped = conn.execute("SELECT COUNT(*) FROM fetch_log WHERE day_awst = ? AND kind = 'ondemand'",
                           (day,)).fetchone()[0]
     if tapped >= PER_DAY:
-        raise NoPrice("No price: all five lock fetches for today are used.")
+        raise NoPrice("No price: all six lock fetches for today are used.")
     if hard or credits <= 100 or (last_reset == engine.today_utc() and used >= budget):
         raise NoPrice("No price: today's fetch budget is used up.")
 

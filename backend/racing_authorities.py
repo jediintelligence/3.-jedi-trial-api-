@@ -86,3 +86,18 @@ def backfill(conn, wa_venues):
             f"SELECT market_id FROM market WHERE sport IN ('TB','HRN','GRY') AND LOWER(venue) IN ({marks}) "
             "AND market_id NOT IN (SELECT market_id FROM market_state)", tuple(sorted(wa_venues))).fetchall():
         conn.execute("INSERT OR IGNORE INTO market_state (market_id, state) VALUES (?, 'WA')", (market_id,))
+
+
+NO_BODY = "no result body for this meeting, so it cannot be locked"
+
+
+def lockable(conn, market_id):
+    """False for a racing meeting nothing could ever settle. Other sports pass."""
+    row = conn.execute("SELECT sport FROM market WHERE market_id = ?", (market_id,)).fetchone()
+    return not row or row[0] not in SPORTS or bool(domains_for(conn, market_id, row[0]))
+
+
+def out(sport, zone):
+    """A code with no body in its state is left off altogether (NT harness)."""
+    state = ZONES.get(zone)
+    return bool(state and sport in SPORTS and sport not in DOMAINS[state])

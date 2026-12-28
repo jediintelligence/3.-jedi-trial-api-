@@ -29,6 +29,9 @@ def board():
     def query(conn):
         return {**boards.build(conn, horizon, now, COMMISSION), "rail": boards.counts(conn, now),
                 "unmatched": sum(not c["allowed"] for c in sports.competitions(conn)),
+                "taps": {"used": conn.execute(
+                    "SELECT COUNT(*) FROM fetch_log WHERE kind = 'ondemand' AND day_awst = ?",
+                    (now.astimezone(boards.PERTH).strftime("%Y-%m-%d"),)).fetchone()[0], "limit": ondemand.PER_DAY},
                 "commission": COMMISSION, "operators": BUTTONS}
 
     return jsonify(store.run(query))

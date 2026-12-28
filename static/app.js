@@ -573,6 +573,7 @@ async function boardsScreen() {
   const why = {singles: 'No open market in this window yet.', multis: 'No multi yet. It needs a pick that passed every gate, and one other sport.',
     best: 'No open market in this window yet.'}[view_.board];
   return [brand(), title('Boards'), note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
+    d.taps ? box(row('Tapped locks today', d.taps.used + ' of ' + d.taps.limit), note('Each tap spends one fetch. The count resets at midnight Perth time.')) : null,
     toggles(view_.horizon, [['today', 'Today'], ['48h', 'Next 48 hours'], ['week', 'Next week']], v => { view_.horizon = v; }),
     el('div', 'rail', ...[{id: '', name: 'All', markets: null}, ...d.rail].map(x => {
       const b = el('button', x.id === view_.sport ? 'primary-button small-button' : 'secondary-button small-button',

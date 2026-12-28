@@ -7,12 +7,14 @@ from datetime import datetime, timedelta, timezone
 
 import engine
 
+from backend import racing_authorities
+
 # Cycles are at least 30 minutes apart, so a window longer than that leaves room
 # for one more quote between the lock and the jump.
 LOCK_LEAD_SECONDS = 35 * 60
 MAX_QUOTE_AGE_SECONDS = 35 * 60  # an older price is not one that could be taken
-# Thirteen fetches a day: five at set Perth times, five tapped locks, three CLV samples.
-SLOTS = ("09:00", "11:00", "12:30", "15:00", "18:00")
+# Twelve fetches a day: three at set Perth times, six tapped locks, three CLV samples.
+SLOTS = ("09:00", "13:00", "17:30")
 SLOT_GRACE_SECONDS = 20 * 60
 PERTH = timezone(timedelta(hours=8))
 UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -74,6 +76,12 @@ def lock_due(conn, now=None):
         if age.total_seconds() > MAX_QUOTE_AGE_SECONDS:
             print(f"[lock] {ticket_id} not locked: quote is {int(age.total_seconds() // 60)} min old", flush=True)
             continue
+        market_id = conn.execute("SELECT market_id FROM trial_ticket WHERE ticket_id = ?", (ticket_id,)).fetchone()[0]
+        if not racing_authorities.lockable(conn, market_id):
+            conn.commit()
+            print(f"[lock] {ticket_id} not locked: {racing_authorities.NO_BODY}", flush=True)
+            continue
+        conn.commit()
         try:
             engine.lock_ticket(conn, ticket_id, price)
         except ValueError as exc:

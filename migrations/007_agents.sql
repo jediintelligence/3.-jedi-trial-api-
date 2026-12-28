@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.competition (
 CREATE TABLE IF NOT EXISTS __SCHEMA__.clv_sample (ticket_id TEXT PRIMARY KEY, at_utc TEXT NOT NULL);
 ALTER TABLE __SCHEMA__.trial_ticket ADD COLUMN IF NOT EXISTS agents TEXT;
 ALTER TABLE __SCHEMA__.trial_ticket ADD COLUMN IF NOT EXISTS veto_reason TEXT;
-UPDATE __SCHEMA__.quote_governor SET daily_budget = 13;
+UPDATE __SCHEMA__.quote_governor SET daily_budget = 12;
 REVOKE ALL ON ALL TABLES IN SCHEMA __SCHEMA__ FROM PUBLIC;
 INSERT INTO __SCHEMA__.schema_migrations VALUES (7, to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
  ON CONFLICT DO NOTHING;

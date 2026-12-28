@@ -282,9 +282,13 @@ def lock(conn, data):
     vetoed = conn.execute(
         "SELECT v.reason FROM trial_ticket t JOIN agent_veto v ON v.market_id = t.market_id "
         "AND v.runner = t.selection AND v.agent = 'SKEPTIC' WHERE t.ticket_id = ?", (d["ticket_id"],)).fetchone()
-    conn.commit()
     if vetoed:
+        conn.commit()
         raise ValueError(vetoed[0])
+    held = conn.execute("SELECT market_id FROM trial_ticket WHERE ticket_id = ?", (d["ticket_id"],)).fetchone()
+    body = not held or racing_authorities.lockable(conn, held[0])
+    conn.commit()
+    _require(body, racing_authorities.NO_BODY)
     return engine.lock_ticket(conn, d["ticket_id"], _number(d["price_taken"], "price_taken"))
 
 

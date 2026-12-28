@@ -1,6 +1,8 @@
 """Run the agents after a fetch, off the fetch loop. Nothing here may raise into it."""
 import threading
 
+import db
+
 from backend import coach, providers, upgrade
 
 _busy = threading.Lock()
@@ -23,6 +25,7 @@ def work():
     except Exception as exc:  # the message could echo a secret
         print(f"[agents] FAILED {type(exc).__name__}", flush=True)
     finally:
+        db.release()
         _busy.release()
 
 

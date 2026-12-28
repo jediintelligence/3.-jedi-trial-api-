@@ -272,7 +272,7 @@ def parse(payload, now, reader=None, cards=None, agents=None):
     books = {b["marketId"]: b for b in payload["books"]}
     markets, tickets = [], []
     for m in payload["catalogue"]:
-        if not _is_au(m):
+        if not _is_au(m) or racing_authorities.out(_sport(m), m.get("event", {}).get("timezone")):
             continue
         start = _utc(m["marketStartTime"])
         market_id = m["marketId"]

@@ -183,7 +183,7 @@ def test_authorities_are_listed_for_every_sport():
 
 def test_only_the_five_seeded_start_switched_on():
     load(tick=False)
-    assert set(kinds()) == {"6.1", "7.1"}  # Big Bash and UFC are in this feed
+    assert set(kinds()) == {"5.1", "6.1", "7.1"}  # Australian Open, Big Bash and UFC are in this feed
     for sport, name, on in (("NBA", "NBA", True), ("TENNIS", "ATP Brisbane 2027", True), ("TENNIS", "WTA Adelaide", True),
                             ("TENNIS", "ATP Challenger Tour", False), ("CRICKET", "Women's Big Bash League", False),
                             ("COMBAT", "Boxing Matches", False), ("AFL", "AFL", False), ("NBA", "Australian NBL", False)):
@@ -266,13 +266,13 @@ def test_three_failures_report_no_price_and_lock_nothing():
     assert api.calls == 3 and ticket("BF-2.1")["chain_seq"] is None
 
 
-def test_only_five_taps_a_day():
+def test_only_six_taps_a_day():
     load()
     import locker
     conn = db.connect()
-    for n in range(5):
+    for n in range(6):
         locker.log_fetch(conn, "ondemand", datetime.now(timezone.utc) + timedelta(microseconds=n))
-    with pytest.raises(ondemand.NoPrice, match="five"):
+    with pytest.raises(ondemand.NoPrice, match="six"):
         ondemand.lock(conn, "BF-2.1", api=Tapped())
     conn.close()
 
@@ -331,3 +331,32 @@ def test_no_state_no_settlement():
         store.run(lambda c: racing_authorities.check_market(c, "n1", "https://trnt.org.au/x"))
     store.run(lambda c: racing_authorities.backfill(c, fetcher.WA_VENUES))
     store.run(lambda c: racing_authorities.check_market(c, "w1", "https://www.racingwa.com.au/r"))
+
+
+def test_no_body_no_lock():
+    def add(c):
+        c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc) VALUES ('nt','HRN','MATCH',?)", (iso(0.2),))
+        c.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake, "
+                  "selection_source, gates_failed) VALUES ('nt','nt','MATCH','betfair_au','X',1,'FUSION','')")
+        c.execute("INSERT INTO quote VALUES ('nt', 3.0, ?)", (iso(0),))
+        racing_authorities.remember(c, "nt", "Australia/Darwin")
+    store.run(add)
+    import locker
+    conn = db.connect()
+    assert locker.lock_due(conn) == []
+    with pytest.raises(ValueError, match="no result body"):
+        ondemand.lock(conn, "nt", api=Tapped())
+    conn.close()
+    assert racing_authorities.out("HRN", "Australia/Darwin") and not racing_authorities.out("TB", "Australia/Darwin")
+
+
+def test_the_summer_tennis_events_start_switched_on():
+    for name in ("Australian Open 2027", "United Cup", "Brisbane International", "Sydney International",
+                 "Adelaide International", "Melbourne Summer Set", "Melbourne Summer Series", "Wimbledon", "US Open"):
+        assert markets.seeded("TENNIS", name), name
+    assert not markets.seeded("TENNIS", "Australian Open Qualifying")
+
+
+def test_boards_show_the_days_lock_ceiling():
+    taps = app.test_client().get("/boards", headers=owner_headers()).get_json()["taps"]
+    assert taps == {"used": 0, "limit": 6}

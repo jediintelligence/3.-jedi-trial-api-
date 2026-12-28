@@ -27,6 +27,7 @@ def add(conn, ticket, minutes, source="FUSION", failed="", age=5, stub=0):
                  "selection_source, gates_failed, stub) VALUES (?, ?, 'MATCH', 'betfair_au', 'Runner', 1.0, ?, ?, ?)",
                  (ticket, market, source, failed, stub))
     conn.execute("INSERT INTO quote VALUES (?, 3.4, ?)", (ticket, (now - timedelta(minutes=age)).strftime(FMT)))
+    conn.execute("INSERT OR IGNORE INTO market_state (market_id, state) VALUES (?, 'WA')", (market,))
     conn.commit()
 
 
@@ -58,11 +59,11 @@ def test_closing_price_is_the_last_quote_between_lock_and_jump(conn):
 
 
 def test_six_set_times(conn):
-    assert locker.SLOTS == ("09:00", "11:00", "12:30", "15:00", "18:00")
+    assert locker.SLOTS == ("09:00", "13:00", "17:30")
     nine_am = datetime(2027, 1, 2, 1, 5, tzinfo=timezone.utc)  # 09:05 in Perth
     assert locker.due_kind(conn, nine_am) == "cycle"
     conn.execute("UPDATE quote_governor SET last_poll_epoch = ? WHERE id = 1", (nine_am.timestamp(),))
     conn.commit()
     assert locker.due_kind(conn, nine_am + timedelta(minutes=5)) is None
     assert locker.due_kind(conn, nine_am + timedelta(hours=1)) is None
-    assert conn.execute("SELECT daily_budget FROM quote_governor").fetchone() == (13,)
+    assert conn.execute("SELECT daily_budget FROM quote_governor").fetchone() == (12,)

@@ -11,8 +11,10 @@ EVENT_TYPES = {"Australian Rules": "AFL", "Rugby League": "NRL", "Basketball": "
                "Cricket": "CRICKET", "Boxing": "COMBAT", "Mixed Martial Arts": "COMBAT"}
 # Every name the feed returns is kept. These five start switched on; all else starts off.
 SEEDED = {"NBA": r"^NBA( 20\d\d.*)?$", "CRICKET": r"(Big Bash|\bBBL\b)", "COMBAT": r"\bUFC\b",
-          "TENNIS": r"\b(ATP|WTA)\b"}
-NOT_SEEDED = r"(Women's Big Bash|\bWBBL\b|Challenger|Doubles|ITF)"
+          # The summer events and the Slams carry no ATP or WTA in their names. Recheck before January.
+          "TENNIS": r"\b(ATP|WTA)\b|Australian Open|French Open|Roland Garros|Wimbledon|US Open|United Cup|"
+                    r"Brisbane|Sydney|Adelaide|Melbourne Summer"}
+NOT_SEEDED = r"(Women's Big Bash|\bWBBL\b|Challenger|Doubles|ITF|Qualif)"
 
 
 def seeded(sport, name):

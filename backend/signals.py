@@ -10,6 +10,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
+import db
 import engine
 
 from backend import dispatch, sheets, store
@@ -34,6 +35,8 @@ def _within(seconds, work):
             box["result"] = work(abandoned)
         except Exception as exc:
             box["error"] = exc
+        finally:
+            db.release()
 
     thread = threading.Thread(target=go, daemon=True)
     thread.start()

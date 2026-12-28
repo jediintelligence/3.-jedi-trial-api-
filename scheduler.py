@@ -25,6 +25,7 @@ def log(message):
 class Scheduler:
     def __init__(self):
         self.client, self.stopped, self.last = None, False, None
+        self.looked = False
         self.monitor = monitor.Monitor()
         self.governor = None
 
@@ -56,6 +57,10 @@ class Scheduler:
     def _due(self):
         conn = db.connect()
         try:
+            if not self.looked:
+                self.looked = True
+                if not conn.execute("SELECT 1 FROM competition LIMIT 1").fetchone():
+                    return "cycle"
             return locker.due_kind(conn)
         finally:
             conn.close()

@@ -56,6 +56,14 @@ def connect():
     return conn
 
 
+def release():
+    """Close this thread's kept connection, before the thread ends."""
+    conn = getattr(_kept, "conn", None)
+    if conn is not None:
+        conn.raw.close()
+        _kept.conn = None
+
+
 def operator_id(name):
     return name.lower().replace(" ", "_")
 
@@ -139,7 +147,7 @@ def init_db():
             store.create(conn)
             from fetcher import WA_VENUES  # fetcher imports this module
             racing_authorities.backfill(conn, WA_VENUES)
-            conn.execute("UPDATE quote_governor SET daily_budget = 13")
+            conn.execute("UPDATE quote_governor SET daily_budget = 12")
         report(conn)
     finally:
         conn.close()
