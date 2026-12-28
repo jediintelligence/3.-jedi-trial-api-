@@ -5,6 +5,7 @@ of what it answered. A source the app does not have says so; nothing is made up.
 """
 import hashlib
 import json
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -65,8 +66,14 @@ def _scratchings(conn, market_id):
               "FROM scratching WHERE market_id = ? ORDER BY runner", (market_id,))}
 
 
+# A typed note may mention money. No agent reads that part.
+MONEY = re.compile(r"\$\s*\d+(?:\.\d+)?|\b\d+\.\d{1,2}\b|\b\d+\s*/\s*\d+\b|"
+                   r"\b(?:odds|favou?rite\w*|fav|pric\w+|market|short(?:er|ened)?|drift\w*|backed|paying)\b", re.I)
+
+
 def _news(conn, market_id):
     found = store.rows(conn, "SELECT note, at_utc FROM card_note WHERE market_id = ? ORDER BY at_utc", (market_id,))
+    found = [{**n, "note": MONEY.sub("[removed]", n["note"])} for n in found]
     return {"available": bool(found), "notes": found, "source": "typed by the owner; there is no news feed"}
 
 

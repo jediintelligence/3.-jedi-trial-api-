@@ -8,6 +8,7 @@ from flask import Blueprint, Response, g, jsonify, request
 
 import engine
 
+from backend import ondemand
 from backend import coach, dispatch, evidence, privacy, providers, sheets, store, telemetry, upgrade
 
 agents = Blueprint("agents", __name__)
@@ -36,7 +37,9 @@ def bad_input(exc):
 
 @agents.get("/scores")
 def scores():
-    return jsonify(store.run(evidence.scoreboard))
+    def query(conn):
+        return {**evidence.scoreboard(conn), "counter": ondemand.counter(conn, datetime.now(timezone.utc))}
+    return jsonify(store.run(query))
 
 
 @agents.get("/verdict/<ticket_id>")

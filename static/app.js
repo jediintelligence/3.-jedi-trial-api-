@@ -377,7 +377,7 @@ function todayScreen(data, waitingTracks) {
       el('span', 'c-dark', 'Today \u2022 ' + cards.length + (cards.length === 1 ? ' race' : ' races')), el('span', 'c-line', 'Race day \u2022 Track intel')));
   if (!c) {
     return [header, panel, box(head('No race to run'), el('p', 'muted',
-      'Next meeting: ' + (data.next_meeting_utc ? when(data.next_meeting_utc) : 'none loaded')))];
+      'Next meeting: ' + (data.next_meeting_utc ? startAt(data.next_meeting_utc) : 'none loaded')))];
   }
   const big = (x, cls) => {
     const value = x.price_taken || x.price;
@@ -948,6 +948,14 @@ async function playroomScreen() {
     el('div', 'play-grid', ...STATES.map(([id, text]) => el('div', '', playCard(sample, d, id, {name: 'Sample'}), micro(text))))];
 }
 
+// The range a strike rate could honestly be, given how few picks have settled.
+function wilson(settled) {
+  const n = settled.length;
+  if (!n) return dash;
+  const p = settled.filter(r => r.outcome === 'WIN').length / n, z = 1.96, d = 1 + z * z / n;
+  const mid = p + z * z / (2 * n), half = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n));
+  return Math.round(100 * (mid - half) / d) + '\u2013' + Math.round(100 * (mid + half) / d) + '%';
+}
 // How each way of reading a race has done, against the winners the exchange reported.
 function scoreBox(s) {
   const lines = s.same_races.length ? s.same_races : s.all_races.races ? [s.all_races] : [];
@@ -955,6 +963,8 @@ function scoreBox(s) {
     ...(lines.length ? lines.map(t => el('div', 'note-row', el('strong', 'small', t.name),
       el('span', 'muted small num', t.races + ' races \u2022 top pick won ' + t.top_pick_won + '% \u2022 log loss ' + t.log_loss + ' \u2022 Brier ' + t.brier)))
       : [note('No winners recorded yet, so nothing can be scored.')]),
+    ...(s.by_sport || []).map(t => row(SPORTS[t.name] || t.name, t.races + ' races \u2022 favourite won ' + t.top_pick_won + '%')),
+    s.counter ? note('Fetches today, ' + s.counter) : null,
     note('Lower log loss and Brier are better. A few races prove nothing. Winners are the exchange\u2019s report, not official results.'));
 }
 
@@ -1268,7 +1278,8 @@ const screens = {
     const [d, self, cards, who] = await Promise.all([api('/ledger'), api('/self-test'), api('/cards'), api('/me')]);
     const seen_ = (await api('/scores').catch(() => ({locks: {}}))).locks;
     const exchange = r => ({WINNER: 'EXCHANGE: WON', LOSER: 'EXCHANGE: LOST'})[seen_[r.ticket_id]] || 'PENDING';
-    const line = (cells, kind) => el('tr', '', ...cells.map(x => el(kind, '', x)));
+    const COLUMNS = ['Starts', 'Card', 'Locked', 'Closing', 'CLV SAMPLED', 'Result', 'Paper P/L'];
+    const line = (cells, kind) => el('tr', '', ...cells.map((x, i) => { const c = el(kind, '', x); c.dataset.label = COLUMNS[i]; return c; }));
     const signed = v => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
     const clvCell = (v, sampled) => el('div', '', el('span', '', v === null ? dash : signed(v)), clvBar(v), sampled ? el('span', 'muted small', 'CLV SAMPLED') : null);
     const paper = r => !r.price_taken || !r.stake || !['CONFIRMED', 'SELF-CONFIRMED'].includes(r.confirm_status) ? dash : r.outcome === 'WIN' ? '+' + (r.stake * (r.price_taken - 1)).toFixed(2) + '%'
@@ -1301,8 +1312,8 @@ const screens = {
     return [brand(), jediMenu('ledger'),
       el('div', 'hero tall', image('/hero-ledger.webp', 'Two gold boxers'), el('div', 'shade', el('div', 'hero-text', micro('Ledger'),
         el('h1', '', 'RECORD & EVIDENCE GATES'), el('div', 'small', 'Paper only. No real money moves.'), badge('Paper trial \u2022 No wager placed in app')))),
-      grid('four', box(cell('Strike rate', rate, settled.length + ' settled')), box(cell('Wilson', dash, 'Not measured')),
-        box(cell('Gates', gateCount(g), 'Next card')), box(cell('Avg CLV', average, measured.length + ' measured, ' + measured.filter(r => r.clv_sampled).length + ' CLV SAMPLED'))),
+      grid('four', box(cell('Strike rate', rate, settled.length + ' settled')), box(cell('Wilson', wilson(settled), settled.length ? 'Likely range' : 'Not measured')),
+        box(cell('Gates', gateCount(g).split(', ')[0], gateCount(g).includes(', ') ? 'AI layer absent' : 'Next card')), box(cell('Avg CLV', average, measured.length + ' measured, ' + measured.filter(r => r.clv_sampled).length + ' CLV SAMPLED'))),
       box(head('Sign-off', badge(d.blockers.length ? 'Blocked' : 'Nothing outstanding', null, d.blockers.length ? 'loss' : '')),
         ...d.blockers.map(note), note('Races and futures. A self-confirm does not move the trial out of PENDING.')),
       box(head('Price model (AUD)'), strip(key('lock', 'Locked price', 'At issue'), key('card', 'Floor price', 'Minimum odds'),
@@ -1311,7 +1322,7 @@ const screens = {
         ...daily.filter(r => !r.outcome && r.price_taken).map(r => row(r.selection + ' \u2022 ' + raceName(r) + ' \u2022 ' + dollars(r.price_taken), badge(exchange(r), null, 'off')))),
         note('An exchange result is not official. A lock stays unsettled until the official result is recorded.'),
       box(head('Ledger record', badge(daily.length + (daily.length === 1 ? ' lock' : ' locks'))), rows.length ? null : note('No locked card yet.'),
-        el('div', 'scroll', el('table', 'ledger-table', line(['Starts', 'Card', 'Locked', 'Closing', 'CLV SAMPLED', 'Result', 'Paper P/L'], 'th'), ...rows)),
+        el('div', 'scroll', el('table', 'ledger-table', line(COLUMNS, 'th'), ...rows)),
         rows.length ? null : clvBar(null), note('CLV is locked over closing price, less one. A full bar is 10%.')),
       box(head('Futures book', badge(book.length + ' held')), note('Kept apart from the daily record, with its own CLV.'), secondary('Open futures book', '#futures')),
       box(head('Hash chain', badge(chainWords[d.chain.status], null, d.chain.status === 'BROKEN' ? 'loss' : '')),

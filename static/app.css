@@ -523,3 +523,9 @@ body[data-screen=today] .tile2>img{height:26px}
 @media (prefers-reduced-motion:reduce){.play-card.shadow{animation:none;box-shadow:0 0 10px var(--gold-500)}}
 .flag{position:absolute;top:0;right:28px;background:var(--gold-500);color:var(--ink);font-size:9px;font-weight:700;letter-spacing:.1em;padding:2px 6px;border-radius:0 0 4px 4px}
 .toast{position:fixed;left:20px;right:20px;bottom:90px;z-index:20;background:var(--panel-3);border:var(--card-border);border-radius:10px;padding:12px;text-align:center}
+/* The ledger reads as one block per lock on a phone, with nothing off the side. */
+@media (max-width:480px){.ledger-table,.ledger-table tbody,.ledger-table tr{display:block;width:100%}
+.ledger-table tr:first-child{display:none}
+.ledger-table tr{padding:8px 0;border-bottom:1px solid var(--line)}
+.ledger-table td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;white-space:normal;text-align:right}
+.ledger-table td::before{content:attr(data-label);color:var(--faint);font-size:10px;letter-spacing:1.4px;text-transform:uppercase;text-align:left}}

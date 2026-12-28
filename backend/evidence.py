@@ -166,8 +166,8 @@ def scoreboard(conn):
     """Each track on the races where the sporting read exists, and the market on all."""
     races = conn.execute("SELECT DISTINCT m.market_id, m.sport, m.event_start_utc FROM market m "
                          "JOIN race_result r ON r.market_id = m.market_id").fetchall()
-    every, shared = [], {key: [] for key, _ in TRACKS}
-    for market_id, _, start in races:
+    every, shared, sports = [], {key: [] for key, _ in TRACKS}, {}
+    for market_id, sport, start in races:
         winner = winner_of(conn, market_id)
         found = tracks(conn, market_id, start) if winner else {}
         if not found or winner not in found["market"]:
@@ -175,6 +175,7 @@ def scoreboard(conn):
         score = {key: (-math.log(max(p.get(winner, 0.0), 1e-6)), brier(p, winner),
                        max(p, key=p.get) == winner) for key, p in found.items()}
         every.append(score["market"])
+        sports.setdefault(sport, []).append(score["market"])
         if "sport" in score:
             for key in score:
                 shared[key].append(score[key])
@@ -190,6 +191,7 @@ def scoreboard(conn):
                              "ON r.market_id = t.market_id AND r.runner = t.selection WHERE t.chain_seq IS NOT NULL")
     return {"recorded": len(races), "all_races": row("Market only, every race", every),
             "same_races": [row(name, shared[key]) for key, name in TRACKS if shared[key]],
+            "by_sport": [row(sport, scores) for sport, scores in sorted(sports.items())],
             "locks": {x["ticket_id"]: x["status"] for x in locks}}
 
 

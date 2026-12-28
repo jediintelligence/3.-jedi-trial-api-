@@ -96,3 +96,9 @@ def test_the_verdict_says_what_it_does_not_know():
     said = store.run(lambda c: evidence.verdict(c, "t"))
     assert said["supporting"] and "30%" in said["against"][0]
     assert "No AI has read this race." in said["missing"]
+
+
+def test_money_talk_is_cut_from_a_note_before_an_agent_reads_it():
+    from backend.plugins import registry
+    said = registry.MONEY.sub("[removed]", "Backed from $8 to 4.50, now favourite. Cast a shoe in barrier 3.")
+    assert "8" not in said and "4.50" not in said and "favourite" not in said and "shoe in barrier 3" in said
