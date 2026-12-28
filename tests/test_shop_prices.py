@@ -1,0 +1,102 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from backend import shop_prices as shop
+
+START = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def leg(runner="1. Fast One", sport="TB", event="Gosford R8", market="R8 1000m", market_type="WIN"):
+    return {"runner": runner, "sport": sport, "event": event, "market": market,
+            "market_type": market_type, "start_utc": START}
+
+
+def book(name, price, **extra):
+    return {"key": name, "win_price": price, "age_seconds": 30, "stale": False, **extra}
+
+
+def card(number, *books, name="Fast One"):
+    return {"category": "horse", "venue": "Gosford", "race_number": number, "start_time": START,
+            "runners": [{"name": name, "bookmakers": list(books)}]}
+
+
+@pytest.fixture
+def feed(monkeypatch):
+    calls = []
+    replies = {"/v1/usage": {"credits_remaining": 100000}}
+
+    def get(url):
+        calls.append(url)
+        return replies[url.split(shop.BASE)[1].split("?")[0]]
+
+    shop.reset()
+    monkeypatch.setenv("PUNTERSEDGE_API_KEY", "test")
+    monkeypatch.setattr(shop, "_get", get)
+    yield replies, calls
+    shop.reset()
+
+
+def test_no_key_means_no_calls(monkeypatch):
+    monkeypatch.delenv("PUNTERSEDGE_API_KEY", raising=False)
+    monkeypatch.setattr(shop, "_get", lambda url: pytest.fail("called"))
+    assert shop.attach({"singles": [leg()], "multis": [], "best": []}, "today") is None
+
+
+def test_single_marks_highest_and_drops_old_quotes(feed):
+    feed[0]["/v1/racing/next-to-go"] = [card(8, book("sportsbet", 3.2), book("bet365", 3.4),
+                                             book("unibet", 3.6), book("tab", 9.0, stale=True),
+                                             book("neds", 9.0, age_seconds=5000))]
+    row = leg()
+    assert shop.attach({"singles": [row], "multis": [], "best": []}, "today")["text"] == "Prices by PuntersEdge"
+    assert row["shop"]["books"] == [["Sportsbet", 3.2], ["bet365", 3.4]]
+    assert row["shop"]["top"] == ["Unibet", 3.6]
+
+
+def test_other_race_or_runner_gets_nothing(feed):
+    feed[0]["/v1/racing/next-to-go"] = [card(7, book("tab", 3.0)), card(8, book("tab", 3.0), name="Other")]
+    row = leg()
+    assert shop.attach({"singles": [row], "multis": [], "best": []}, "today") is None
+    assert "shop" not in row
+
+
+def test_multi_is_priced_at_one_book(feed):
+    feed[0]["/v1/racing/next-to-go"] = [card(8, book("tab", 2.0), book("neds", 3.0)),
+                                        card(9, book("tab", 2.5))]
+    row = {"legs": [leg(), leg(event="Gosford R9")]}
+    shop.attach({"singles": [], "multis": [row], "best": []}, "today")
+    assert row["shop"]["books"] == [["TAB", 5.0]]
+
+
+def test_match_odds_and_cache(feed):
+    replies, calls = feed
+    replies["/v1/sports"] = [{"key": "nrl", "title": "NRL", "active": True}]
+    replies["/v1/sports/nrl/odds"] = [{
+        "home_team": "Sharks", "away_team": "Cowboys", "commence_time": START,
+        "bookmakers": [{"key": "sportsbet", "age_seconds": 10, "markets": [
+            {"key": "h2h", "outcomes": [{"name": "Sharks", "price": 1.9}]}]}]}]
+    for _ in range(2):
+        row = leg("Sharks", "NRL", "Sharks v Cowboys", "Match Odds", "MATCH_ODDS")
+        line = leg("Sharks -7.5", "NRL", "Sharks v Cowboys", "Handicap", "LINE")
+        shop.attach({"singles": [row, line], "multis": [], "best": []}, "today")
+        assert row["shop"]["top"] == ["Sportsbet", 1.9] and "shop" not in line
+    assert len(calls) == 3
+
+
+def test_stops_when_credits_run_low_and_survives_failure(feed, capsys):
+    feed[0]["/v1/usage"] = {"credits_remaining": 10}
+    assert shop.attach({"singles": [leg()], "multis": [], "best": []}, "today") is None
+    assert len(feed[1]) == 1
+    shop.reset()
+    feed[0]["/v1/usage"] = {"credits_remaining": 100000}
+    assert shop.attach({"singles": [leg()], "multis": [], "best": []}, "today") is None
+    assert "test" not in capsys.readouterr().out
+
+
+def test_48_hours_uses_best_price(feed):
+    feed[0]["/v1/racing/best-odds"] = [{"category": "horse", "venue": "Gosford", "race_number": 8,
+        "start_time": START, "runners": [{"name": "Fast One", "best_win": {"bookmaker": "betright", "price": 6.5,
+                                                                          "age_seconds": 6, "stale": False}}]}]
+    row = leg()
+    shop.attach({"singles": [row], "multis": [], "best": []}, "48h")
+    assert row["shop"] == {"books": [], "top": ["BetRight", 6.5], "age_min": 0}

@@ -477,6 +477,23 @@ const field = (text, type, value) => {
   return i;
 };
 const kindWords = r => [r.two_way ? 'TWO-WAY' : null, r.market_type === 'LINE' ? 'LINE' : null].filter(Boolean).join(' \u2022 ');
+// Bookmaker prices beside a pick, the highest marked. Sent only when a price service is connected.
+function shopBlock(s, multi) {
+  if (!s) return null;
+  const [best, high] = s.top;
+  const list = s.books.some(([name]) => name === best) ? s.books : [...s.books, s.top];
+  return el('div', 'shop',
+    el('div', 'row', el('strong', '', 'Highest: ' + best), el('strong', 'num', dollars(high))),
+    ...list.filter(([name]) => name !== best).map(([name, price]) => row(name, dollars(price))),
+    el('span', 'muted small', (multi ? 'Each leg\u2019s price multiplied. The bookmaker\u2019s multi price can differ. ' : '') +
+      'Seen about ' + Math.max(1, s.age_min) + ' min ago. Check the price before you bet.'));
+}
+function creditLine(c) {
+  if (!c) return null;
+  const a = el('a', 'muted small', c.text);
+  a.href = c.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+  return a;
+}
 function boardRow(r, n, commission) {
   if (!r.legs && r.price === null) {
     return el('section', 'card board-row',
@@ -513,6 +530,7 @@ function boardRow(r, n, commission) {
     ...legs.map(l => el('div', 'leg', el('strong', '', l.runner),
       el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, kindWords(l), startAt(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
     el('div', 'head', value, el('span', 'muted small num', (p * 100).toFixed(1) + '% chance')),
+    shopBlock(r.shop, multi),
     el('div', 'tabs marks', r.stale ? badge('STALE', null, 'loss') : null, r.market_only ? badge('MARKET-ONLY', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing),
     shop, one && one.ticket_id ? secondary('Pick detail', '#pick/' + encodeURIComponent(one.ticket_id)) : null, r.actionable || held ? add : el('span', 'muted small', 'Can be acted on in the last 30 minutes.'), ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
 }
@@ -624,7 +642,7 @@ async function boardsScreen() {
     })),
     toggles(view_.board, [['singles', 'Singles'], ['best', 'Best 20']], v => { view_.board = v; }),
     ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(note(why))]),
-    slipBox(d), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
+    creditLine(d.shop_credit), slipBox(d), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
 }
 async function futuresScreen() {
   const d = await api('/futures');
@@ -691,7 +709,7 @@ async function multisScreen() {
     note('A multi\u2019s chance assumes its legs are independent. That has not been proven.'),
     repeatedLegs(d.multis),
     ...(d.multis.length ? d.multis.map((r, i) => boardRow(r, i + 1, d.commission))
-      : [box(note('No multi yet. It needs a pick that passed every gate, and one other sport.')), ...sampleMultis()]), slipBox(d)];
+      : [box(note('No multi yet. It needs a pick that passed every gate, and one other sport.')), ...sampleMultis()]), creditLine(d.shop_credit), slipBox(d)];
 }
 
 async function pickScreen(id) {

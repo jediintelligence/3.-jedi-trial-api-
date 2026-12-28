@@ -8,7 +8,7 @@ import db
 import engine
 from operators import BUTTONS, OPERATORS
 
-from backend import boards, markets, ondemand, racing_authorities, sports, store
+from backend import boards, markets, ondemand, racing_authorities, shop_prices, sports, store
 
 product = Blueprint("product", __name__)
 COMMISSION = next(o["commission"] for o in OPERATORS if o["name"] == "Betfair AU")
@@ -41,7 +41,13 @@ def board():
                     (now.astimezone(boards.PERTH).strftime("%Y-%m-%d"),)).fetchone()[0], "limit": ondemand.PER_DAY},
                 "commission": COMMISSION, "operators": BUTTONS}
 
-    return jsonify(store.run(query))
+    found = store.run(query)
+    try:  # outside the database call: a slow price service must not hold a connection
+        found["shop_credit"] = shop_prices.attach(found, horizon)
+    except Exception as exc:
+        found["shop_credit"] = None
+        print(f"[shop] board left without prices ({type(exc).__name__})", flush=True)
+    return jsonify(found)
 
 
 @product.get("/competitions")
