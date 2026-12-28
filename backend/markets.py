@@ -36,6 +36,15 @@ def even_line(prices):
     return {first: p, second: q}
 
 
+PRICE_TOLERANCE = 0.03
+
+
+def price_check(prices):
+    """De-vigged chance times back price, the same for every runner: one over the
+    book. It should be within PRICE_TOLERANCE of 1."""
+    return 1 / sum(1 / p for p in prices.values())
+
+
 def seeded(sport, name):
     return bool(sport in SEEDED and re.search(SEEDED[sport], name, re.I) and not re.search(NOT_SEEDED, name, re.I))
 

@@ -534,3 +534,13 @@ def test_board_two_never_pairs_one_race_and_prefers_two_sports(monkeypatch):
     pairs = [tuple(l["market_id"] for l in m["legs"]) for m in multis]
     assert ("a", "b") not in pairs and ("a", "c") in pairs
     assert [len(set(m["sports"])) for m in multis] == sorted((len(set(m["sports"])) for m in multis), reverse=True)
+
+
+def test_no_leg_sits_in_more_than_three_multis():
+    rows = [{"legs": [{"market_id": "a"}, {"market_id": str(n)}]} for n in range(9)]
+    assert len(boards._rotated(rows)) == boards.LEG_REPEAT == 3
+
+
+def test_price_check_is_chance_times_price():
+    assert markets.price_check({"a": 2.0, "b": 2.0}) == 1.0
+    assert abs(markets.price_check({"a": 1.02, "b": 1.02}) - 0.51) < 0.001

@@ -441,6 +441,9 @@ def store_history(conn, payload, markets, now):
 
 def report_boards(conn, now):
     try:
+        for sport, (count, failed, worst, where) in sorted(boards.price_report(conn, now).items()):
+            print(f"[price-check] {sport}: {failed} of {count} markets outside 3%; worst chance x price "
+                  f"{worst:.3f} ({where})", flush=True)
         for horizon in boards.HORIZONS:
             best = boards.build(conn, horizon, now, 0.05)["best"]
             mix = Counter(s for row in best for s in row["sports"])

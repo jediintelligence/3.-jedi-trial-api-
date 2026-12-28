@@ -11,7 +11,7 @@ from backend import markets, store
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 PERTH = timezone(timedelta(hours=8))
 HORIZONS = ("today", "48h", "week")
-SIZE, PER_SPORT, LEGS, MULTI_FLOOR, LEG_COST = 20, 3, 2, 2.00, 0.02
+SIZE, PER_SPORT, LEGS, MULTI_FLOOR, LEG_COST, LEG_REPEAT = 20, 3, 2, 2.00, 0.02, 3
 ONLY_PER_SPORT, ONLY_TOTAL = 1, 4  # market-only rows on the best board
 
 
@@ -75,7 +75,33 @@ def entries(conn, horizon, now, commission):
                     "event": where, "market": row["market_name"], "market_type": row["market_type"],
                     "two_way": len(prices) == 2, "start_utc": row["event_start_utc"], "priced_utc": at,
                     "runner": runner, "p": p, "price": price, "ev": p * net(price, commission) - 1,
-                    "market_only": market_only})
+                    "market_only": market_only,
+                    "price_ok": abs(markets.price_check(prices) - 1) <= markets.PRICE_TOLERANCE})
+    return out
+
+
+def price_report(conn, now):
+    """{sport: (markets, failed, worst chance x price, where)} for the next week."""
+    out = {}
+    for row, prices, _ in latest_prices(conn, *(now.strftime(FORMAT), window("week", now)[1])).values():
+        if len(prices) < 2:
+            continue
+        value = markets.price_check(prices)
+        count, failed, worst, where = out.get(row["sport"], (0, 0, 1.0, ""))
+        if abs(value - 1) > abs(worst - 1):
+            worst, where = value, f"{row['venue']}{' R' + str(row['race_no']) if row['race_no'] else ''} {row['market_type']}"
+        out[row["sport"]] = (count + 1, failed + (abs(value - 1) > markets.PRICE_TOLERANCE), worst, where)
+    return out
+
+
+def _rotated(multis):
+    """The best twenty, with no leg in more than LEG_REPEAT of them."""
+    used, out = {}, []
+    for row in multis:
+        ids = [leg["market_id"] for leg in row["legs"]]
+        if len(out) < SIZE and all(used.get(i, 0) < LEG_REPEAT for i in ids):
+            used.update({i: used.get(i, 0) + 1 for i in ids})
+            out.append(row)
     return out
 
 
@@ -144,7 +170,8 @@ def build(conn, horizon, now, commission):
         multis.append({"legs": list(legs), "sports": [leg["sport"] for leg in legs], "price": price, "p": p,
                        "ev": p * net(price, commission) - 1, "market_only": any(leg["market_only"] for leg in legs)})
     multis = sorted(multis, key=lambda r: (len(set(r["sports"])) < LEGS, -r["p"],  # different sports first
-                                           r["legs"][0]["market_id"], r["legs"][1]["market_id"]))[:SIZE]
+                                           r["legs"][0]["market_id"], r["legs"][1]["market_id"]))
+    multis = _rotated(multis)
     pool = [{**e, "legs": [e]} for e in every] + [dict(m) for m in multis]  # not board one
     for row in pool:
         row["score"] = row["ev"] * row["p"] - LEG_COST * len(row["legs"])

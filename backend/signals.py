@@ -17,7 +17,7 @@ from backend import dispatch, pool, sheets, store
 
 HORIZON = timedelta(hours=2)  # only races near enough to lock are worth a call
 MARKET_SECONDS = 15           # a market slower than this is dropped, alone
-DEADLINE = 90                 # seconds the agents get per fetch
+DEADLINE = 120                # seconds the agents get per fetch
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 

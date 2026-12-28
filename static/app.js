@@ -482,9 +482,12 @@ function boardRow(r, n, commission) {
   const shop = field('Your shop price', 'number', shops.get(key));
   const price = multi ? r.price : one.price;
   const p = multi ? r.p : one.p;
+  const losing = badge('NEGATIVE EV', null, 'loss');
   const show = () => {
     const typed = Number(shop.value);
-    value.textContent = 'EV ' + pct(typed > 1 ? p * typed - 1 : p * netPrice(price, commission) - 1) + (typed > 1 ? ' at your price' : '');
+    const ev = typed > 1 ? p * typed - 1 : p * netPrice(price, commission) - 1;
+    value.textContent = 'EV ' + pct(ev) + (typed > 1 ? ' at your price' : '');
+    losing.hidden = ev >= 0;
   };
   shop.oninput = () => { if (shop.value) shops.set(key, shop.value); else shops.delete(key); show(); };
   show();
@@ -499,7 +502,8 @@ function boardRow(r, n, commission) {
     ...legs.map(l => el('div', 'leg', el('strong', '', l.runner),
       el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, kindWords(l), when(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
     el('div', 'head', value, el('span', 'muted small num', (p * 100).toFixed(1) + '% chance')),
-    el('div', 'tabs marks', r.market_only ? badge('MARKET-ONLY', null, 'off') : null, badge('UNCALIBRATED', null, 'off')),
+    el('div', 'tabs marks', r.market_only ? badge('MARKET-ONLY', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing,
+      legs.some(l => l.price_ok === false) ? badge('PRICE CHECK FAILED', null, 'loss') : null),
     shop, add, ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
 }
 function slipBox(d) {

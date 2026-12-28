@@ -68,7 +68,7 @@ def fuse(sport, prices, reads, now, taken=None):
     prices are fair prices, for de-vigging; taken is what can be had (best back),
     for the price, floor and stake."""
     taken = prices if taken is None else taken
-    q, beta = devig(prices)
+    q, beta = devig(taken)  # the same prices the EV is worked against
     seen = {a: {s: p for s, p in r.items() if s in prices} for a, r in reads.probs.items()
             if (reads.weights or {}).get(a, 1.0) > 0}
     fused = pool(normalised(seen, prices), q, beta, reads.weights, reads.drift)
