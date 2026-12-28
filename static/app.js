@@ -671,8 +671,8 @@ async function futuresScreen() {
     ...(offered.length ? offered : [box(note('None loaded yet.'))]), secondary('Back to Ledger', '#ledger')];
 }
 // The engine screens, in the order of the design preview. Names and wording come from it.
-const jediMenu = here => el('div', 'rail', ...[['boards', 'Boards'], ['multis', 'Multis'], ['jedi', 'Master J.E.D.I.'], ['staff', 'Coaching Staff'],
-  ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['ledger', 'Ledger'], ['foundations', 'Foundations'], ['playroom', 'Playroom'], ['reports', 'Reports'], ['help', 'Help']]
+const jediMenu = here => el('div', 'rail', ...[['playroom', 'AI All Stars'], ['boards', 'Boards'], ['multis', 'Multis'], ['jedi', 'Master J.E.D.I.'], ['staff', 'Coaching Staff'],
+  ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['ledger', 'Ledger'], ['foundations', 'Foundations'], ['reports', 'Reports'], ['help', 'Help']]
   .map(([id, text]) => link((id === here ? 'primary-button' : 'secondary-button') + ' small-button', '#' + id, text)));
 const standby = () => badge('STANDBY \u2022 awaiting activation', null, 'off');
 // STANDBY until the server has recorded a call for that agent.
@@ -998,8 +998,8 @@ function dragHandle(card, a) {
 // The Playroom: board and bench. Everyone can look; only the owner can change.
 const STATES = [['healthy', 'Active, healthy'], ['throttled', 'Throttled at 80%'], ['breaker', 'Breaker open'], ['shadow', 'Shadow running'],
   ['manual', 'Pending manual'], ['benched', 'Disabled, on the bench'], ['promoted', 'Promoted today'], ['empty', 'No plugins']];
-function playCard(a, d, state, sample) {
-  const role = sample || roleOf(a.name);
+function playCard(a, d, state) {
+  const role = roleOf(a.name);
   const tools = state === 'empty' ? [] : a.plugins;
   const remove = tool => {
     const x = el('button', 'chip-x', '\u00d7');
@@ -1011,18 +1011,20 @@ function playCard(a, d, state, sample) {
     };
     return x;
   };
-  const card = el(sample ? 'div' : 'a', 'play-card ' + state,
+  const card = el('a', 'play-card ' + state,
     state === 'manual' ? el('span', 'flag', 'MANUAL') : null,
     el('div', 'play-top', el('strong', '', role.name), el('span', 'dot')),
-    el('span', 'muted small', 'v' + a.version + (state === 'promoted' ? ' \u2713' : '')),
+    el('span', 'play-version', 'v' + a.version + (state === 'promoted' ? ' \u2713' : '')),
     el('div', 'play-left', el('span', 'num big', String(a.left)), micro('calls left today')),
-    el('div', 'chips', ...(tools.length ? tools.filter(t => PLUGINS[t]).map(t => el('span', 'chip-p', PLUGINS[t][0], d.owner && !sample ? remove(t) : null))
+    el('div', 'chips', ...(tools.length ? tools.filter(t => PLUGINS[t]).map(t => el('span', 'chip-p', PLUGINS[t][0], d.owner ? remove(t) : null))
       : [el('span', 'chip-p add', d.owner ? '+ Add plugin' : 'No plugins')])),
-    el('div', 'play-foot', el('span', '', 'SHADOW \u2014'), el('span', 'muted', 'n=' + (a.sample || 0))),
-    sample ? null : role.isolated ? badge('ISOLATED', null, 'loss') : running(d.agents, a.name) ? null : el('span', 'muted small', 'STANDBY'));
-  if (!sample) card.href = '#sheet/' + a.name;
+    el('div', 'play-foot', el('span', '', 'SHADOW \u2014'), el('span', '', 'n=' + (a.sample || 0))),
+    role.isolated ? badge('ISOLATED', null, 'loss') : running(d.agents, a.name) ? null : el('span', 'play-standby', 'STANDBY'));
+  card.href = '#sheet/' + a.name;
   return card;
 }
+const SPORT_HEADS = {TB: '/head-horse.webp', HRN: '/head-horse.webp', GRY: '/head-greyhound.webp'};
+// The AI All Stars: the Colosseum is their home page.
 async function playroomScreen() {
   const d = await api('/agents/data');
   const usable = d.providers.some(p => p.on);
@@ -1039,19 +1041,24 @@ async function playroomScreen() {
     return usable ? 'healthy' : 'idle';
   };
   const agents = d.agents.filter(a => roleOf(a.name)).map(a => ({...a, left}));
-  const groups = [...TEAMS.map(t => [t[1], agents.filter(a => a.sport === t[0])]), ['Staff', agents.filter(a => a.sport === 'SHARED')]];
+  const groups = [...TEAMS.map(t => [t[0], t[1], agents.filter(a => a.sport === t[0])]), ['SHARED', 'Staff', agents.filter(a => a.sport === 'SHARED')]];
   const benched = agents.filter(a => a.benched);
   const drag = (card, a) => d.owner ? dragHandle(card, a) : card;
-  const sample = {version: 1, left: 12, plugins: ['get_runner_profile'], sample: 0, name: ''};
-  return [brand(), title('The Playroom'), jediMenu('playroom'), el('div', 'play-band', el('span', '', 'BOARD AND BENCH'), el('span', '', d.owner ? 'OWNER' : 'READ ONLY')),
-    d.throttled || !usable ? el('div', 'play-bar', 'AGENTS THROTTLED \u2022 rules only') : null,
-    el('h3', '', 'COACH FEED'), d.notes.length ? el('div', 'play-feed', ...d.notes.map(noteRow)) : box(note('No notes yet. The coach reports after settlement.')),
-    ...groups.flatMap(([sport, list]) => { const on = list.filter(a => !a.benched);
-      return [el('h3', '', sport.toUpperCase()), on.length ? el('div', 'play-grid board', ...on.map(a => drag(playCard(a, d, state(a)), a))) : note('No agents on this sport.')]; }),
-    el('h3', '', 'BENCH'), benched.length ? el('div', 'play-bench', ...benched.map(a => drag(playCard(a, d, 'benched'), a)))
-      : el('div', 'play-empty', el('span', '', 'BENCH EMPTY'), note(d.owner ? 'Drag a card here by its handle.' : 'Only the owner can move agents.')),
-    el('h3', '', 'CARD STATES \u2022 SAMPLE'), note('The eight ways a card can look. These are examples, not your agents.'),
-    el('div', 'play-grid', ...STATES.map(([id, text]) => el('div', '', playCard(sample, d, id, {name: 'Sample'}), micro(text))))];
+  const headRow = (id, sport) => el('div', 'play-sport', el('h3', '', sport.toUpperCase()), SPORT_HEADS[id] ? image(SPORT_HEADS[id]) : null);
+  const top = el('header', 'arena-head', image('/icon-192.png'),
+    el('div', 'arena-name', el('h1', '', 'THE PLAYROOM'), el('span', '', 'AI ALL STARS')),
+    el('div', 'arena-who', el('span', '', d.owner ? 'OWNER ONLY' : 'READ ONLY'), el('span', '', 'AI ENGINE')));
+  const arena = el('div', 'arena', image('/hero-arena.webp', 'A gold Spartan helmet before the Colosseum'),
+    el('div', 'arena-title', el('span', '', 'GOLD COLOSSEUM \u00b7 SPARTAN HELMET'), el('strong', '', 'AI All Stars')));
+  return [top, arena,
+    d.throttled || !usable ? el('div', 'play-bar', el('strong', '', 'AGENTS THROTTLED'), el('span', '', 'rules only')) : null,
+    micro('Coach feed'), d.notes.length ? el('div', 'play-feed', ...d.notes.map(noteRow)) : el('div', 'play-note', 'No notes yet. The coach reports after settlement.'),
+    ...groups.flatMap(([id, sport, list]) => { const on = list.filter(a => !a.benched);
+      return [headRow(id, sport), on.length ? el('div', 'play-grid board', ...on.map(a => drag(playCard(a, d, state(a)), a))) : el('div', 'play-empty', 'No agents on this sport.')]; }),
+    headRow('', 'Bench'), benched.length ? el('div', 'play-bench', ...benched.map(a => drag(playCard(a, d, 'benched'), a)))
+      : el('div', 'play-empty', el('span', '', 'BENCH EMPTY'), note(d.owner ? 'Drag a card here to disable it.' : 'Only the owner can move agents.')),
+    note('Calls are shared by the whole team.' + (d.sharing ? '' : ' Race data is not sent to outside AI yet.')),
+    jediMenu('playroom')];
 }
 
 // The range a strike rate could honestly be, given how few picks have settled.
@@ -1687,7 +1694,7 @@ async function render(quiet) {
   const mine = ++latest;
   document.body.classList.toggle('simple', screen === 'profile' && stored('detail') !== '1');
   document.querySelectorAll('nav a').forEach(a =>
-    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', multis: 'boards', pick: 'boards', futures: 'boards', staff: 'jedi', teams: 'jedi', evolution: 'jedi', plugins: 'jedi', foundations: 'jedi', sheet: 'jedi', playroom: 'jedi', reports: 'jedi', help: 'jedi'}[screen] || screen)
+    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', multis: 'boards', pick: 'boards', futures: 'boards', jedi: 'playroom', staff: 'playroom', teams: 'playroom', evolution: 'playroom', plugins: 'playroom', foundations: 'playroom', sheet: 'playroom', reports: 'playroom', help: 'playroom'}[screen] || screen)
       ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   const arg = decodeURIComponent(rest.join('/'));
   const draw = async memory => {
