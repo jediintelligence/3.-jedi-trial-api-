@@ -29,3 +29,14 @@ services:
         sync: false
       - key: TEST_TOKEN_2
         sync: false
+      # AI providers, free tiers only. Values are typed into Render, never here.
+      - key: PROVIDER_GEMINI_KEY
+        sync: false
+      - key: PROVIDER_GROQ_KEY
+        sync: false
+      - key: PROVIDER_OPENROUTER_KEY
+        sync: false
+      - key: PROVIDER_CLOUDFLARE_KEY
+        sync: false
+      - key: PROVIDER_CLOUDFLARE_ACCOUNT
+        sync: false
