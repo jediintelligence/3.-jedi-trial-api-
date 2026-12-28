@@ -141,7 +141,7 @@ def test_boards_follow_the_horizons_and_say_market_only():
         assert sum(sport in r["sports"] for r in week["best"]) <= 3
 
 
-def test_a_model_pick_makes_multis_with_one_market_only_leg():
+def test_multis_with_a_model_leg_lead_and_market_only_pairs_fill():
     load()
     store.run(lambda c: c.execute(
         "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake, "
@@ -149,8 +149,8 @@ def test_a_model_pick_makes_multis_with_one_market_only_leg():
     built = store.run(lambda c: boards.build(c, "today", NOW, 0.05))
     assert built["multis"]
     for multi in built["multis"]:
-        assert len(multi["sports"]) == 2 == len(set(multi["sports"])) and multi["price"] >= 2.0
-        assert sum(leg["market_only"] for leg in multi["legs"]) == 1
+        assert len(multi["sports"]) == 2 and multi["price"] >= 2.0
+    assert sum(leg["market_only"] for leg in built["multis"][0]["legs"]) == 1
     assert not built["best"][0]["market_only"]
 
 
@@ -436,7 +436,7 @@ def test_futures_exposure_is_capped():
     assert client.get("/futures", headers=head).get_json()["exposure"] == 9
 
 
-def test_board_three_cannot_be_all_greyhounds():
+def test_a_lone_sport_still_fills_twenty():
     def add(c):
         for n in range(30):
             c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc, venue) VALUES (?,'GRY','MATCH',?,'x')",
@@ -445,8 +445,7 @@ def test_board_three_cannot_be_all_greyhounds():
                 c.execute("INSERT INTO quote_history (market_id, runner, price, fetched_at_utc) VALUES (?,?,?,?)", (f"g{n}", runner, price, iso(0)))
     store.run(add)
     built = store.run(lambda c: boards.build(c, "today", NOW, 0.05))
-    assert sum("GRY" in r["sports"] for r in built["singles"]) == boards.PER_SPORT == 3  # board one unchanged
-    assert sum("GRY" in r["sports"] for r in built["best"]) == 1  # all market-only, so one
+    assert len(built["singles"]) == len(built["best"]) == boards.SIZE == 20
 
 
 def test_the_ceiling_probe_stops_at_the_first_refusal():
@@ -476,10 +475,11 @@ def _pick(sport, only, score, n):
             "market_only": only, "score": score, "n": n}
 
 
-def test_market_only_rows_on_the_best_board_are_one_a_sport_and_four_in_all():
+def test_a_model_row_ranks_first_and_market_only_rows_fill_the_rest():
     model = [_pick("TB", False, -9, 0)]  # the worst price still ranks first
     spare = [_pick(s, True, -i / 10, i) for i, s in enumerate(("GRY", "GRY", "TB", "HRN", "CRICKET", "NBA"), 1)]
-    assert [r["n"] for r in boards._best(spare + model)] == [0, 1, 3, 4, 5]
+    found = [r["n"] for r in boards._best(spare + model)]
+    assert found[0] == 0 and sorted(found) == list(range(7))
 
 
 def test_board_three_keeps_a_model_pick_for_every_sport_that_has_one():
@@ -503,7 +503,6 @@ def test_board_three_sees_a_model_pick_that_board_one_left_off():
                   "selection_source, confidence, gates_failed) VALUES ('mm','t3','MATCH','betfair_au','b',1,'FUSION',0.3,'')")
     store.run(add)
     built = store.run(lambda c: boards.build(c, "today", NOW, 0.05))
-    assert "t3" not in {r["market_id"] for r in built["singles"]}
     assert built["best"][0]["legs"][0]["market_id"] == "t3" and not built["best"][0]["market_only"]
 
 
@@ -607,7 +606,7 @@ def test_spent_cycles_do_not_block_a_pull_and_the_counter_names_each_skip(monkey
     done = ondemand.lock(conn, "BF-2.1", api=Tapped(), now=now)
     assert done["chain_seq"] == 1
     line = ondemand.counter(conn, now)
-    assert "pulls 2 of 7 (2 succeeded, 0 failed), cycles 2 of 2, CLV 0 of 3" in line
+    assert "pulls 2 of 300 (2 succeeded, 0 failed), cycles 2 of 2, CLV 0 of 3" in line
     fetcher._skip(conn, now + timedelta(seconds=1), "nothing inside the window")
     assert "checks skipped 1 (nothing inside the window 1)" in ondemand.counter(conn, now)
     conn.close()
@@ -632,3 +631,24 @@ def test_cycles_reset_at_perth_midnight_and_a_pull_adds_another_sport():
     assert len(other) <= 3 and len({s for s, _ in other.values()}) <= 1
     assert all(s != first for s, _ in other.values())
     conn.close()
+
+
+def test_the_sweep_prices_what_has_no_fresh_price(monkeypatch):
+    import fetcher
+    asked = []
+    monkeypatch.setattr(fetcher, "_price_racing", lambda conn, client, now, ids, checks: asked.extend(ids))
+    monkeypatch.setattr(fetcher.sports, "due", lambda client, wanted: (asked.extend(wanted), ([], []))[1])
+    monkeypatch.setattr(fetcher.sports, "store", lambda *a: None)
+    db.init_db()
+
+    def add(c):
+        for market, sport, hours in (("s1", "GRY", 1), ("s2", "CRICKET", 30), ("s3", "TB", 200)):
+            c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc) VALUES (?,?,'MATCH',?)",
+                      (market, sport, iso(hours)))
+    store.run(add)
+    conn = db.connect()
+    try:
+        fetcher.sweep(conn, None, NOW)
+    finally:
+        conn.close()
+    assert "s1" in asked and "s2" in asked and "s3" not in asked

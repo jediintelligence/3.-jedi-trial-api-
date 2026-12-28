@@ -52,7 +52,7 @@ def join(conn, device=None, now=None):
             conn.execute("INSERT INTO members (member_id, token_hash, issued_at_utc, expires_at_utc, can_settle) "
                          "VALUES (?, ?, ?, ?, 0)", (member_id, _hash(token), _stamp(now), expires))
             if key:
-                conn.execute("INSERT INTO invite_code VALUES (?, ?, ?)", (key, member_id, _stamp(now)))
+                conn.execute("INSERT OR IGNORE INTO invite_code VALUES (?, ?, ?)", (key, member_id, _stamp(now)))
     return {"member_id": member_id, "token": token, "expires_at_utc": expires}
 
 

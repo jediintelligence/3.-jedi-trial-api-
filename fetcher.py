@@ -661,6 +661,41 @@ def price(conn, client, now=None):
     return f"{len(due)} priced, {written} racing tickets written"
 
 
+def sweep(conn, client, now=None):
+    """Price every race and match the boards could show, stalest first."""
+    now = now or datetime.now(timezone.utc)
+    at = lambda **ahead: (now + timedelta(**ahead)).strftime(UTC_FORMAT)
+    rows = conn.execute(
+        "SELECT m.market_id, m.sport, m.event_start_utc, MAX(q.fetched_at_utc) FROM market m "
+        "LEFT JOIN quote_history q ON q.market_id = m.market_id "
+        "WHERE m.market_type <> 'FUTURES' AND m.event_start_utc > ? AND m.event_start_utc <= ? "
+        "GROUP BY m.market_id, m.sport, m.event_start_utc", (at(), at(days=7))).fetchall()
+    conn.commit()
+    soon = at(hours=markets_config.SWEEP_SOON_HOURS)
+    often, hourly = at(minutes=-markets_config.SWEEP_SOON_MINUTES), at(minutes=-markets_config.SWEEP_LATER_MINUTES)
+    due = [(last or "", start, market_id, sport) for market_id, sport, start, last in rows
+           if (not last or last < (often if start <= soon else hourly))
+           and (sport not in RACING or start <= at(hours=markets_config.TICKET_HOURS))]
+    due = sorted(due)[:markets_config.SWEEP_CAP]
+    checks, step = [], markets_config.SWEEP_BATCH
+    racing = [d[2] for d in due if d[3] in RACING]
+    others = [(d[2], d[3]) for d in due if d[3] not in RACING]
+    for i in range(0, len(racing), step):
+        try:
+            _price_racing(conn, client, now, racing[i:i + step], checks)
+        except Exception as exc:  # one bad batch must not stop the rest
+            print(f"[sweep] RACING_FAILED ({type(exc).__name__})", flush=True)
+    for i in range(0, len(others), step):
+        try:
+            catalogue, books = sports.due(client, dict(others[i:i + step]))
+            sports.store(conn, catalogue, books, now, checks)
+        except Exception as exc:
+            print(f"[sweep] SPORTS_FAILED ({type(exc).__name__})", flush=True)
+    good = sum(c["ok"] for c in checks)
+    print(f"[sweep] asked for {len(due)} markets, {good} had a usable price", flush=True)
+    return len(due), good
+
+
 def check(market_id, sport, quotes, active):
     """One market's row for the report: its raw back book, whether it passes, and
     whether p x back sits within tolerance of 1/coverage for every quoted runner."""

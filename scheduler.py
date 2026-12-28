@@ -30,6 +30,7 @@ class Scheduler:
         self.monitor = monitor.Monitor()
         self.governor = None
         self.priced_at = 0.0
+        self.swept_at = None
 
     def tick(self, pace=False):
         """Run at most one fetch, then any lock that is due. Runs are not stacked."""
@@ -46,6 +47,7 @@ class Scheduler:
             message = f"RED {type(exc).__name__}"  # messages could echo secrets
         finally:
             self._price_due()
+            self._sweep()
             self._lock_due()
             self._sample_clv()
             self._record_results()
@@ -102,6 +104,22 @@ class Scheduler:
         except Exception as exc:  # messages could echo secrets
             self.stopped = "LOGIN_FAILED" in str(exc) if isinstance(exc, fetcher.FetchError) else False
             log(f"PRICE_FAILED {type(exc).__name__}")
+
+    def _sweep(self):
+        if not os.getenv("RENDER") or self.stopped or fetcher.missing_env():
+            return
+        if self.swept_at and time.monotonic() - self.swept_at < markets.SWEEP_EVERY_MINUTES * 60 - 5:
+            return
+        self.swept_at = time.monotonic()
+        try:
+            self.client = self.client or fetcher.Betfair(*(os.environ[n] for n in fetcher.ENV))
+            conn = db.connect()
+            try:
+                fetcher.sweep(conn, self.client)
+            finally:
+                conn.close()
+        except Exception as exc:  # messages could echo secrets
+            log(f"SWEEP_FAILED {type(exc).__name__}")
 
     def _sample_clv(self):
         if not os.getenv("RENDER"):

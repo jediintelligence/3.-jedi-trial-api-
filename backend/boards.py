@@ -125,16 +125,17 @@ def _race(leg):
 
 
 def _capped(rows, size=SIZE):
-    used, out = {}, []
+    """A spread of sports first, then whatever is next until the board is full."""
+    used, out, held = {}, [], []
     for row in rows:
         if any(used.get(s, 0) >= PER_SPORT for s in row["sports"]):
+            held.append(row)
             continue
         for s in row["sports"]:
             used[s] = used.get(s, 0) + 1
         out.append(row)
-        if len(out) == size:
-            break
-    return out
+    chosen = {id(r) for r in (out + held)[:size]}
+    return [r for r in rows if id(r) in chosen]
 
 
 def _best(pool):
@@ -164,6 +165,10 @@ def _best(pool):
     for row in ranked:
         if row not in out:
             take(row)
+    # Short of twenty: fill with the next best, each still marked for what it is.
+    for row in ranked:
+        if len(out) < SIZE and row not in out:
+            out.append(row)
     return [row for row in ranked if row in out]
 
 
@@ -178,7 +183,7 @@ def build(conn, horizon, now, commission):
                                                    r["start_utc"] if r["p"] is None else "", r["market_id"])))
     multis = []
     for legs in combinations(every, LEGS):  # all open picks, not board one
-        if len({_race(leg) for leg in legs}) != LEGS or sum(leg["market_only"] for leg in legs) > 1:
+        if len({_race(leg) for leg in legs}) != LEGS:
             continue
         price, p = 1.0, 1.0
         for leg in legs:
@@ -188,7 +193,7 @@ def build(conn, horizon, now, commission):
         multis.append({"stale": any(leg["stale"] for leg in legs),
                        "actionable": all(leg["actionable"] for leg in legs), "legs": list(legs), "sports": [leg["sport"] for leg in legs], "price": price, "p": p,
                        "ev": p * net(price, commission) - 1, "market_only": any(leg["market_only"] for leg in legs)})
-    multis = sorted(multis, key=lambda r: (len(set(r["sports"])) < LEGS, -r["p"],  # different sports first
+    multis = sorted(multis, key=lambda r: (sum(leg["market_only"] for leg in r["legs"]), len(set(r["sports"])) < LEGS, -r["p"],  # different sports first
                                            r["legs"][0]["market_id"], r["legs"][1]["market_id"]))
     multis = _rotated(multis)
     pool = [{**e, "legs": [e]} for e in every] + [dict(m) for m in multis]  # not board one

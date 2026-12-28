@@ -42,10 +42,13 @@ PRICE_WINDOW_MINUTES, PRICE_EVERY_MINUTES = 30, 5  # how close to start; how oft
 # two set cycles (the governor's count), seven price pulls (tapped locks draw on
 # these) and three closing prices.
 CYCLES_A_DAY = 2
-PRICE_PULLS_A_DAY, PRICE_PULL_GAP_MINUTES, PRICE_PULL_CAP = 7, 4, 8
+PRICE_PULLS_A_DAY, PRICE_PULL_GAP_MINUTES, PRICE_PULL_CAP = 300, 4, 40
 # One pull: the five nearest jumps, then three of the nearest other sport, so a
 # multi can have legs from two sports.
-PULL_NEAREST, PULL_OTHER_SPORT, OTHER_SPORT_HOURS = 5, 3, 24
+PULL_NEAREST, PULL_OTHER_SPORT, OTHER_SPORT_HOURS = 30, 10, 24
+# The sweep prices everything a board could show: soon-to-start often, the rest hourly.
+SWEEP_EVERY_MINUTES, SWEEP_SOON_HOURS, SWEEP_SOON_MINUTES, SWEEP_LATER_MINUTES = 10, 2, 15, 60
+SWEEP_CAP, SWEEP_BATCH = 200, 40
 PULL_LEAD_MINUTES = 15     # a pull waits until the nearest jump is this close, leaving time to lock
 STALE_AFTER_MINUTES = 30   # an older price is shown as STALE and cannot be acted on
 FUTURES_CAP = 20           # priced once a cycle, nearest to resolution first
@@ -93,7 +96,7 @@ FUTURES_CODES = ["OUTRIGHT_WINNER", "WINNER", "TOURNAMENT_WINNER"]
 # Futures only where an authority can settle them, with the season's last day.
 FUTURES = {"AFL": "2027-10-02T12:00:00Z", "NRL": "2027-10-03T12:00:00Z"}
 RACING_HOURS, MATCH_DAYS = 48, 8
-TICKET_HOURS = 24
+TICKET_HOURS = 48
 STATES_PREFIX = "Australia/"
 
 # Result authorities: (sport, name, domain shown, address pattern)

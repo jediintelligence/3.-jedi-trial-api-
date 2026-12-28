@@ -521,7 +521,7 @@ function boardRow(r, n, commission) {
       el('div', 'head', el('span', 'mark', String(n)), el('span', 'price side', '\u2014')),
       el('div', 'leg', el('strong', '', r.event || r.market || ''),
         el('span', 'muted small', [SPORTS[r.sport] || r.sport, r.market, startAt(r.start_utc)].filter(Boolean).join(' \u2022 '))),
-      el('div', 'tabs marks', badge('NO PRICE \u2014 FREE KEY LIMIT', null, 'off')));
+      el('div', 'tabs marks', badge('NOT PRICED YET', null, 'off')));
   }
   const multi = r.legs && r.legs.length > 1;
   const one = multi ? null : (r.legs ? r.legs[0] : r);
@@ -648,10 +648,10 @@ async function boardsScreen() {
   if (view_.board === 'multis') view_.board = 'singles';
   const d = await api('/boards?horizon=' + view_.horizon);
   const rows = d[view_.board].filter(r => !view_.sport || (r.sports || [r.sport]).includes(view_.sport));
-  const why = {singles: 'No open market in this window yet.', multis: 'No multi yet. It needs a pick that passed every gate, and one other sport.',
+  const why = {singles: 'No open market in this window yet.', multis: 'No multi yet. It needs two priced races or matches in this window.',
     best: 'No open market in this window yet.'}[view_.board];
   return [brand(), title('Boards'), jediMenu('boards'), el('h2', '', boardTime(d[view_.board].flatMap(r => r.legs || [r]))), note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
-    d.price_limit ? note('At most ' + d.price_limit.markets + ' markets are priced a day (' + d.price_limit.pulls + ' pulls of up to ' + d.price_limit.cap + '). ' + d.price_limit.used + ' of ' + d.price_limit.pulls + ' used today.') : null,
+    note('Prices are refreshed every 15 minutes near the start and hourly further out. MARKET-ONLY rows are the market\u2019s favourites, not a prediction.'),
     d.taps ? box(row('Tapped locks today', d.taps.used + ' of ' + d.taps.limit), note('Each tap spends one fetch. The count resets at midnight Perth time.')) : null,
     await trackBox(),
     tabs, windowNote(view_.horizon),
@@ -752,7 +752,7 @@ async function multisScreen() {
     note('A multi\u2019s chance assumes its legs are independent. That has not been proven.'),
     repeatedLegs(d.multis),
     ...(d.multis.length ? d.multis.map((r, i) => boardRow(r, i + 1, d.commission))
-      : [box(empty('No multi yet. It needs a pick that passed every gate, and one other sport.')), ...sampleMultis()]), creditLine(d.shop_credit), bookBox(), slipBox(d)];
+      : [box(empty('No multi yet. It needs two priced races or matches in this window.')), ...sampleMultis()]), creditLine(d.shop_credit), bookBox(), slipBox(d)];
 }
 
 async function pickScreen(id) {
