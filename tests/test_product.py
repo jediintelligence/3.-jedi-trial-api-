@@ -282,7 +282,7 @@ def test_a_result_must_come_from_the_meetings_own_state():
         c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc) VALUES ('v1','TB','MATCH',?)", (iso(1),))
         c.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake) "
                   "VALUES ('v','v1','MATCH','betfair_au','X',1)")
-        racing_authorities.remember(c, "v1", "Australia/Melbourne")
+        racing_authorities.remember(c, "v1", "Australia/Sydney", "Ballarat")
     store.run(add)
     store.run(lambda c: racing_authorities.check(c, "v", "https://www.racing.com/results"))
     with pytest.raises(ValueError, match="racing.com"):
@@ -360,3 +360,19 @@ def test_the_summer_tennis_events_start_switched_on():
 def test_boards_show_the_days_lock_ceiling():
     taps = app.test_client().get("/boards", headers=owner_headers()).get_json()["taps"]
     assert taps == {"used": 0, "limit": 6}
+
+
+def test_victoria_is_told_apart_from_new_south_wales():
+    from backend.racing_authorities import state_of
+    for venue in ("Ballarat", "Charlton", "Sandown Park", "Stony Creek", "Warrnambool", "Yarra Valley"):
+        assert state_of("Australia/Sydney", venue) == "VIC", venue
+    for venue in ("Bowraville", "Corowa", "Dubbo", "Gosford", "Grafton", "Lismore", "Maitland", "Sapphire Coast"):
+        assert state_of("Australia/Sydney", venue) == "NSW", venue
+    assert state_of("Australia/Sydney", "Nowhere Park") is None and state_of("Australia/Perth", "x") == "WA"
+
+    def add(c):
+        c.execute("INSERT INTO market (market_id, sport, market_type, venue) VALUES ('wrong','TB','MATCH','Stony Creek')")
+        c.execute("INSERT INTO market_state (market_id, state) VALUES ('wrong','NSW')")
+    store.run(add)
+    store.run(racing_authorities.correct)
+    assert store.run(lambda c: c.execute("SELECT state FROM market_state WHERE market_id='wrong'").fetchone()) == ("VIC",)

@@ -47,8 +47,8 @@ def seed(conn):
                      "WHERE sport = ? AND market_type = 'MATCH'", ("racingwa.com.au", pattern(every(sport)), sport))
 
 
-def remember(conn, market_id, zone):
-    state = ZONES.get(zone)
+def remember(conn, market_id, zone, venue=None):
+    state = state_of(zone, venue)
     if state:
         conn.execute("INSERT OR IGNORE INTO market_state (market_id, state) VALUES (?,?)", (market_id, state))
 
@@ -101,3 +101,54 @@ def out(sport, zone):
     """A code with no body in its state is left off altogether (NT harness)."""
     state = ZONES.get(zone)
     return bool(state and sport in SPORTS and sport not in DOMAINS[state])
+
+
+# Betfair files Victorian meetings under Sydney time, so time alone cannot split them.
+# A meeting on Sydney time needs a track named here, or it has no state: no lock, no settlement.
+def _names(text):
+    return frozenset(n.strip() for n in text.split(","))
+
+
+SYDNEY_TIME = {
+    "VIC": _names(
+        "ballarat, bendigo, caulfield, flemington, moonee valley, the valley, sandown, sandown park, "
+        "sandown hillside, sandown lakeside, cranbourne, pakenham, mornington, geelong, kilmore, kyneton, "
+        "seymour, yarra valley, yarra glen, healesville, warragul, traralgon, sale, moe, bairnsdale, "
+        "stony creek, stawell, horsham, ararat, warrnambool, hamilton, casterton, coleraine, camperdown, "
+        "colac, terang, swan hill, mildura, echuca, kerang, shepparton, wangaratta, benalla, wodonga, "
+        "the meadows, meadows, melton, maryborough, cobram, shepparton, charlton, ouyen, boort, st arnaud"),
+    "TAS": _names("hobart, launceston, devonport, elwick, mowbray, spreyton, burnie, king island"),
+    "NSW": _names(
+        "randwick, royal randwick, rosehill, rosehill gardens, warwick farm, canterbury, canterbury park, "
+        "newcastle, gosford, wyong, hawkesbury, kembla grange, goulburn, canberra, queanbeyan, scone, "
+        "muswellbrook, tamworth, armidale, grafton, lismore, ballina, casino, murwillumbah, coffs harbour, "
+        "port macquarie, kempsey, taree, tuncurry, bowraville, dubbo, orange, bathurst, mudgee, parkes, "
+        "forbes, cowra, young, wagga, wagga wagga, albury, corowa, leeton, griffith, narrandera, moruya, "
+        "sapphire coast, nowra, menangle, penrith, wentworth park, richmond, maitland, cessnock, "
+        "the gardens, bulli, dapto, lithgow, gunnedah, inverell, moree, narrabri, broken hill, "
+        "tabcorp park menangle, newcastle paceway, riverina paceway, temora"),
+}
+SHARED_TIME = ("Australia/Sydney", "Australia/Melbourne", "Australia/Hobart", "Australia/Canberra", "Australia/ACT")
+
+
+def state_of(zone, venue):
+    """The meeting's state. For Sydney time the track decides; an unknown track has none."""
+    if zone not in SHARED_TIME:
+        return ZONES.get(zone)
+    name = str(venue or "").strip().lower()
+    for state, tracks in SYDNEY_TIME.items():
+        if name in tracks:
+            return state
+    return None
+
+
+def correct(conn):
+    """Re-derive states stored from the time zone alone."""
+    for market_id, venue, held in conn.execute(
+            "SELECT s.market_id, m.venue, s.state FROM market_state s JOIN market m ON m.market_id = s.market_id "
+            "WHERE s.state IN ('NSW','VIC','TAS')").fetchall():
+        right = state_of("Australia/Sydney", venue)
+        if right is None:
+            conn.execute("DELETE FROM market_state WHERE market_id = ?", (market_id,))
+        elif right != held:
+            conn.execute("UPDATE market_state SET state = ? WHERE market_id = ?", (right, market_id))

@@ -353,7 +353,8 @@ def store_states(conn, payload):
     with conn:
         for m in payload["catalogue"]:
             if _is_au(m):
-                racing_authorities.remember(conn, m["marketId"], m.get("event", {}).get("timezone"))
+                racing_authorities.remember(conn, m["marketId"], m.get("event", {}).get("timezone"),
+                                            m.get("event", {}).get("venue"))
 
 
 MARKET_SQL = ("INSERT INTO market (market_id, sport, market_type, event_start_utc, "
