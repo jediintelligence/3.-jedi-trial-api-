@@ -1,7 +1,7 @@
 """A lock tapped by hand: one fresh fetch of that one market, then the lock.
 
 It does not wait for the 30-minute spacing, because the fetch is the freshness.
-It still counts: six a day, and against the day's and month's totals.
+It still counts: five a day, and against the day's and month's totals.
 """
 import json
 import os
@@ -14,7 +14,7 @@ import locker
 
 from backend import market_only, sports, store
 
-PER_DAY, ATTEMPTS = 6, 3
+PER_DAY, ATTEMPTS = 5, 3
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -55,7 +55,7 @@ def _ticket(conn, ticket_id, now):
 
 
 def _budget(conn, now):
-    """Six on demand a day, inside the day's twelve and the month's credits."""
+    """Five on demand a day, inside the day's thirteen and the month's credits."""
     used, budget, last_reset, credits, hard = conn.execute(
         "SELECT daily_cycles_used, daily_budget, last_reset_date_utc, credits_remaining, hard_stop "
         "FROM quote_governor WHERE id = 1").fetchone()
@@ -63,18 +63,18 @@ def _budget(conn, now):
     tapped = conn.execute("SELECT COUNT(*) FROM fetch_log WHERE day_awst = ? AND kind = 'ondemand'",
                           (day,)).fetchone()[0]
     if tapped >= PER_DAY:
-        raise NoPrice("No price: all six lock fetches for today are used.")
+        raise NoPrice("No price: all five lock fetches for today are used.")
     if hard or credits <= 100 or (last_reset == engine.today_utc() and used >= budget):
         raise NoPrice("No price: today's fetch budget is used up.")
 
 
-def _count(conn, now):
+def _count(conn, now, kind="ondemand"):
     """One fetch spent. last_poll_epoch is left alone, so set cycles are not pushed back."""
     today = engine.today_utc()
     conn.execute("UPDATE quote_governor SET daily_cycles_used = CASE WHEN last_reset_date_utc = ? THEN "
                  "daily_cycles_used + 1 ELSE 1 END, last_reset_date_utc = ?, credits_remaining = "
                  "credits_remaining - 1 WHERE id = 1", (today, today))
-    locker.log_fetch(conn, "ondemand", now)
+    locker.log_fetch(conn, kind, now)
 
 
 def _prices(api, market_id, selection):

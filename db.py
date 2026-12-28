@@ -18,7 +18,7 @@ TABLES = ("operator_registry", "operator_market_type", "settlement_authority", "
           "members", "invite_code", "self_confirm", "schema_migrations",
           "provider_limit", "agent_call", "agent_read", "coach_note", "agent_version",
           "agent_proposal", "shadow_read", "plugin_log", "agent_message", "signal",
-          "agent_veto", "field_snapshot", "scratching", "card_note", "fetch_log", "market_state", "competition")
+          "agent_veto", "field_snapshot", "scratching", "card_note", "fetch_log", "market_state", "competition", "clv_sample")
 
 
 def postgres_target():
@@ -69,6 +69,8 @@ def init_db():
                 seed_operators(conn)
                 markets.seed_authorities(conn)
                 racing_authorities.seed(conn)
+                from fetcher import WA_VENUES  # fetcher imports this module
+                racing_authorities.backfill(conn, WA_VENUES)
             report(conn)
             return
         engine.apply_migrations(conn)
@@ -135,7 +137,9 @@ def init_db():
                          "confirmed_at_utc TEXT NOT NULL, confirm_hash TEXT NOT NULL)")
             from backend import store  # the AI engine's tables
             store.create(conn)
-            conn.execute("UPDATE quote_governor SET daily_budget = 12")
+            from fetcher import WA_VENUES  # fetcher imports this module
+            racing_authorities.backfill(conn, WA_VENUES)
+            conn.execute("UPDATE quote_governor SET daily_budget = 13")
         report(conn)
     finally:
         conn.close()

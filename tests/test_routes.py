@@ -24,7 +24,7 @@ def post(monkeypatch):
 
 
 def test_full_multi_flow(post):
-    market = {"market_id": "RM", "sport": "TB", "market_type": "MATCH",
+    market = {"market_id": "RM", "sport": "TB", "market_type": "MATCH", "state": "WA",
               "event_start_utc": "2099-01-01T00:00:00Z"}
     assert post("/market", market).status_code == 200
     assert post("/market", market).status_code == 400
@@ -64,9 +64,9 @@ def test_routes_need_token_and_valid_body(post, path):
 ])
 def test_lock_checks_every_leg_start(post, start, ok):
     key = str(start)[:4]
-    post("/market", {"market_id": f"P{key}", "sport": "TB", "market_type": "MATCH",
+    post("/market", {"market_id": f"P{key}", "sport": "TB", "market_type": "MATCH", "state": "WA",
                      "event_start_utc": "2099-01-01T00:00:00Z"})
-    leg_market = {"market_id": f"L{key}", "sport": "TB", "market_type": "MATCH"}
+    leg_market = {"market_id": f"L{key}", "sport": "TB", "market_type": "MATCH", "state": "WA"}
     if start:
         leg_market["event_start_utc"] = start
     assert post("/market", leg_market).status_code == 200
@@ -83,7 +83,7 @@ def test_commission_comes_from_ticket_operator(post):
     with conn:
         conn.execute("INSERT OR IGNORE INTO operator_registry (operator_id, health, commission_rate, "
                      "supports_multis, preferred_singles) VALUES ('op_comm','UNVERIFIED','0.05',1,0)")
-    post("/market", {"market_id": "CM", "sport": "TB", "market_type": "MATCH"})
+    post("/market", {"market_id": "CM", "sport": "TB", "market_type": "MATCH", "state": "WA"})
     legs = [{"ticket_leg_id": f"CL{i}", "market_id": "CM", "selection": "H", "odds": o}
             for i, o in enumerate((2.5, 2.0))]
     post("/ticket", {"ticket_id": "CT", "market_id": "CM", "operator_id": "op_comm",
@@ -103,7 +103,7 @@ def test_exchange_multi_pays_reduced_net_price(post):
     with conn:
         conn.execute("UPDATE operator_registry SET supports_multis = 1 WHERE operator_id = 'betfair_au'")
     try:
-        assert post("/market", {"market_id": "XM", "sport": "TB", "market_type": "MATCH"}).status_code == 200
+        assert post("/market", {"market_id": "XM", "sport": "TB", "market_type": "MATCH", "state": "WA"}).status_code == 200
         legs = [{"ticket_leg_id": f"XL{i}", "market_id": "XM", "selection": "H", "odds": o}
                 for i, o in enumerate((2.5, 2.0))]
         assert post("/ticket", {"ticket_id": "XT", "market_id": "XM", "operator_id": "betfair_au",

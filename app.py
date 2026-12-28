@@ -223,8 +223,9 @@ def route(path):
 @route("/market")
 def create_market(conn, data):
     d = _fields(data, ("market_id", "sport", "market_type"),
-                ("event_start_utc", "scheduled_conclusion_utc"))
+                ("event_start_utc", "scheduled_conclusion_utc", "state"))
     _text(d, "market_id", "sport", "market_type")
+    _require("state" not in d or d["state"] in racing_authorities.DOMAINS, "unknown state")
     _require(d["market_type"] in MARKET_TYPES, "invalid market_type")
     _utc(d, "event_start_utc")
     _utc(d, "scheduled_conclusion_utc")
@@ -235,6 +236,9 @@ def create_market(conn, data):
             (d["market_id"], d["sport"], d["market_type"],
              d.get("event_start_utc"), d.get("scheduled_conclusion_utc")),
         )
+        if "state" in d:
+            conn.execute("INSERT OR IGNORE INTO market_state (market_id, state) VALUES (?,?)",
+                         (d["market_id"], d["state"]))
     return {"market_id": d["market_id"]}
 
 
@@ -309,6 +313,12 @@ def settle_multi(conn, data):
         _require(leg["outcome"] in OUTCOMES, "invalid leg outcome")
     ids = [leg["ticket_leg_id"] for leg in d["leg_outcomes"]]
     _require(len(ids) == len(set(ids)), "duplicate ticket_leg_id")
+    for leg in d["leg_outcomes"]:
+        found = conn.execute("SELECT market_id FROM ticket_leg WHERE ticket_leg_id = ?",
+                             (leg["ticket_leg_id"],)).fetchone()
+        if found:
+            racing_authorities.check_market(conn, found[0], leg.get("official_source_url") or d["official_source_url"])
+    conn.commit()
     return engine.settle_multi_ticket(conn, entered_by=g.token_name, **d)
 
 

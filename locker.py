@@ -11,8 +11,8 @@ import engine
 # for one more quote between the lock and the jump.
 LOCK_LEAD_SECONDS = 35 * 60
 MAX_QUOTE_AGE_SECONDS = 35 * 60  # an older price is not one that could be taken
-# Twelve fetches a day: six at set Perth times, six when a lock is tapped.
-SLOTS = ("09:00", "11:00", "12:30", "15:00", "17:30", "19:30")
+# Thirteen fetches a day: five at set Perth times, five tapped locks, three CLV samples.
+SLOTS = ("09:00", "11:00", "12:30", "15:00", "18:00")
 SLOT_GRACE_SECONDS = 20 * 60
 PERTH = timezone(timedelta(hours=8))
 UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"

@@ -34,12 +34,10 @@ def _catalogue(client, ids, codes, window=None):
 
 def allowed(conn, sport, name, now):
     """Note the name as the feed gave it, and say whether it has been ticked."""
-    if sport in markets.EVERY_COMPETITION:
-        return True
     if not name:
         return False
-    conn.execute("INSERT OR IGNORE INTO competition (sport, name, allowed, seen_at_utc) VALUES (?,?,0,?)",
-                 (sport, name, now.strftime(FORMAT)))
+    conn.execute("INSERT OR IGNORE INTO competition (sport, name, allowed, seen_at_utc) VALUES (?,?,?,?)",
+                 (sport, name, int(markets.seeded(sport, name)), now.strftime(FORMAT)))
     return bool(conn.execute("SELECT allowed FROM competition WHERE sport = ? AND name = ?",
                              (sport, name)).fetchone()[0])
 

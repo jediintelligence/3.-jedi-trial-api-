@@ -1,3 +1,5 @@
+import re
+
 """What is fetched. Sports are matched by Betfair's own names; ids are read at boot."""
 RACING = ("TB", "HRN", "GRY")
 RAIL = ("TB", "HRN", "GRY", "AFL", "NRL", "NBA", "TENNIS", "CRICKET", "COMBAT")
@@ -7,9 +9,16 @@ TEMPORARY = ("HRN",)  # until World Championships is named
 # Betfair event type name -> sport. Any type not listed is ignored.
 EVENT_TYPES = {"Australian Rules": "AFL", "Rugby League": "NRL", "Basketball": "NBA", "Tennis": "TENNIS",
                "Cricket": "CRICKET", "Boxing": "COMBAT", "Mixed Martial Arts": "COMBAT"}
-# No competition is allowed by a typed guess. Each name the feed returns is kept in
-# the competition table, unticked; only ticked names are stored. Combat takes all.
-EVERY_COMPETITION = ("COMBAT",)
+# Every name the feed returns is kept. These five start switched on; all else starts off.
+SEEDED = {"NBA": r"^NBA( 20\d\d.*)?$", "CRICKET": r"(Big Bash|\bBBL\b)", "COMBAT": r"\bUFC\b",
+          "TENNIS": r"\b(ATP|WTA)\b"}
+NOT_SEEDED = r"(Women's Big Bash|\bWBBL\b|Challenger|Doubles|ITF)"
+
+
+def seeded(sport, name):
+    return bool(sport in SEEDED and re.search(SEEDED[sport], name, re.I) and not re.search(NOT_SEEDED, name, re.I))
+
+
 MATCH_CODES = ["MATCH_ODDS"]
 LINE_CODES = ["HANDICAP"]
 FUTURES_CODES = ["OUTRIGHT_WINNER", "WINNER", "TOURNAMENT_WINNER"]

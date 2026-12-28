@@ -11,7 +11,7 @@ import engine
 import fetcher
 import fusion
 from app import app
-from backend import boards, markets, ondemand, racing_authorities, signals, sports, store
+from backend import boards, clv, markets, ondemand, racing_authorities, signals, sports, store
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 
@@ -50,7 +50,8 @@ LISTED = {
     "d": [market("5.1", "Sinner v Alcaraz", "Australian Open 2027", {"Sinner": 1.7, "Alcaraz": 2.3})],
     "e": [market("6.1", "Scorchers v Sixers", "Big Bash League", {"Scorchers": 1.6, "Sixers": 2.5}, hours=100),
           market("6.2", "W", "Women's Big Bash League", {"X": 1.6, "Y": 2.5})],
-    "f": [market("7.1", "Tszyu v Opponent", "Boxing Matches", {"Tszyu": 1.4, "Opponent": 3.2})],
+    "f": [market("7.1", "Tszyu v Opponent", "UFC Fight Night", {"Tszyu": 1.4, "Opponent": 3.2}),
+          market("7.2", "A v B", "Boxing Matches", {"A": 1.4, "B": 3.2})],
 }
 OUTRIGHT = market("2.9", "Premiership", "AFL", {"Lions": 4.0, "Cats": 6.0}, code="OUTRIGHT_WINNER", hours=2000)
 
@@ -72,8 +73,7 @@ class Client:
 def load(tick=True):
     conn = db.connect()
     if tick:  # the owner switches names on after the feed has returned them
-        for sport, name in (("AFL", "AFL"), ("NRL", "NRL Premiership"), ("TENNIS", "Australian Open 2027"),
-                            ("CRICKET", "Big Bash League")):
+        for sport, name in (("AFL", "AFL"), ("NRL", "NRL Premiership"), ("TENNIS", "Australian Open 2027")):
             conn.execute("INSERT OR IGNORE INTO competition VALUES (?,?,1,?)", (sport, name, iso(0)))
         conn.commit()
     fetcher.fetch_sports(conn, Client(), NOW)
@@ -181,9 +181,13 @@ def test_authorities_are_listed_for_every_sport():
     assert sum(1 for r in rows if r[1] == "FUTURES") == 2
 
 
-def test_nothing_is_loaded_until_a_returned_name_is_switched_on():
+def test_only_the_five_seeded_start_switched_on():
     load(tick=False)
-    assert set(kinds()) == {"7.1"}  # combat takes every competition
+    assert set(kinds()) == {"6.1", "7.1"}  # Big Bash and UFC are in this feed
+    for sport, name, on in (("NBA", "NBA", True), ("TENNIS", "ATP Brisbane 2027", True), ("TENNIS", "WTA Adelaide", True),
+                            ("TENNIS", "ATP Challenger Tour", False), ("CRICKET", "Women's Big Bash League", False),
+                            ("COMBAT", "Boxing Matches", False), ("AFL", "AFL", False), ("NBA", "Australian NBL", False)):
+        assert markets.seeded(sport, name) is on, name
     names = {(c["sport"], c["name"]) for c in store.run(sports.competitions)}
     assert ("AFL", "AFL Reserves") in names and ("NBA", "Australian NBL") in names
     client, head = app.test_client(), owner_headers()
@@ -262,13 +266,13 @@ def test_three_failures_report_no_price_and_lock_nothing():
     assert api.calls == 3 and ticket("BF-2.1")["chain_seq"] is None
 
 
-def test_only_six_taps_a_day():
+def test_only_five_taps_a_day():
     load()
     import locker
     conn = db.connect()
-    for n in range(6):
+    for n in range(5):
         locker.log_fetch(conn, "ondemand", datetime.now(timezone.utc) + timedelta(microseconds=n))
-    with pytest.raises(ondemand.NoPrice, match="six"):
+    with pytest.raises(ondemand.NoPrice, match="five"):
         ondemand.lock(conn, "BF-2.1", api=Tapped())
     conn.close()
 
@@ -288,3 +292,42 @@ def test_a_result_must_come_from_the_meetings_own_state():
     for domain in ("racingnsw.com.au", "racing.com", "racingqueensland.com.au", "tasracing.com.au", "trnt.org.au"):
         assert re.match(pattern, f"https://www.{domain}/x")
     assert not re.match(pattern, "https://example.com/x")
+
+
+def test_the_top_three_locks_get_a_closing_sample():
+    load()
+    now = datetime.now(timezone.utc).replace(hour=2, minute=0, second=0, microsecond=0)
+    start = (now + timedelta(seconds=100)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    def add(c):
+        for n, share in enumerate((0.70, 0.68, 0.66, 0.64)):
+            c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc) VALUES (?, 'AFL', 'MATCH', ?)",
+                      (f"s{n}", start))
+            c.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake, "
+                      "confidence, chain_seq) VALUES (?,?, 'MATCH', 'betfair_au', 'Lions', 1, ?, ?)",
+                      (f"k{n}", f"s{n}", share, n + 1))
+    store.run(add)
+    conn = db.connect()
+    assert clv.run(conn, api=Tapped(), now=now) == ["k0", "k1", "k2"]
+    assert clv.run(conn, api=Tapped(), now=now) == []  # the fourth is not ranked, and three is the limit
+    conn.close()
+
+
+def test_a_market_only_ticket_names_the_gates_it_skipped():
+    load()
+    card = app.test_client().get("/cards/BF-6.1", headers=owner_headers()).get_json()["card"]
+    assert card["gate_line"].startswith("3 of 9, AI layer absent. Run: Mode PASS, Band PASS, Fresh PASS.")
+    assert "Skipped: Quorum, Slope, PSI, Veto, Skeptic, Coverage." in card["gate_line"]
+
+
+def test_no_state_no_settlement():
+    def add(c):
+        c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc, venue) VALUES ('n1','HRN','MATCH',?,'Darwin')", (iso(1),))
+        c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc, venue) VALUES ('w1','TB','MATCH',?,'Ascot')", (iso(1),))
+    store.run(add)
+    with pytest.raises(ValueError, match="cannot be settled"):
+        store.run(lambda c: racing_authorities.check_market(c, "n1", "https://trnt.org.au/x"))
+    store.run(lambda c: racing_authorities.remember(c, "n1", "Australia/Darwin"))
+    with pytest.raises(ValueError, match="cannot be settled"):  # a state, but no NT harness body
+        store.run(lambda c: racing_authorities.check_market(c, "n1", "https://trnt.org.au/x"))
+    store.run(lambda c: racing_authorities.backfill(c, fetcher.WA_VENUES))
+    store.run(lambda c: racing_authorities.check_market(c, "w1", "https://www.racingwa.com.au/r"))

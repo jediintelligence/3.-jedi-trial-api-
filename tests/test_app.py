@@ -66,6 +66,7 @@ def test_settle_locked_ticket(client):
     with conn:
         conn.execute("INSERT OR IGNORE INTO market (market_id, sport, market_type, event_start_utc) "
                      "VALUES ('M1','TB','MATCH','2099-01-01T00:00:00Z')")
+        conn.execute("INSERT OR IGNORE INTO market_state VALUES ('M1','WA')")
         conn.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, selection, stake, operator_id) "
                      "VALUES ('T1','M1','MATCH','H1',10.0,'palmerbet')")
     engine.lock_ticket(conn, "T1", 2.5)

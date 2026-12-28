@@ -14,7 +14,7 @@ import hard_gates
 import locker
 import probe
 import scheduler
-from backend import racing_authorities
+from backend import market_only, racing_authorities
 
 STATIC = Path(__file__).parent / "static"
 SHELL_FILES = ("index.html", "app.css", "app.js", "sw.js", "manifest.json",
@@ -51,6 +51,11 @@ CARD_SQL = """SELECT t.ticket_id, t.selection, t.price_taken, t.market_id, m.spo
     LEFT JOIN quote q ON q.ticket_id = t.ticket_id"""
 OPEN = """ WHERE NOT EXISTS (SELECT 1 FROM trial_result r
     WHERE r.ticket_id = t.ticket_id AND r.superseded_by IS NULL)"""
+
+
+def _gate_line(row):
+    if market_only.FLAG in (row.get("gates_flags") or ""):
+        row["gate_line"] = market_only.line(row["gates_failed"], row["gates_flags"])
 
 
 def price_lines(conn, market_id):
@@ -157,6 +162,8 @@ def cards():
         for row in found:  # price lines only for races still to run
             ahead = (row["event_start_utc"] or "") > now
             row["points"] = price_lines(conn, row["market_id"]).get(row["selection"], []) if ahead else []
+        for row in found:
+            _gate_line(row)
         return {"cards": found,
                 "next_meeting_utc": upcoming}
     return jsonify(_read(query))
@@ -170,6 +177,7 @@ def card(ticket_id):
             return None, []
         lines = price_lines(conn, rows[0]["market_id"])
         rows[0]["points"] = lines.get(rows[0]["selection"], [])
+        _gate_line(rows[0])
         rows[0]["notes"] = [r[0] for r in conn.execute(
             "SELECT note FROM card_note WHERE market_id = ? ORDER BY at_utc", (rows[0]["market_id"],)).fetchall()]
         return rows[0], [{"name": name, "points": points}
@@ -213,6 +221,7 @@ def ledger():
             (SELECT a.official_domain FROM settlement_authority a
              WHERE a.sport = m.sport AND a.market_type = t.market_type) AS authority,
             (SELECT 1 FROM self_confirm s WHERE s.result_id = r.result_id) AS self_confirmed,
+            (SELECT 1 FROM clv_sample c WHERE c.ticket_id = t.ticket_id) AS clv_sampled,
             m.venue, m.race_no, m.market_name,
             COALESCE(t.event_start_utc, m.event_start_utc) AS event_start_utc
             FROM trial_ticket t JOIN market m ON m.market_id = t.market_id

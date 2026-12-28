@@ -42,6 +42,8 @@ def locked_result(client, token, sport="TB", kind="MATCH", url="https://www.raci
     market = {"market_id": "M", "sport": sport, "market_type": kind, "event_start_utc": start}
     if kind == "FUTURES":
         market["scheduled_conclusion_utc"] = start
+    if sport == "TB":
+        market["state"] = "WA"  # no state, no settlement
     assert client.post("/market", headers=a, json=market).status_code == 200
     client.post("/ticket", headers=a, json={"ticket_id": "T", "market_id": "M", "operator_id": "betfair_au",
                                             "selection": "S", "stake": 1})

@@ -147,9 +147,9 @@ const marketOnly = c => Boolean(c && (c.gates_flags || '').includes('MARKET_ONLY
 function gateStates(d, c) {
   if (marketOnly(c)) {  // price arithmetic only: the AI gates do not apply
     const out = (c.gates_failed || '').split(',');
-    const used = ['band', 'fresh'];
+    const used = ['mode', 'band', 'fresh'];
     return {state: n => !used.concat('separation').includes(n) ? 'NOT APPLIED' : out.includes(n) ? 'FAIL' : 'PASS',
-      passed: used.filter(n => !out.includes(n)).length, flagged: 0, total: used.length};
+      passed: used.filter(n => !out.includes(n)).length, flagged: 0, total: used.length, short: '3 of 9, AI layer absent'};
   }
   const failed = c && c.gates_failed !== null && c.gates_failed !== 'no reads' ? c.gates_failed.split(',') : null;
   const flags = (c && c.gates_flags) || '';
@@ -162,7 +162,7 @@ function gateStates(d, c) {
   const flagged = failed ? d.gates.filter(n => !failed.includes(n) && flag(n)).length : 0;
   return {state, passed, flagged, total: d.gates.length};
 }
-const gateCount = g => g.passed === null ? 'Not run' : g.passed + '/' + g.total;
+const gateCount = g => g.passed === null ? 'Not run' : g.short || g.passed + '/' + g.total;
 const flaggedWords = g => g.passed === null ? 'Not run for this race' : g.flagged ? g.flagged + ' passed flagged' : 'None flagged';
 
 const image = (src, alt) => { const i = el('img'); i.src = src; i.alt = alt || ''; return i; };
@@ -783,7 +783,7 @@ const screens = {
         el('span', 'small state ' + tone, state));
     };
     const more = el('details', 'card disclosure', el('summary', '', 'Falsifier and gate results (' + gateCount(g) + ')'),
-      noFalsifier(), note(flaggedWords(g)), ...d.gates.map(gateRow), marketOnly(c) ? gateRow('separation', d.gates.length) : null, c.lock_hash ? row('Lock hash', c.lock_hash.slice(0, 12)) : null);
+      noFalsifier(), note(c.gate_line || flaggedWords(g)), ...d.gates.map(gateRow), marketOnly(c) ? gateRow('separation', d.gates.length) : null, c.lock_hash ? row('Lock hash', c.lock_hash.slice(0, 12)) : null);
     return [brand(badge(locked ? 'Locked card' : 'Not locked', 'lock')), top,
       el('div', 'head', link('', '#today', '\u2039 Back to Today'), micro(c.lock_time_utc ? 'Issued ' + clock(c.lock_time_utc) : 'Not issued')),
       el('div', 'center', micro(locked ? 'Locked price (AUD)' : 'Price now (AUD)'), figure,
@@ -791,6 +791,7 @@ const screens = {
           (marketOnly(c) ? 'Market share ' : 'Confidence ') + (c.confidence ? (c.confidence * 100).toFixed(1) + '%' : dash),
           'Stake ' + (c.stake ? c.stake.toFixed(1) + '%' : dash)].join(' \u2022 ')), chip('Uncalibrated', 'flag'), marketOnly(c) ? chip('Market-only', 'flag') : null),
       await lockBox(c),
+      c.gate_line ? box(head('Gates', badge('Market-only', null, 'off')), note(c.gate_line)) : null,
       box(head(c.selection), note(raceName(c) + ' \u2022 ' + about(c)),
         note(c.closing_price ? 'Closing price ' + dollars(c.closing_price) : asAt(c)), spark(c.points)),
       c.veto_reason ? box(head('Blocked', badge('Vetoed', null, 'loss')), note(c.veto_reason)) : null,
@@ -884,7 +885,7 @@ const screens = {
     const line = (cells, kind) => el('tr', '', ...cells.map(x => el(kind, '', x)));
     const day = iso => iso ? new Date(iso).toLocaleDateString('en-AU', {timeZone: 'Australia/Perth', day: 'numeric', month: 'short'}) : none;
     const signed = v => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
-    const clvCell = v => el('div', '', el('span', '', v === null ? dash : signed(v)), clvBar(v));
+    const clvCell = (v, sampled) => el('div', '', el('span', '', v === null ? dash : signed(v)), clvBar(v), sampled ? el('span', 'muted small', 'CLV SAMPLED') : null);
     const paper = r => !r.price_taken || !r.stake || !['CONFIRMED', 'SELF-CONFIRMED'].includes(r.confirm_status) ? dash : r.outcome === 'WIN' ? '+' + (r.stake * (r.price_taken - 1)).toFixed(2) + '%'
       : r.outcome === 'LOSS' ? '-' + r.stake.toFixed(2) + '%' : dash;
     const stateWord = r => !r.outcome ? 'No result' : r.outcome + ' ' + r.confirm_status;
@@ -892,7 +893,7 @@ const screens = {
     const daily = d.rows.filter(r => r.market_type !== 'FUTURES');
     const rows = daily.map(r => line([day(r.event_start_utc || r.entered_at_utc), raceName(r),
       r.price_taken ? dollars(r.price_taken) : dash, r.closing_price ? dollars(r.closing_price) : r.price_taken ? 'Pending' : dash,
-      clvCell(r.clv), stateWord(r), paper(r)], 'td'));
+      clvCell(r.clv, r.clv_sampled), stateWord(r), paper(r)], 'td'));
     const waiting = d.rows.filter(r => r.confirm_status !== 'CONFIRMED' &&
       !(r.event_start_utc && new Date(r.event_start_utc) > new Date()));
     const close = el('button', 'secondary-button', 'Close');
@@ -916,7 +917,7 @@ const screens = {
       el('div', 'hero tall', image('/hero-ledger.webp', 'Two gold boxers'), el('div', 'shade', el('div', 'hero-text', micro('Ledger'),
         el('h1', '', 'RECORD & EVIDENCE GATES'), el('div', 'small', 'Paper trial. Every selection logged.'), badge('Paper trial \u2022 No wager placed in app')))),
       grid('four', box(cell('Strike rate', rate, settled.length + ' settled')), box(cell('Wilson', dash, 'Not measured')),
-        box(cell('Gates', gateCount(g), 'Next card')), box(cell('Avg CLV', average, measured.length + ' measured'))),
+        box(cell('Gates', gateCount(g), 'Next card')), box(cell('Avg CLV', average, measured.length + ' measured, ' + measured.filter(r => r.clv_sampled).length + ' CLV SAMPLED'))),
       box(head('Sign-off', badge(d.blockers.length ? 'Blocked' : 'Nothing outstanding', null, d.blockers.length ? 'loss' : '')),
         ...d.blockers.map(note), note('Races and futures. A self-confirm does not move the trial out of PENDING.')),
       box(head('Price model (AUD)'), strip(key('lock', 'Locked price', 'At issue'), key('card', 'Floor price', 'Minimum odds'),

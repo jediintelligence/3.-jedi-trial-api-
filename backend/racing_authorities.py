@@ -8,17 +8,27 @@ ZONES = {"Australia/Sydney": "NSW", "Australia/Canberra": "NSW", "Australia/ACT"
          "Australia/Perth": "WA", "Australia/West": "WA", "Australia/Adelaide": "SA", "Australia/South": "SA",
          "Australia/Darwin": "NT", "Australia/North": "NT", "Australia/Hobart": "TAS",
          "Australia/Tasmania": "TAS"}
-DOMAINS = {
-    "NSW": {"TB": ("racingnsw.com.au",), "HRN": ("hrnsw.com.au",), "GRY": ("thedogs.com.au",)},
-    "VIC": {"TB": ("racing.com",), "HRN": ("thetrots.com.au",), "GRY": ("grv.org.au", "thedogs.com.au")},
-    "QLD": {s: ("racingqueensland.com.au",) for s in ("TB", "HRN", "GRY")},
-    "WA": {s: ("racingwa.com.au",) for s in ("TB", "HRN", "GRY")},
-    "SA": {"TB": ("racingsa.com.au",), "HRN": ("saharness.org.au",),
-           "GRY": ("greyhoundracingsa.com.au", "grsa.com.au", "thedogs.com.au")},
-    "NT": {s: ("trnt.org.au",) for s in ("TB", "HRN", "GRY")},
-    "TAS": {s: ("tasracing.com.au",) for s in ("TB", "HRN", "GRY")},
-}
-SPORTS = ("TB", "HRN", "GRY")
+ALL = SPORTS = ("TB", "HRN", "GRY")
+# (state, codes, body, the sites its results are accepted from). One row where the codes share a body.
+ROWS = (
+    ("NSW", ("TB",), "Racing NSW", ("racingnsw.com.au",)),
+    ("NSW", ("HRN",), "Harness Racing NSW", ("hrnsw.com.au", "harness.org.au")),
+    ("NSW", ("GRY",), "Greyhound Racing NSW", ("thedogs.com.au",)),
+    ("VIC", ("TB",), "Racing Victoria", ("racing.com",)),
+    ("VIC", ("HRN",), "Harness Racing Victoria", ("thetrots.com.au",)),
+    ("VIC", ("GRY",), "Greyhound Racing Victoria", ("grv.org.au",)),
+    ("QLD", ALL, "Racing Queensland", ("racingqueensland.com.au",)),
+    ("WA", ALL, "Racing and Wagering WA", ("racingwa.com.au",)),
+    ("SA", ("TB",), "Racing SA", ("racingsa.com.au",)),
+    ("SA", ("HRN",), "Harness Racing SA", ("satrots.com.au", "harness.org.au")),
+    ("SA", ("GRY",), "Greyhound Racing SA", ("greyhoundracingsa.com.au", "grsa.com.au")),
+    ("TAS", ALL, "Tasracing", ("tasracing.com.au",)),
+    ("NT", ("TB",), "Thoroughbred Racing NT", ("trnt.org.au",)),
+    ("NT", ("GRY",), "Darwin Greyhound Association", ("darwingreyhounds.org",)),
+)  # no NT harness row: no body was found, so nothing there can settle
+DOMAINS = {}
+for _state, _codes, _body, _sites in ROWS:
+    DOMAINS.setdefault(_state, {}).update({code: _sites for code in _codes})
 
 
 def pattern(domains):
@@ -26,7 +36,7 @@ def pattern(domains):
 
 
 def every(sport):
-    return sorted({d for state in DOMAINS.values() for d in state[sport]})
+    return sorted({d for state in DOMAINS.values() for d in state.get(sport, ())})
 
 
 def seed(conn):
@@ -48,13 +58,31 @@ def domains_for(conn, market_id, sport):
     if sport not in SPORTS:
         return None
     row = conn.execute("SELECT state FROM market_state WHERE market_id = ?", (market_id,)).fetchone()
-    return DOMAINS[row[0]][sport] if row else None
+    return DOMAINS[row[0]].get(sport) if row else None
+
+
+def check_market(conn, market_id, url):
+    """No state, no settlement: a racing result needs the meeting's own body."""
+    row = conn.execute("SELECT sport FROM market WHERE market_id = ?", (market_id,)).fetchone()
+    if not row or row[0] not in SPORTS:
+        return
+    domains = domains_for(conn, market_id, row[0])
+    if not domains:
+        raise ValueError("this meeting has no known state and result body, so it cannot be settled")
+    if not re.match(pattern(domains), url or ""):
+        raise ValueError(f"the result for this meeting must come from {' or '.join(domains)}")
 
 
 def check(conn, ticket_id, url):
-    """Raise unless the link is from the meeting's own state."""
-    row = conn.execute("SELECT t.market_id, m.sport FROM trial_ticket t JOIN market m ON m.market_id = t.market_id "
-                       "WHERE t.ticket_id = ?", (ticket_id,)).fetchone()
-    domains = domains_for(conn, row[0], row[1]) if row else None
-    if domains and not re.match(pattern(domains), url):
-        raise ValueError(f"the result for this meeting must come from {' or '.join(domains)}")
+    row = conn.execute("SELECT market_id FROM trial_ticket WHERE ticket_id = ?", (ticket_id,)).fetchone()
+    if row:
+        check_market(conn, row[0], url)
+
+
+def backfill(conn, wa_venues):
+    """Meetings stored before states were kept. The app only fetched WA then."""
+    marks = ",".join("?" * len(wa_venues))
+    for (market_id,) in conn.execute(
+            f"SELECT market_id FROM market WHERE sport IN ('TB','HRN','GRY') AND LOWER(venue) IN ({marks}) "
+            "AND market_id NOT IN (SELECT market_id FROM market_state)", tuple(sorted(wa_venues))).fetchall():
+        conn.execute("INSERT OR IGNORE INTO market_state (market_id, state) VALUES (?, 'WA')", (market_id,))
