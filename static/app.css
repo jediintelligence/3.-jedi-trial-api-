@@ -580,3 +580,4 @@ nav .glyph{padding:3px 10px}
 .play-foot{color:#d8dae0}
 .play-standby{font-size:9px;letter-spacing:.16em;color:#9a9ea8}
 .play-empty{color:#9a9ea8;font-size:13px}
+a.book{color:var(--gold-300);text-decoration:underline;text-underline-offset:3px;display:inline-block;padding:4px 0}

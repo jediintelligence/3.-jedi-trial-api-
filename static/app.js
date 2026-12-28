@@ -478,13 +478,24 @@ const field = (text, type, value) => {
 };
 const kindWords = r => [r.two_way ? 'TWO-WAY' : null, r.market_type === 'LINE' ? 'LINE' : null].filter(Boolean).join(' \u2022 ');
 // Bookmaker prices beside a pick, the highest marked. Sent only when a price service is connected.
+// The bookmakers' own front pages. The app earns nothing from these and passes nothing to them.
+const BOOK_SITES = {Sportsbet: 'https://www.sportsbet.com.au/', bet365: 'https://www.bet365.com.au/', TAB: 'https://www.tab.com.au/',
+  TABtouch: 'https://www.tabtouch.com.au/', Ladbrokes: 'https://www.ladbrokes.com.au/', Neds: 'https://www.neds.com.au/'};
+function bookLink(name, cls, text) {
+  if (!BOOK_SITES[name]) return el('span', cls, text || name);
+  const a = el('a', cls, text || name);
+  a.href = BOOK_SITES[name]; a.target = '_blank'; a.rel = 'noopener noreferrer';
+  return a;
+}
+const bookBox = () => box(head('Betting apps'), el('div', 'tabs', ...Object.keys(BOOK_SITES).map(n => bookLink(n, 'secondary-button small-button'))),
+  note('Opens their own site. 18+. No bet is placed in this app. Gambling Help 1800 858 858.'));
 function shopBlock(s, multi) {
   if (!s) return null;
   const [best, high] = s.top;
   const list = s.books.some(([name]) => name === best) ? s.books : [...s.books, s.top];
   return el('div', 'shop',
-    el('div', 'row', el('strong', '', 'Highest: ' + best), el('strong', 'num', dollars(high))),
-    ...list.filter(([name]) => name !== best).map(([name, price]) => row(name, dollars(price))),
+    el('div', 'row', el('strong', '', 'Highest: ', bookLink(best, 'book')), el('strong', 'num', dollars(high))),
+    ...list.filter(([name]) => name !== best).map(([name, price]) => el('div', 'row', bookLink(name, 'book'), el('span', 'num', dollars(price)))),
     el('span', 'muted small', (multi ? 'Each leg\u2019s price multiplied. The bookmaker\u2019s multi price can differ. ' : '') +
       'Seen about ' + Math.max(1, s.age_min) + ' min ago. Check the price before you bet.'));
 }
@@ -643,7 +654,7 @@ async function boardsScreen() {
     toggles(view_.board, [['singles', 'Singles'], ['best', 'Best 20']], v => { view_.board = v; }),
     view_.sport ? note(SPORT_BASIS[view_.sport] || '') : null,
     ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(note(why))]),
-    creditLine(d.shop_credit), slipBox(d), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
+    creditLine(d.shop_credit), bookBox(), slipBox(d), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
 }
 async function futuresScreen() {
   const d = await api('/futures');
@@ -731,7 +742,7 @@ async function multisScreen() {
     note('A multi\u2019s chance assumes its legs are independent. That has not been proven.'),
     repeatedLegs(d.multis),
     ...(d.multis.length ? d.multis.map((r, i) => boardRow(r, i + 1, d.commission))
-      : [box(note('No multi yet. It needs a pick that passed every gate, and one other sport.')), ...sampleMultis()]), creditLine(d.shop_credit), slipBox(d)];
+      : [box(note('No multi yet. It needs a pick that passed every gate, and one other sport.')), ...sampleMultis()]), creditLine(d.shop_credit), bookBox(), slipBox(d)];
 }
 
 async function pickScreen(id) {
