@@ -272,6 +272,12 @@ def create_ticket(conn, data):
 def lock(conn, data):
     d = _fields(data, ("ticket_id", "price_taken"))
     _text(d, "ticket_id")
+    vetoed = conn.execute(
+        "SELECT v.reason FROM trial_ticket t JOIN agent_veto v ON v.market_id = t.market_id "
+        "AND v.runner = t.selection AND v.agent = 'SKEPTIC' WHERE t.ticket_id = ?", (d["ticket_id"],)).fetchone()
+    conn.commit()
+    if vetoed:
+        raise ValueError(vetoed[0])
     return engine.lock_ticket(conn, d["ticket_id"], _number(d["price_taken"], "price_taken"))
 
 

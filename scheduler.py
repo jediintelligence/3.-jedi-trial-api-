@@ -34,7 +34,10 @@ class Scheduler:
             return "SKIP:BUSY"
         self.governor = fetcher.last_governor = None
         try:
-            message = "SKIP:PACED" if pace and self._paced() else self._run()
+            kind = self._due() if pace else "manual"
+            message = "SKIP:PACED" if kind is None else self._run()
+            if message.startswith(("PASS", "RED")) and kind:
+                self._log_fetch(kind)
             self.governor = fetcher.last_governor
         except Exception as exc:
             message = f"RED {type(exc).__name__}"  # messages could echo secrets
@@ -46,15 +49,25 @@ class Scheduler:
             self.last = message
         self._watch(message)
         if os.getenv("RENDER") and "pytest" not in sys.modules:
-            runner.after_tick(message)
+            runner.after_tick()
         return message
 
-    def _paced(self):
+    def _due(self):
         conn = db.connect()
         try:
-            return locker.paced(conn)
+            return locker.due_kind(conn)
         finally:
             conn.close()
+
+    def _log_fetch(self, kind):
+        try:
+            conn = db.connect()
+            try:
+                locker.log_fetch(conn, kind)
+            finally:
+                conn.close()
+        except Exception as exc:
+            log(f"FETCH_LOG_FAILED {type(exc).__name__}")
 
     def _lock_due(self):
         try:

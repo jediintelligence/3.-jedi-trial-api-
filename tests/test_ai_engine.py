@@ -5,7 +5,7 @@ import pytest
 
 import db
 from app import app
-from backend import coach, dispatch, providers, sheets, store, upgrade
+from backend import coach, dispatch, providers, sheets, store, telemetry, upgrade
 from backend.plugins import registry
 
 LATER = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -31,6 +31,8 @@ def market(market_id="ai-1", sport="AFL"):
         conn.execute("INSERT OR IGNORE INTO trial_ticket (ticket_id, market_id, market_type, operator_id, "
                      "selection, stake, selection_source) VALUES (?,?,'MATCH',?,'Home',1,'FUSION')",
                      (f"t-{market_id}", market_id, OPERATOR))
+        conn.execute("INSERT OR IGNORE INTO field_snapshot VALUES (?,?,2,?)",
+                     (market_id, "2026-01-01T00:00:00Z", json.dumps({"1": "Home", "2": "Away"})))
         for runner, price in (("Home", 1.8), ("Away", 2.1)):
             conn.execute("INSERT OR IGNORE INTO quote_history VALUES (?,?,?,?)", (market_id, runner, price, LATER))
     store.run(add)
@@ -47,7 +49,8 @@ def keys(monkeypatch, rpd=100):
 
 
 def answer(*names):
-    return json.dumps({"agents": {n: {"probabilities": {"Home": 0.6}, "veto": [], "note": "ok"} for n in names}})
+    return json.dumps({"agents": {n: {"probabilities": {"Home": 0.6, "Away": 0.4}, "veto": [], "note": "ok"}
+                                  for n in names}})
 
 
 def fake(monkeypatch, fail=()):
@@ -81,8 +84,8 @@ def test_every_provider_dead_still_reads_every_sport(monkeypatch):
     monkeypatch.setattr(providers, "call", lambda *a: pytest.fail("no call may be made"))
     for number, sport in enumerate(sheets.SPORTS):
         market(f"ai-{number}", sport)
-    assert dispatch.run_cycle("c1") == 9
-    assert set(sources().values()) == {"rules"}
+        dispatch.run_market(f"ai-{number}", sport, "c1")
+    assert len(sheets.SPORTS) == 9 and set(sources().values()) == {"rules"}
     assert app.test_client().get("/health").status_code == 200
 
 
@@ -117,6 +120,34 @@ def test_caps(monkeypatch):
     assert len(calls) == 32  # each provider leaves every chain at 80% of its own limit
     with app.test_request_context():
         assert store.run(dispatch.throttled)
+
+
+def test_old_limits_fall_to_a_fifth_and_are_flagged(monkeypatch):
+    keys(monkeypatch, rpd=100)
+    store.run(lambda c: c.execute("UPDATE provider_limit SET measured_at_utc = '2026-01-01T00:00:00Z'"))
+    now = datetime.now(timezone.utc)
+    usable, _, limit = store.run(lambda c: dispatch.state(c, "groq", now))
+    assert usable and limit["stale"] and limit["rpd"] == 20 and limit["rpm"] == 10
+    assert "STALE LIMITS" in store.run(telemetry.export)
+
+
+def test_a_change_that_cannot_be_scored_waits_for_the_owner():
+    for agent, field, value in (("PRICE", "guiding_method", "New."), ("TB_FORM", "weight", 0.5)):
+        made = store.run(lambda c: upgrade.propose(c, agent, field, value, "test"))
+        assert store.run(lambda c: c.execute("SELECT status FROM agent_proposal WHERE proposal_id = ?",
+                                             (made,)).fetchone()[0]) == "PENDING MANUAL"
+        promote = agent == "TB_FORM"
+        store.run(lambda c: upgrade.decide_by_hand(c, made, promote, "M-owner"))
+        row = store.run(lambda c: c.execute("SELECT version, decision FROM agent_version WHERE agent = ? "
+                                            "AND current = 1", (agent,)).fetchone())
+        assert row[0] == (2 if promote else 1) and ("Promoted" if promote else "Binned") in row[1]
+    waiting = store.run(lambda c: upgrade.propose(c, "WEATHER", "guiding_method", "New.", "test"))
+    assert upgrade.score(datetime.now(timezone.utc) + timedelta(days=30)) == [("WEATHER", "PENDING MANUAL")]
+    assert waiting
+
+
+def test_one_short_priced_miss_outranks_three_long_ones():
+    assert coach.miss_cost(1.0, 1.2) > 3 * coach.miss_cost(1.0, 9.0)
 
 
 def test_no_measured_limit_no_call(monkeypatch):
@@ -154,7 +185,7 @@ def settle(ticket, outcome):
 def test_the_change_that_scores_better_is_the_only_one_promoted():
     made = store.run(lambda c: upgrade.propose(c, "AFL_FORM", "guiding_method", "New method.", "test"))
     assert store.run(lambda c: sheets.current(c, "AFL_FORM"))["version"] == 1
-    assert upgrade.score(datetime.now(timezone.utc) + timedelta(days=30)) == []  # no sample, no promotion
+    assert upgrade.score(datetime.now(timezone.utc) + timedelta(days=30)) == [("AFL_FORM", "PENDING MANUAL")]  # no sample: never promoted
     with pytest.raises(ValueError):
         store.run(lambda c: upgrade.propose(c, "AFL_FORM", "name", "X", "test"))
     assert made

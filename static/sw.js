@@ -1,5 +1,5 @@
 'use strict';
-const SHELL_CACHE = 'bt-shell-v45';
+const SHELL_CACHE = 'bt-shell-v46';
 const DATA_CACHE = 'bt-data';
 const SHELL = ['/', '/app.css', '/app.js', '/manifest.json', '/icon-192.png', '/icon-512.png', '/glove.webp','/inter.woff2','/t-hero.webp','/t-card.webp','/t-horse.webp','/t-hound.webp','/t-mark.webp','/t-side-l.webp','/t-side-r.webp','/plate.webp','/hero-harness.webp','/head-horse.webp','/head-greyhound.webp', '/hero-horse.webp','/hero-greyhound.webp','/hero-boxing.png', '/hero-card.webp', '/hero-ledger.webp'];
 

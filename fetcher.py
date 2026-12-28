@@ -21,6 +21,7 @@ import fusion
 import hard_gates
 import racecard
 import weather
+from backend import signals
 
 LOGIN_URL = "https://identitysso.betfair.com.au/api/login"  # Australia / NZ login
 API = "https://api.betfair.com/exchange/betting/rest/v1.0/"
@@ -190,7 +191,7 @@ def fused_price(runner):
     return price if price > 1.0 else None
 
 
-def choose(market_id, sport, runners, reader, now):
+def choose(market_id, sport, runners, reader, now, vetoes=None):
     """One ticket's fields from [(selection_id, name, fair price, best back), ...] of
     every active runner: the fused pick if it fires, else the favourite. Without
     a best back the fair price stands in for it (tests only)."""
@@ -201,10 +202,13 @@ def choose(market_id, sport, runners, reader, now):
     prices = {r[0]: r[2] for r in runners}
     result = fusion.fuse(sport, prices, reader.read(market_id, sport, list(prices), now), now, taken)
     names = {r[0]: r[1] for r in runners}
+    reason = (vetoes or {}).get(names[result["selection_id"]]) if result else None
+    if reason:  # a hard veto: it cannot fire, so it cannot lock
+        result = {**result, "failed": result["failed"] + ["skeptic_veto"], "fired": False}
     checked = {"checked": names[result["selection_id"]] if result else None,
                "flags": result["flags"] if result else [],
                "ratios": result["ratios"] if result else {}, "field": len(prices),
-               "case": result["case"] if result else None}
+               "case": result["case"] if result else None, "veto_reason": reason}
     if result and result["fired"]:
         return {**checked, "selection": names[result["selection_id"]], "fused_price": result["price"],
                 "source": "FUSION", "confidence": result["confidence"],
@@ -244,7 +248,7 @@ def forecasts(catalogue):
     return out
 
 
-def parse(payload, now, reader=None, cards=None):
+def parse(payload, now, reader=None, cards=None, agents=None):
     """(markets, tickets). One ticket per open market."""
     reader = reader or reader_for(payload, cards or {}, {})
     books = {b["marketId"]: b for b in payload["books"]}
@@ -267,7 +271,13 @@ def parse(payload, now, reader=None, cards=None):
         runners = [(r["selectionId"], names[r["selectionId"]], fused_price(r), best_back(r))
                    for r in book["runners"]
                    if r.get("status") == "ACTIVE" and r["selectionId"] in names]
-        ticket = choose(market_id, markets[-1]["sport"], runners, reader, now)
+        sport = markets[-1]["sport"]
+        vetoes = agents.vetoes(market_id) if agents else {}
+        ticket = choose(market_id, sport, runners, reader, now, vetoes)
+        if ticket and agents and ticket["source"] == "FUSION" and agents.skeptic(market_id, ticket["selection"]):
+            ticket = choose(market_id, sport, runners, reader, now, agents.vetoes(market_id))
+        if ticket and agents:
+            ticket["agents"] = agents.contributors(market_id)
         if ticket:
             tickets.append({"ticket_id": f"BF-{market_id}", "market_id": market_id, **ticket})
     return markets, tickets
@@ -314,36 +324,46 @@ def report_separation(tickets):
           f"{len(tickets)} markets; pass: {passing}", flush=True)
 
 
+def store_markets(conn, markets):
+    with conn:
+        for m in markets:
+            conn.execute(MARKET_SQL, m)
+
+
+MARKET_SQL = ("INSERT INTO market (market_id, sport, market_type, event_start_utc, "
+              "venue, race_no, market_name) VALUES (:market_id, :sport, 'MATCH', "
+              ":event_start_utc, :venue, :race_no, :market_name) "
+              "ON CONFLICT(market_id) DO UPDATE SET sport = excluded.sport, "
+              "event_start_utc = excluded.event_start_utc, "
+              "venue = COALESCE(excluded.venue, market.venue), "
+              "race_no = COALESCE(excluded.race_no, market.race_no), "
+              "market_name = COALESCE(excluded.market_name, market.market_name)")
+
+
 def store(conn, markets, tickets, now):
     with conn:
         conn.execute("CREATE TABLE IF NOT EXISTS quote (ticket_id TEXT PRIMARY KEY, "
                      "fused_price REAL NOT NULL, fetched_at_utc TEXT NOT NULL)")
         for m in markets:
-            conn.execute(
-                "INSERT INTO market (market_id, sport, market_type, event_start_utc, "
-                "venue, race_no, market_name) VALUES (:market_id, :sport, 'MATCH', "
-                ":event_start_utc, :venue, :race_no, :market_name) "
-                "ON CONFLICT(market_id) DO UPDATE SET sport = excluded.sport, "
-                "event_start_utc = excluded.event_start_utc, "
-                "venue = COALESCE(excluded.venue, market.venue), "
-                "race_no = COALESCE(excluded.race_no, market.race_no), "
-                "market_name = COALESCE(excluded.market_name, market.market_name)", m)
+            conn.execute(MARKET_SQL, m)
         written = 0
         for t in tickets:
             # chain_seq is set only by lock_ticket, so a locked row is left alone.
             changed = conn.execute(
                 "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, "
-                "selection, stake, selection_source, confidence, floor_price, stub, gates_failed, gates_pick, gates_flags) "
-                "VALUES (?, ?, 'MATCH', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "selection, stake, selection_source, confidence, floor_price, stub, gates_failed, gates_pick, gates_flags, agents, veto_reason) "
+                "VALUES (?, ?, 'MATCH', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(ticket_id) DO UPDATE SET selection = excluded.selection, "
                 "selection_source = excluded.selection_source, stake = excluded.stake, "
                 "confidence = excluded.confidence, floor_price = excluded.floor_price, "
                 "stub = excluded.stub, gates_failed = excluded.gates_failed, "
-                "gates_pick = excluded.gates_pick, gates_flags = excluded.gates_flags "
+                "gates_pick = excluded.gates_pick, gates_flags = excluded.gates_flags, "
+                "agents = excluded.agents, veto_reason = excluded.veto_reason "
                 "WHERE trial_ticket.chain_seq IS NULL",
                 (t["ticket_id"], t["market_id"], OPERATOR, t["selection"], t.get("stake", STAKE),
                  t["source"], t.get("confidence"), t.get("floor_price"), t.get("stub", 0),
-                 ",".join(t["failed"]) if "failed" in t else None, t.get("checked"), ",".join(t.get("flags") or []))).rowcount
+                 ",".join(t["failed"]) if "failed" in t else None, t.get("checked"), ",".join(t.get("flags") or []),
+                 t.get("agents"), t.get("veto_reason"))).rowcount
             if changed:
                 written += 1
                 conn.execute("INSERT OR REPLACE INTO quote VALUES (?, ?, ?)",
@@ -368,6 +388,31 @@ def store_history(conn, payload, markets, now):
     with conn:
         conn.executemany("INSERT OR IGNORE INTO quote_history VALUES (?, ?, ?, ?)", rows)
     return len(rows)
+
+
+def prepare_agents(conn, payload, cards, now):
+    """Put what the agents read in place, then run them. None on any failure:
+    the picks are then made without them."""
+    try:
+        markets, _ = parse(payload, now, agent_read.reader_for({}))
+        store_markets(conn, markets)
+        try:
+            racecard.store(conn, markets, cards)
+        except Exception as exc:
+            print(f"[racecard] RACECARD_PARSE_FAILED ({type(exc).__name__})", flush=True)
+        try:
+            found = signals.field_changes(conn, payload, markets, now)
+            if found:
+                print(f"[field] {found} scratching(s) seen", flush=True)
+            store_history(conn, payload, markets, now)
+        except Exception as exc:
+            print(f"[field] FAILED ({type(exc).__name__})", flush=True)
+        if hard_gates.stub_allowed():
+            return None
+        return signals.Cycle(markets, now)
+    except Exception as exc:
+        print(f"[agents] FAILED ({type(exc).__name__}); picks made without them", flush=True)
+        return None
 
 
 last_governor = None  # the governor's answer to the latest run(), as given
@@ -403,7 +448,8 @@ def run(conn, client, now=None, now_epoch=None):
         return False, state
     try:
         reader = reader_for(got["payload"], got["cards"], forecasts(got["payload"]["catalogue"]))
-        markets, tickets = parse(got["payload"], now, reader)
+        agents = prepare_agents(conn, got["payload"], got["cards"], now)
+        markets, tickets = parse(got["payload"], now, agents.reader(reader) if agents else reader, agents=agents)
         report_agents(got["payload"], reader, markets)
         report_separation(tickets)
         for t in tickets:
@@ -414,10 +460,6 @@ def run(conn, client, now=None, now_epoch=None):
             print(f"[quotes] {store_history(conn, got['payload'], markets, now)} runner prices kept", flush=True)
         except Exception as exc:  # the lines are extra; never cost the tickets
             print(f"[quotes] HISTORY_FAILED ({type(exc).__name__})", flush=True)
-        try:
-            racecard.store(conn, markets, got["cards"])
-        except Exception as exc:
-            print(f"[racecard] RACECARD_PARSE_FAILED ({type(exc).__name__})", flush=True)
         for m in got["payload"]["catalogue"]:
             if _is_wa(m):  # public market data only, to check the venue filter
                 event = m.get("event", {})

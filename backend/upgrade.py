@@ -10,15 +10,19 @@ from backend import sheets, store
 
 MIN_SAMPLE, WINDOW = 100, timedelta(days=14)
 RUNNING = ("SHADOW", "WATCH")
+MANUAL = "PENDING MANUAL"
+# These give no probabilities a model can be scored on, and a weight changes none.
+UNSCORABLE = ("COACH", "SCRATCHINGS", "PRICE")
 
 
-def propose(conn, agent, field, value, reason, status="SHADOW"):
+def propose(conn, agent, field, value, reason, status=None):
     if agent not in sheets.BASE:
         raise ValueError("no such agent")
     value = sheets.check_change(field, value)
+    status = status or (MANUAL if agent in UNSCORABLE or field == "weight" else "SHADOW")
     stored = json.dumps(value)
     if conn.execute("SELECT 1 FROM agent_proposal WHERE agent = ? AND field = ? AND value = ? "
-                    "AND status = 'SHADOW'", (agent, field, stored)).fetchone():
+                    "AND status IN ('SHADOW','PENDING MANUAL')", (agent, field, stored)).fetchone():
         raise ValueError("that change is already in shadow")
     proposal_id = uuid.uuid4().hex
     conn.execute("INSERT INTO agent_proposal (proposal_id, agent, field, value, reason, status, made_at_utc) "
@@ -27,7 +31,7 @@ def propose(conn, agent, field, value, reason, status="SHADOW"):
     return proposal_id
 
 
-def shadow(active, names, incumbent, user, runners, market_id, cycle):
+def shadow(active, names, incumbent, runners, market_id, cycle):
     """Run a waiting change on the same market, only while under half the day's cap."""
     from backend import dispatch
     for name in names:
@@ -38,10 +42,11 @@ def shadow(active, names, incumbent, user, runners, market_id, cycle):
             continue
         proposal = found[0]
         changed = {**active[name], proposal["field"]: json.loads(proposal["value"])}
-        answer, _ = dispatch.ask(f"{name}~shadow", "sport", dispatch.chain_for(changed),
+        answer, _, _ = dispatch.ask(f"{name}~shadow", changed["model_role"], dispatch.chain_for(changed),
                                  dispatch.system_prompt([changed]),
                                  # its own plugin set, so a plugin change is really tried
-                                 json.dumps(dispatch.gather([changed], market_id), default=str)[:12000],
+                                 json.dumps({"runners": sorted(runners),
+                                             "data": dispatch.gather([changed], market_id)}, default=str)[:12000],
                                  dispatch.reads_parser([name], runners), market_id, cycle)
         if answer:
             store.run(lambda c: c.execute(
@@ -82,6 +87,10 @@ def score(now=None):
         for p in store.rows(conn, "SELECT * FROM agent_proposal WHERE status IN ('SHADOW','WATCH')"):
             made = datetime.strptime(p["made_at_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
             sample, incumbent, challenger = results(conn, p["proposal_id"])
+            if now - made >= WINDOW and not sample and p["status"] == "SHADOW":
+                conn.execute("UPDATE agent_proposal SET status = ? WHERE proposal_id = ?", (MANUAL, p["proposal_id"]))
+                done.append((p["agent"], MANUAL))
+                continue
             if now - made < WINDOW or sample < MIN_SAMPLE:
                 continue
             better = incumbent > 0 and 1 - challenger / incumbent > 0
@@ -105,3 +114,27 @@ def score(now=None):
         return done
 
     return store.run(decide)
+
+
+def record(conn, proposal_id):
+    sample, incumbent, challenger = results(conn, proposal_id)
+    reads = conn.execute("SELECT COUNT(*) FROM shadow_read WHERE proposal_id = ?", (proposal_id,)).fetchone()[0]
+    scores = f", Brier {incumbent:.4f} now and {challenger:.4f} changed" if sample else ""
+    return f"{reads} shadow reads, {sample} settled picks scored{scores}"
+
+
+def decide_by_hand(conn, proposal_id, promote, member):
+    """The owner's call on a change that could not be scored. Returns the version in force."""
+    found = store.rows(conn, "SELECT * FROM agent_proposal WHERE proposal_id = ? AND status = ?",
+                       (proposal_id, MANUAL))
+    if not found:
+        raise ValueError("that change is not waiting for you")
+    p, now = found[0], engine.now_utc()
+    text = (f"{'Promoted' if promote else 'Binned'} by hand by {member} at {now}: "
+            f"{p['field']} ({p['reason']}); {record(conn, proposal_id)}")
+    if promote:
+        sheets.new_version(conn, p["agent"], p["field"], json.loads(p["value"]), text, now)
+    sheets.record_decision(conn, p["agent"], text, now)
+    conn.execute("UPDATE agent_proposal SET status = ? WHERE proposal_id = ?",
+                 ("PROMOTED" if promote else "BINNED", proposal_id))
+    return sheets.current(conn, p["agent"])["version"]

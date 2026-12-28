@@ -9,12 +9,13 @@
     "get_gate_results"
   ],
   "output_schema": {
-    "probabilities": "runner name to win probability, 0 to 1; only listed runners",
+    "probabilities": "every listed runner to a win probability, 0 to 1",
     "veto": "list of runner names",
     "note": "one or two plain sentences"
   },
   "failure_mode": "Write the rule-based note.",
   "rules_path": "coach",
   "version": 1,
-  "promotion_record": []
+  "promotion_record": [],
+  "weight": 0.0
 }

@@ -9,8 +9,8 @@ from backend.plugins import registry
 
 FOLDER = Path(__file__).parent / "agents"
 FIELDS = ("name", "scope", "model_role", "exact_role", "guiding_method", "plugins", "output_schema",
-          "failure_mode", "rules_path", "version", "promotion_record")
-EDITABLE = ("guiding_method", "plugins", "chain")
+          "failure_mode", "rules_path", "version", "promotion_record", "weight")
+EDITABLE = ("guiding_method", "plugins", "chain", "weight")
 
 
 def _load():
@@ -45,6 +45,10 @@ def check_change(field, value):
         if not isinstance(value, str) or not value.strip() or len(value) > 2000:
             raise ValueError("guiding method must be text of up to 2000 characters")
         return value.strip()
+    if field == "weight":
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 2:
+            raise ValueError("weight must be a number from 0 to 2")
+        return float(value)
     if not isinstance(value, list) or len(set(map(str, value))) != len(value):
         raise ValueError(f"{field} must be a list without repeats")
     from backend import providers
@@ -78,6 +82,16 @@ def revert(conn, name):
     if older:
         conn.execute("UPDATE agent_version SET current = 1 WHERE agent = ? AND version = ?", (name, older))
     return older or 1
+
+
+def record_decision(conn, name, text, now):
+    """Write an owner's call onto the version in force."""
+    version = current(conn, name)["version"]
+    if not conn.execute("SELECT 1 FROM agent_version WHERE agent = ? AND version = ?", (name, version)).fetchone():
+        conn.execute("INSERT INTO agent_version (agent, version, sheet, reason, made_at_utc, current) "
+                     "VALUES (?,?,?,?,?,1)", (name, version, json.dumps(current(conn, name)), "file", now))
+    conn.execute("UPDATE agent_version SET decision = COALESCE(decision || ' | ', '') || ? "
+                 "WHERE agent = ? AND version = ?", (text, name, version))
 
 
 __all__ = ["BASE", "SPORTS", "current", "new_version", "revert", "check_change", "store"]

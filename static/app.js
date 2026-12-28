@@ -109,7 +109,7 @@ const modelShare = c => c.confidence ? el('span', 'num', (c.confidence * 100).to
 const paperStake = c => num(c.stake ? c.stake.toFixed(2) + '% of bank' : dash);
 const belowFloor = c => (c.gates_flags || '').includes('BELOW_FLOOR') && c.selection_source === 'FUSION';
 
-const SPORTS = {TB: 'Horse', HRN: 'Harness', GRY: 'Greyhound', BOX: 'Boxing'};
+const SPORTS = {TB: 'Horse', HRN: 'Harness \u2022 TEMPORARY', GRY: 'Greyhound', BOX: 'Boxing'};
 // Supplied artwork by sport.
 const ART = {TB: ['/hero-horse.webp', 'A bay horse at a gallop'], GRY: ['/hero-greyhound.webp', 'A black greyhound at full stretch'],
   HRN: ['/hero-harness.webp', 'A pacer and driver at speed'], BOX: ['/hero-boxing.png', 'Two armoured boxers with gold gloves']};
@@ -389,6 +389,24 @@ function todayScreen(data) {
       premium() ? '#operators/' + encodeURIComponent(c.ticket_id) : cardHash(c)))];
 }
 
+const contributors = c => { try { return JSON.parse(c.agents || '[]'); } catch (e) { return []; } };
+// Late news is typed by hand: there is no feed.
+async function newsBox(c) {
+  const owner = token() ? await api('/me').then(w => w.owner).catch(() => false) : false;
+  const notes = c.notes || [];
+  const parts = [head('Late news'), note('No news feed yet. Only notes typed here.'), ...notes.map(n => el('p', 'small', n))];
+  if (owner) {
+    const said = el('p', 'muted small', '');
+    const text = el('textarea', 'field');
+    text.maxLength = 300;
+    text.placeholder = 'Type what you have heard';
+    text.setAttribute('aria-label', 'Late news note');
+    const save = el('button', 'secondary-button', 'Save note');
+    save.onclick = () => act(said, save, () => send('/cards/' + encodeURIComponent(c.ticket_id) + '/note', {note: text.value}));
+    parts.push(note('Saved notes are sent to the AI services. Nothing private.'), text, save, said);
+  }
+  return box(...parts);
+}
 // The AI engine pages. The server holds the sheets; only the owner can change one.
 const sportName = code => ({...SPORTS, AFL: 'AFL', NRL: 'NRL', NBA: 'NBA', TENNIS: 'Tennis', CRICKET: 'One-day cricket', COMBAT: 'UFC and boxing', SHARED: 'Every sport'}[code] || code);
 const agentName = name => {
@@ -398,18 +416,20 @@ const agentName = name => {
 };
 const noteRow = n => el('div', 'note-row', micro(sportName(n.sport) + (n.structural ? ' \u2022 STRUCTURAL' : '')), el('p', 'small', n.note), note('Card ' + n.ticket_id));
 const coachNotes = notes => box(head('Coach notes'), ...(notes.length ? notes.map(noteRow) : [note('No notes yet. The coach writes one for each wrong pick once results are in.')]));
-const changeRow = p => row(agentName(p.agent || '') + ' \u2022 ' + p.field.replace('_', ' '), {SHADOW: 'In shadow', WATCH: 'Being watched', PROMOTED: 'Promoted', REJECTED: 'Not better', CLOSED: 'Closed', DEMOTE_PENDING: 'Needs your call'}[p.status] || p.status);
+const changeRow = p => row(agentName(p.agent || '') + ' \u2022 ' + p.field.replace('_', ' '), {SHADOW: 'In shadow', WATCH: 'Being watched', PROMOTED: 'Promoted', REJECTED: 'Not better', CLOSED: 'Closed', DEMOTE_PENDING: 'Needs your call', 'PENDING MANUAL': 'Waiting for you', BINNED: 'Binned'}[p.status] || p.status);
 function providerCard(p, owner, said) {
   const trains = {YES: 'Trains on free data', NO: 'Does not train', DEPENDS: 'Some models may train'}[p.privacy.trains];
   const source = link('secondary-button small-button', p.privacy.source, 'Their terms');
   source.target = '_blank';
   source.rel = 'noopener noreferrer';
   const parts = [head(p.name, badge(p.on ? 'On' : 'Off', null, p.on ? '' : 'off')),
+    p.stale ? badge('STALE LIMITS', null, 'loss') : null,
+    p.stale ? note('Measured over a week ago, so only a fifth of it is used. Enter the limits again.') : null,
     p.on ? null : note('Off: ' + p.why + '.'),
     p.missing.length ? note('Missing in Render: ' + p.missing.join(', ')) : null,
     row('Calls so far', String(p.calls || 0)), row('Times refused as too fast', String(p.rate_limited || 0)),
     row('Seconds resting', String(p.breaker_s || 0)),
-    row('Daily limit', p.limit ? String(p.limit.rpd) : 'Not measured'), badge(trains, null, p.privacy.trains === 'NO' ? '' : 'off'),
+    row('Daily limit in use', p.limit ? String(p.limit.rpd) : 'Not measured'), badge(trains, null, p.privacy.trains === 'NO' ? '' : 'off'),
     note(p.privacy.says), source];
   if (owner) {
     const field = (text, type) => {
@@ -475,6 +495,7 @@ async function agentSheet(name) {
   };
   const out = [brand(), title(agentName(name)), note('Version ' + s.version + ' \u2022 ' + sportName(s.scope)),
     box(head('Job'), el('p', 'small', s.exact_role), micro('Method'), el('p', 'small', s.guiding_method),
+      micro('Weight in the pick'), note(String(s.weight)),
       micro('May look at'), note(s.plugins.map(p => p.replace('get_', '').replace('run_', '').replace(/_/g, ' ')).join(', ')),
       micro('Provider order'), note(s.chain.join(', then ') + ', then plain rules'),
       micro('If it fails'), note(s.failure_mode)),
@@ -482,7 +503,10 @@ async function agentSheet(name) {
       row('Average time', d.stats.latency_ms === null ? none : d.stats.latency_ms + ' ms'),
       row('Shadow wins', String(d.proposals.filter(p => p.status === 'PROMOTED').length)),
       ...s.promotion_record.map(r => note('Version ' + r.version + ': ' + r.reason))),
-    box(head('Changes'), ...(d.proposals.length ? d.proposals.map(p => el('div', '', changeRow(p), note(p.reason + ' \u2022 ' + p.sample + ' of ' + d.needed + ' settled picks'))) : [note('None.')])),
+    box(head('Changes'), ...(d.proposals.length ? d.proposals.map(p => el('div', '', changeRow(p), note(p.reason + ' \u2022 ' + p.sample + ' of ' + d.needed + ' settled picks'),
+      ...(d.owner && p.status === 'PENDING MANUAL' ? [
+        button('Promote by hand', () => send(path, {action: 'promote', proposal_id: p.proposal_id})),
+        button('Bin it', () => send(path, {action: 'bin', proposal_id: p.proposal_id}))] : []))) : [note('None.')]), said),
     s.scope !== 'SHARED' || name === 'COACH' ? coachNotes(d.notes) : null];
   if (d.owner) {
     const method = el('textarea', 'field');
@@ -503,7 +527,7 @@ async function agentSheet(name) {
       plugins, button('Trial these plugins', propose('plugins', () => items(plugins))),
       chain, button('Trial this order', propose('chain', () => items(chain))),
       s.version > 1 ? button('Revert to the previous version', () => send(path, {action: 'revert'})) : null,
-      d.proposals.some(p => p.status === 'DEMOTE_PENDING') ? button('Keep this version', () => send(path, {action: 'keep'})) : null, said));
+      d.proposals.some(p => p.status === 'DEMOTE_PENDING') ? button('Keep this version', () => send(path, {action: 'keep'})) : null));
     if (d.cards.length) {
       const which = el('select', 'field', ...d.cards.map(c => {
         const o = el('option', '', c.selection + (c.venue ? ' \u2013 ' + c.venue : ''));
@@ -567,7 +591,12 @@ const screens = {
           'Stake ' + (c.stake ? c.stake.toFixed(1) + '%' : dash)].join(' \u2022 ')), chip('Uncalibrated', 'flag')),
       box(head(c.selection), note(raceName(c) + ' \u2022 ' + about(c)),
         note(c.closing_price ? 'Closing price ' + dollars(c.closing_price) : asAt(c)), spark(c.points)),
+      c.veto_reason ? box(head('Blocked', badge('Vetoed', null, 'loss')), note(c.veto_reason)) : null,
       more,
+      box(head('AI agents on this pick'), ...(contributors(c).length
+        ? contributors(c).map(a => row(agentName(a.agent), 'v' + a.version + ' \u2022 ' + (a.provider === 'rules' ? 'plain rules' : a.provider)))
+        : [note('None. Made from the racecard rules and the market only.')])),
+      await newsBox(c),
       box(item('card', 'Full Analysis', 'Price movement and model', null, '#analytics/' + at),
         item('evidence', 'Gate results', 'Evidence gates', null, '#gates/' + at),
         item('ledger', 'Paper Trial Log', 'Track this card on the ledger', null, '#ledger')),

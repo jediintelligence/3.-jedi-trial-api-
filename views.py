@@ -45,7 +45,7 @@ CARD_SQL = """SELECT t.ticket_id, t.selection, t.price_taken, t.market_id, m.spo
     COALESCE(t.event_start_utc, m.event_start_utc) AS event_start_utc,
     t.lock_hash, t.selection_source, m.venue, m.race_no, m.market_name,
     t.confidence, t.floor_price, t.stub, t.gates_failed, t.gates_pick,
-    t.gates_flags, t.closing_price, q.fused_price AS price, q.fetched_at_utc
+    t.gates_flags, t.closing_price, t.agents, t.veto_reason, q.fused_price AS price, q.fetched_at_utc
     FROM trial_ticket t JOIN market m ON m.market_id = t.market_id
     LEFT JOIN quote q ON q.ticket_id = t.ticket_id"""
 OPEN = """ WHERE NOT EXISTS (SELECT 1 FROM trial_result r
@@ -167,6 +167,8 @@ def card(ticket_id):
             return None, []
         lines = price_lines(conn, rows[0]["market_id"])
         rows[0]["points"] = lines.get(rows[0]["selection"], [])
+        rows[0]["notes"] = [r[0] for r in conn.execute(
+            "SELECT note FROM card_note WHERE market_id = ? ORDER BY at_utc", (rows[0]["market_id"],)).fetchall()]
         return rows[0], [{"name": name, "points": points}
                          for name, points in sorted(lines.items(), key=lambda kv: kv[1][-1])]
     found, runners = _read(query)

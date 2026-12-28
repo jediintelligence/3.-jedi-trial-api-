@@ -16,7 +16,8 @@ TABLES = ("operator_registry", "operator_market_type", "settlement_authority", "
           "quote_governor", "runner", "quote", "quote_history",
           "members", "invite_code", "self_confirm", "schema_migrations",
           "provider_limit", "agent_call", "agent_read", "coach_note", "agent_version",
-          "agent_proposal", "shadow_read", "plugin_log", "agent_message")
+          "agent_proposal", "shadow_read", "plugin_log", "agent_message", "signal",
+          "agent_veto", "field_snapshot", "scratching", "card_note", "fetch_log")
 
 
 def postgres_target():
@@ -90,7 +91,8 @@ def init_db():
                         conn.execute(statement)
             for name, kind in (("confidence", "REAL"), ("floor_price", "REAL"),
                                ("stub", "INTEGER"), ("gates_failed", "TEXT"), ("gates_pick", "TEXT"),
-                               ("gates_flags", "TEXT"), ("closing_price", "REAL")):
+                               ("gates_flags", "TEXT"), ("closing_price", "REAL"),
+                               ("agents", "TEXT"), ("veto_reason", "TEXT")):
                 if name not in columns:
                     conn.execute(f"ALTER TABLE trial_ticket ADD COLUMN {name} {kind}")
             # Descriptive only: no hash or lock reads these.
@@ -128,6 +130,7 @@ def init_db():
                          "confirmed_at_utc TEXT NOT NULL, confirm_hash TEXT NOT NULL)")
             from backend import store  # the AI engine's tables
             store.create(conn)
+            conn.execute("UPDATE quote_governor SET daily_budget = 12")
         report(conn)
     finally:
         conn.close()

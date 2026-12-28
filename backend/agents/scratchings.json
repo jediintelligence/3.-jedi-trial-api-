@@ -9,12 +9,13 @@
     "get_news_window"
   ],
   "output_schema": {
-    "probabilities": "runner name to win probability, 0 to 1; only listed runners",
+    "probabilities": "every listed runner to a win probability, 0 to 1",
     "veto": "list of runner names",
     "note": "one or two plain sentences"
   },
   "failure_mode": "No veto. Say the source is missing.",
   "rules_path": "scratchings",
   "version": 1,
-  "promotion_record": []
+  "promotion_record": [],
+  "weight": 0.0
 }

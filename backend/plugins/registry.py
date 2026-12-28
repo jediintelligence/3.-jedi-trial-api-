@@ -41,6 +41,12 @@ def _weather(conn, market_id):
 def _profile(conn, market_id):
     found = store.rows(conn, "SELECT selection_id, saddlecloth, name, barrier, weight, jockey, form, "
                              "form_record FROM runner WHERE market_id = ? ORDER BY saddlecloth", (market_id,))
+    field = conn.execute("SELECT runners FROM field_snapshot WHERE market_id = ? ORDER BY at_utc DESC LIMIT 1",
+                         (market_id,)).fetchone()
+    if field:  # the names exactly as the market lists them
+        names = json.loads(field[0])
+        for r in found:
+            r["name"] = names.get(str(r["selection_id"]), r["name"])
     return {"available": bool(found), "runners": found}
 
 
@@ -50,8 +56,16 @@ def _past(conn, market_id):
             "runners": [{"name": r["name"], "form": r["form"], "record": r["form_record"]} for r in found]}
 
 
-def _no_source(conn, market_id):
-    return {"available": False, "note": "no source connected"}
+def _scratchings(conn, market_id):
+    watched = conn.execute("SELECT 1 FROM field_snapshot WHERE market_id = ?", (market_id,)).fetchone()
+    return {"available": bool(watched), "scratched": store.rows(
+        conn, "SELECT runner, detected_at_utc, previous_at_utc, count_before, count_after, source "
+              "FROM scratching WHERE market_id = ? ORDER BY runner", (market_id,))}
+
+
+def _news(conn, market_id):
+    found = store.rows(conn, "SELECT note, at_utc FROM card_note WHERE market_id = ? ORDER BY at_utc", (market_id,))
+    return {"available": bool(found), "notes": found, "source": "typed by the owner; there is no news feed"}
 
 
 def _tickets(conn, market_id):
@@ -88,8 +102,8 @@ PLUGINS = {
     "get_live_odds": _entry(_odds, "Latest stored price per runner"),
     "get_weather_track": _entry(_weather, "Estimated track and wind at the start"),
     "get_runner_profile": _entry(_profile, "Racecard rows"),
-    "get_scratchings": _entry(_no_source, "Withdrawn runners"),
-    "get_news_window": _entry(_no_source, "Late news"),
+    "get_scratchings": _entry(_scratchings, "Runners gone since the last fetch"),
+    "get_news_window": _entry(_news, "Notes typed on the card; no news feed"),
     "get_similar_past_runs": _entry(_past, "Recent form"),
     "run_price_blockers": _entry(_blockers, "Price floor and flags"),
     "get_gate_results": _entry(_gates, "Gate results"),

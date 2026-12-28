@@ -2,7 +2,9 @@
 import csv
 import io
 
-from backend import store
+from datetime import datetime, timezone
+
+from backend import providers, store
 
 
 def per_agent(conn, name):
@@ -30,4 +32,9 @@ def export(conn):
     for row in conn.execute("SELECT made_at_utc, agent, field, status FROM agent_proposal "
                             "ORDER BY made_at_utc").fetchall():
         writer.writerow(("proposal", row[0], row[1], "", "", row[2], row[3], "", "", ""))
+    now = datetime.now(timezone.utc)
+    for limit in store.rows(conn, "SELECT * FROM provider_limit ORDER BY provider"):
+        flag = "" if providers.fresh(limit, now) else "STALE LIMITS"
+        writer.writerow(("limit", limit["measured_at_utc"], "", limit["provider"], limit["model"], "",
+                         flag or "CURRENT", "", "", ""))
     return out.getvalue()

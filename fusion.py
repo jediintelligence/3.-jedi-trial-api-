@@ -34,12 +34,15 @@ def _logit(p):
     return math.log(p / (1 - p))
 
 
-def pool(reads, q, beta):
+def pool(reads, q, beta, weights=None):
     """Log-odds pool of the agents, shrunk toward the market, summing to 1."""
     out = {}
     for s in {s for agent in reads.values() for s in agent}:
-        logits = [_logit(agent[s]) for agent in reads.values() if s in agent]
-        z = sum(logits) / len(logits)
+        found = [((weights or {}).get(name, 1.0), _logit(agent[s])) for name, agent in reads.items() if s in agent]
+        total_weight = sum(w for w, _ in found)
+        if not total_weight:
+            continue
+        z = sum(w * x for w, x in found) / total_weight
         if q and s in q:
             z = beta * _logit(q[s]) + (1 - beta) * z
         out[s] = 1 / (1 + math.exp(-z))
@@ -54,8 +57,9 @@ def fuse(sport, prices, reads, now, taken=None):
     for the price, floor and stake."""
     taken = prices if taken is None else taken
     q, beta = devig(prices)
-    seen = {a: {s: p for s, p in r.items() if s in prices} for a, r in reads.probs.items()}
-    fused = pool(seen, q, beta)
+    seen = {a: {s: p for s, p in r.items() if s in prices} for a, r in reads.probs.items()
+            if (reads.weights or {}).get(a, 1.0) > 0}
+    fused = pool(seen, q, beta, reads.weights)
     ranked = sorted((s for s in fused if taken.get(s)), key=lambda s: (-fused[s], str(s)))
     if not ranked:
         return None

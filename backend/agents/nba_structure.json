@@ -10,12 +10,13 @@
     "get_weather_track"
   ],
   "output_schema": {
-    "probabilities": "runner name to win probability, 0 to 1; only listed runners",
+    "probabilities": "every listed runner to a win probability, 0 to 1",
     "veto": "list of runner names",
     "note": "one or two plain sentences"
   },
   "failure_mode": "No read. The rules path answers instead.",
   "rules_path": "market",
   "version": 1,
-  "promotion_record": []
+  "promotion_record": [],
+  "weight": 1.0
 }

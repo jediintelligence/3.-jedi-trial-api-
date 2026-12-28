@@ -66,7 +66,11 @@ def _sport(market_id):
 
 
 def _scratchings(sheet, market_id):
-    return _answer(note="No scratchings source is connected, so nothing is ruled out.")
+    found = _plugin(sheet, "get_scratchings", market_id)
+    if not found.get("available"):
+        return _answer(note="The field has not been read yet, so nothing is ruled out.")
+    gone = [s["runner"] for s in found["scratched"]]
+    return _answer(veto=gone, note=f"{len(gone)} scratched since the earlier fetch.")
 
 
 def _coach(sheet, market_id):

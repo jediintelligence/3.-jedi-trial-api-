@@ -1,7 +1,7 @@
 """Run the agents after a fetch, off the fetch loop. Nothing here may raise into it."""
 import threading
 
-from backend import coach, dispatch, providers, upgrade
+from backend import coach, providers, upgrade
 
 _busy = threading.Lock()
 
@@ -12,13 +12,11 @@ def report_missing():
             print(f"[agents] {provider}: missing {', '.join(providers.missing(provider))}", flush=True)
 
 
-def work(fetched):
-    """fetched: a price fetch has just succeeded."""
+def work():
+    """Coach and scoring. The agents themselves run inside the fetch."""
     if not _busy.acquire(blocking=False):
         return
     try:
-        if fetched:
-            dispatch.run_cycle()
         coach.daily()
         coach.weekly()
         upgrade.score()
@@ -28,5 +26,5 @@ def work(fetched):
         _busy.release()
 
 
-def after_tick(message):
-    threading.Thread(target=work, args=(message.startswith("PASS"),), name="agents", daemon=True).start()
+def after_tick():
+    threading.Thread(target=work, name="agents", daemon=True).start()
