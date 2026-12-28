@@ -104,8 +104,6 @@ def store(conn, markets, details):
         try:
             _, distance, race_class = race(m["market_name"])
             races.append((distance, race_class, market_id))
-            if market_id not in details:  # cards are fetched only for the next day
-                continue
             rows = runners(m["sport"], details[market_id])
             inserts += [{**row, "market_id": market_id,
                          "form_record": row["form_record"] and json.dumps(row["form_record"])} for row in rows]

@@ -445,7 +445,8 @@ def prepare_agents(conn, payload, cards, now):
         markets, _ = parse(payload, now, agent_read.reader_for({}))
         store_markets(conn, markets)
         try:
-            racecard.store(conn, markets, cards)
+            ahead = (now + timedelta(hours=markets_config.TICKET_HOURS)).strftime(UTC_FORMAT)  # cards cover a day
+            racecard.store(conn, [m for m in markets if m["event_start_utc"] <= ahead], cards)
         except Exception as exc:
             print(f"[racecard] RACECARD_PARSE_FAILED ({type(exc).__name__})", flush=True)
         try:
