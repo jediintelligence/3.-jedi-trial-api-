@@ -691,17 +691,17 @@ async function pickScreen(id) {
     grid('', box(cell('Price', now ? dollars(now) : dash, c.price_taken ? 'Locked' : 'Latest')),
       box(cell('Market', share(now ? 1 / now : 0), 'Implied by price')),
       box(cell('Engine', marketOnly(c) ? dash : share(c.confidence), marketOnly(c) ? 'Market only' : 'Uncalibrated'))),
-    box(head('Voices'), vote('Price Coach', 'PRICE'),
+    box(head('Voices'), vote('The Book', 'PRICE'),
       ...(team ? [vote(team[2] + ' \u2022 Form AI', sport + '_FORM'), vote(team[3] + ' \u2022 Structure AI', sport + '_STRUCTURE')] : []),
-      vote('The Skeptic', 'SKEPTIC'), vote('Conditions Coach', 'WEATHER'),
+      vote('The Auditor', 'SKEPTIC'), vote('Track Whisper', 'WEATHER'),
       note('No voice is shown as For or Against until it has really spoken on this pick. The rules answer in their place.')),
     box(head('Master Jedi verdict'), el('p', 'small', verdict),
       note(c.price_taken ? 'Locked on paper at ' + dollars(c.price_taken) + ', ' + clock(c.lock_time_utc) + '. It cannot be edited.' : 'Not locked.')),
     secondary('Full card', '#card/' + encodeURIComponent(id))];
 }
 
-const STEPS = [['Price check', 'Only fair, complete markets get through.'], ['Price Coach', 'Watches which way the money is moving.'],
-  ['Form AI + Structure AI', 'The two sport specialists each give their read.'], ['The Skeptic', 'Argues against the pick.'],
+const STEPS = [['Price check', 'Only fair, complete markets get through.'], ['The Book', 'Watches which way the money is moving.'],
+  ['Form AI + Structure AI', 'The two sport specialists each give their read.'], ['The Auditor', 'Argues against the pick.'],
   ['Master Jedi', 'Combines the voices into one call.'], ['Rule gate', 'Hard rules. No AI can override them.'],
   ['Paper lock', 'Stamped with time and price.'], ['Settle and review', 'One lesson written for every miss.'],
   ['Evolution', 'Better methods are tested on the side first.']];
@@ -715,31 +715,36 @@ async function jediScreen() {
     coachNotes(d.notes), secondary('Evidence Gates', '#gates')];
 }
 
-const STAFF = [['Master Jedi', 'Head coach', 'Reviews settled results, writes one lesson per wrong pick. Proposes changes; never applies them itself.', 'COACH'],
-  ['Price Coach', 'Market', 'Reports price drift between fetches.', 'PRICE'], ['The Skeptic', 'Devil\u2019s advocate', 'Argues against every shortlisted pick.', 'SKEPTIC'],
-  ['Scratchings Scout', 'Late mail', 'Vetoes only runners the data shows as withdrawn.', 'SCRATCHINGS'],
-  ['Conditions Coach', 'Weather and track', 'Acts only on a measured wet track or strong wind.', 'WEATHER'],
-  ['Risk Warden', 'Rules, not an AI', 'Caps, gates and paper stakes. Cannot be talked round.', null],
-  ['Evolution Coach', 'Improvement', 'Runs new ideas in the shadows and keeps score.', null]];
+const STAFF = [['Master Jedi', 'MJ', 'Head coach', 'Reviews settled results, writes one lesson per wrong pick. Proposes changes; never applies them itself.', 'COACH'],
+  ['The Book', 'TB', 'Price coach', 'Reports price drift between fetches.', 'PRICE'], ['The Auditor', 'TA', 'Skeptic', 'Argues against every shortlisted pick.', 'SKEPTIC'],
+  ['Scratch', 'SC', 'Scratchings', 'Vetoes only runners the data shows as withdrawn.', 'SCRATCHINGS'],
+  ['Track Whisper', 'TW', 'Conditions', 'Acts only on a measured wet track or strong wind.', 'WEATHER'],
+  ['The Fence', 'TF', 'Risk warden, rules not an AI', 'Caps, gates and paper stakes. Cannot be talked round.', null],
+  ['Forge', 'FG', 'Evolution', 'Runs new ideas in the shadows and keeps score.', null]];
+const who = (name, initials) => el('div', 'who', el('span', 'initials', initials), el('strong', '', name));
 async function staffScreen() {
   const d = await api('/agents/data');
   return [brand(), title('Coaching Staff'), jediMenu('staff'), note('The bench behind every sport.'),
-    ...STAFF.map(([name, role, text, sheet]) => box(head(name), micro(role), el('p', 'small', text),
+    ...STAFF.map(([name, initials, role, text, sheet]) => box(who(name, initials), micro(role), el('p', 'small', text),
       sheet ? agentState(d.agents, sheet) : badge('Rules in code')))];
 }
 
-const TEAMS = [['TB', 'Thoroughbred', 'Blaze', 'Rail', 'draw, weight and track'], ['HRN', 'Harness', 'Stride', 'Sulky', 'draw, gait and conditions'],
-  ['GRY', 'Greyhound', 'Dash', 'Trap', 'box draw, weight and track'], ['AFL', 'AFL', 'Boot', 'Zone', 'venue, rest and line-up'],
-  ['NRL', 'NRL', 'Tackle', 'Ruck', 'venue, rest and line-up'], ['NBA', 'NBA', 'Hoop', 'Tempo', 'venue, rest and line-up'],
-  ['TENNIS', 'Tennis', 'Ace', 'Baseline', 'surface, schedule and rest'], ['CRICKET', 'Cricket', 'Willow', 'Wicket', 'venue, pitch and line-up'],
-  ['COMBAT', 'Combat', 'Jab', 'Guard', 'schedule, rest and match-up']];
+const TEAMS = [['TB', 'Thoroughbred', ['Black Caviar', 'BC'], ['Phar Lap', 'PL'], 'draw, weight and track'],
+  ['HRN', 'Harness', ['Paleface Adios', 'PA'], ['Hondo Grattan', 'HG'], 'draw, gait and conditions'],
+  ['GRY', 'Greyhound', ['Brett Lee', 'BL'], ['Bombastic Shiraz', 'BS'], 'box draw, weight and track'],
+  ['AFL', 'AFL', ['Goal Sneak', 'GS'], ['Half Back', 'HB'], 'venue, rest and line-up'],
+  ['NRL', 'NRL', ['Playmaker', 'PM'], ['Lock Forward', 'LF'], 'venue, rest and line-up'],
+  ['NBA', 'NBA', ['Fast Break', 'FB'], ['Rim Protector', 'RP'], 'venue, rest and line-up'],
+  ['TENNIS', 'Tennis', ['Ace Hunter', 'AH'], ['Rally Wall', 'RW'], 'surface, schedule and rest'],
+  ['CRICKET', 'Cricket', ['Opening Bat', 'OB'], ['Spin Doctor', 'SD'], 'venue, pitch and line-up'],
+  ['COMBAT', 'Combat', ['Pressure Fighter', 'PF'], ['Philly Shell', 'PS', 'Guard, distance, counter. Argues against the fight being winnable early.'], 'schedule, rest and match-up']];
 async function teamsScreen() {
   const d = await api('/agents/data');
-  const one = (name, kind, text, sheet) => el('div', 'inner-panel', el('strong', '', name), micro(kind), el('p', 'muted small', text), agentState(d.agents, sheet));
+  const one = ([name, initials], kind, text, sheet) => el('div', 'inner-panel', who(name, initials), micro(kind), el('p', 'muted small', text), agentState(d.agents, sheet));
   return [brand(), title('Sport AI Teams'), jediMenu('teams'), note('Nine sports, eighteen AIs. Form AI reads how they have been going. Structure AI reads how the set-up favours them.'),
     ...TEAMS.map(([code, sport, form, structure, weighs]) => box(head(sport), ART[code] ? art(code) : null,
       grid('two', one(form, 'Form AI', 'Recent results and figures.', code + '_FORM'),
-        one(structure, 'Structure AI', 'Weighs ' + weighs + '.', code + '_STRUCTURE'))))];
+        one(structure, 'Structure AI', structure[2] || 'Weighs ' + weighs + '.', code + '_STRUCTURE'))))];
 }
 
 async function evolutionScreen() {

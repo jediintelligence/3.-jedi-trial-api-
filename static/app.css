@@ -485,3 +485,5 @@ body[data-screen=today] .tile2>img{height:26px}
 .today-head .full-title{filter:brightness(1.35)}
 @media (max-width:380px){.chips3{gap:3px;left:6px;right:6px}.chips3>span{font-size:8px!important;letter-spacing:.04em!important;padding:4px 5px!important}}
 .gate-row>.grow{flex:1;min-width:0;display:flex;flex-direction:column;text-align:left}
+.who{display:flex;align-items:center;gap:8px;min-width:0}
+.initials{flex:none;width:32px;height:32px;border-radius:50%;border:1px solid currentColor;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
