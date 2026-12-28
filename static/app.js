@@ -206,13 +206,13 @@ function liveMark() {
 const round = (icon, hash, label) => { const a = link('round', hash, glyph(icon)); a.setAttribute('aria-label', label); return a; };
 // Side header: card and ledger pictures.
 const brand = right => el('header', 'brand', image('/glove.webp'),
-  el('div', 'grow', el('div', 'wordmark', 'JEDI'), micro('Sports Intelligence')), liveMark(), right || null);
+  el('div', 'grow', el('div', 'wordmark', 'J.E.D.I.'), micro('Sports Intelligence')), liveMark(), right || null);
 // Centred header: today and operator pictures carry the full name and both buttons.
 const masthead = () => el('header', 'mast full',
   el('div', 'tools', round('issues', '#feedback', 'Known issues'), liveMark(), round('profile', '#profile', 'Profile')),
-  image('/glove.webp'), el('div', 'title', 'JEDI SPORTS INTELLIGENCE'), el('p', 'micro sports', SPORTS_LINE));
+  image('/glove.webp'), el('div', 'title', 'J.E.D.I. SPORTS INTELLIGENCE'), el('p', 'micro sports', SPORTS_LINE));
 // Centred header: analytics, profile, support and feedback pictures.
-const crest = () => el('header', 'mast', image('/glove.webp'), el('div', 'wordmark', 'JEDI'), micro('Sports Intelligence'), liveMark());
+const crest = () => el('header', 'mast', image('/glove.webp'), el('div', 'wordmark', 'J.E.D.I.'), micro('Sports Intelligence'), liveMark());
 const hero = (src, alt, ...caption) => el('div', 'hero', image(src, alt), caption.length ? el('div', 'shade', ...caption) : null);
 // Sports with no artwork get a plain heading, not an empty picture frame.
 const edgeHero = c => !ART[c.sport] ? box(micro(SPORTS[c.sport] || c.sport), el('h1', '', 'EDGE CARD'), note(raceName(c))) : el('div', 'hero edge', art(c.sport), el('div', 'shade',
@@ -371,7 +371,7 @@ function todayScreen(data, waitingTracks) {
   const c = cards.find(x => x.selection_source === 'FUSION') || cards[0];
   const header = el('header', 'today-head',
     el('div', 'tools', round('bell', '#feedback', 'Known issues'), round('profile', '#profile', 'Profile')),
-    image('/t-mark.webp'), el('div', 'ruled', el('span', 'full-title', 'JEDI SPORTS INTELLIGENCE')),
+    image('/t-mark.webp'), el('div', 'ruled', el('span', 'full-title', 'J.E.D.I. SPORTS INTELLIGENCE')),
     el('p', 'micro sports', SPORTS_LINE), liveMark());
   const panel = el('div', 'panel', image('/t-hero.webp', 'A gold horse and greyhound running'),
     el('div', 'chips3', el('span', 'c-live', el('span', 'dot'), 'Live racing'),
@@ -652,7 +652,7 @@ async function futuresScreen() {
     ...(offered.length ? offered : [box(note('None loaded yet.'))]), secondary('Back to Ledger', '#ledger')];
 }
 // The engine screens, in the order of the design preview. Names and wording come from it.
-const jediMenu = here => el('div', 'rail', ...[['boards', 'Boards'], ['multis', 'Multis'], ['jedi', 'Master Jedi'], ['staff', 'Coaching Staff'],
+const jediMenu = here => el('div', 'rail', ...[['boards', 'Boards'], ['multis', 'Multis'], ['jedi', 'Master J.E.D.I.'], ['staff', 'Coaching Staff'],
   ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['ledger', 'Ledger'], ['foundations', 'Foundations'], ['playroom', 'Playroom'], ['reports', 'Reports']]
   .map(([id, text]) => link((id === here ? 'primary-button' : 'secondary-button') + ' small-button', '#' + id, text)));
 const standby = () => badge('STANDBY \u2022 awaiting activation', null, 'off');
@@ -717,7 +717,7 @@ async function pickScreen(id) {
       ...(team ? [vote(team[2][0] + ' \u2022 Form AI', sport + '_FORM'), vote(team[3][0] + ' \u2022 Structure AI', sport + '_STRUCTURE')] : []),
       vote('The Auditor', 'SKEPTIC'), vote('Track Whisper', 'WEATHER'),
       note('No voice is shown as For or Against until it has really spoken on this pick. The rules answer in their place.')),
-    box(head('Master Jedi verdict'), el('p', 'small', verdict),
+    box(head('Master J.E.D.I. verdict'), el('p', 'small', verdict),
       ...(why ? [...side('FOR', why.supporting), ...side('AGAINST', why.against), ...side('NOT KNOWN', why.missing), note('Put together by rules from stored figures. No AI wrote this.')] : []),
       note(c.price_taken ? 'Locked on paper at ' + dollars(c.price_taken) + ', ' + clock(c.lock_time_utc) + '. It cannot be edited.' : 'Not locked.')),
     shopBox(c, now), operatorBox(ops, now),
@@ -749,21 +749,21 @@ const operatorBox = (ops, held) => box(head('Operator rows'),
 
 const STEPS = [['Price check', 'Only fair, complete markets get through.'], ['The Book', 'Watches which way the money is moving.'],
   ['Form AI + Structure AI', 'The two sport specialists each give their read.'], ['The Auditor', 'Argues against the pick.'],
-  ['Master Jedi', 'Combines the voices into one call.'], ['Rule gate', 'Hard rules. No AI can override them.'],
+  ['Master J.E.D.I.', 'Combines the voices into one call.'], ['Rule gate', 'Hard rules. No AI can override them.'],
   ['Paper lock', 'Stamped with time and price.'], ['Settle and review', 'One lesson written for every miss.'],
   ['Evolution', 'Better methods are tested on the side first.']];
 const stepRow = ([name, text], i) => el('div', 'gate-row', el('span', 'mark', String(i + 1)), el('div', 'grow', el('strong', '', name), el('span', 'muted small', text)));
 async function jediScreen() {
   const d = await api('/agents/data');
-  return [brand(), title('Master Jedi'), jediMenu('jedi'),
+  return [brand(), title('Master J.E.D.I.'), jediMenu('jedi'),
     el('div', 'hero', image('/hero-ledger.webp', 'Two gold boxers'), el('div', 'shade', micro('Head coach of the engine'))),
-    agentState(d.agents, 'COACH'), secondary('Open Master Jedi\u2019s sheet', '#sheet/COACH'), box(head('From price to lesson'), ...STEPS.map(stepRow)),
+    agentState(d.agents, 'COACH'), secondary('Open Master J.E.D.I.\u2019s sheet', '#sheet/COACH'), box(head('From price to lesson'), ...STEPS.map(stepRow)),
     note('Working today: price check, rule gate, paper lock, ledger. An AI voice counts as STANDBY until it has made a recorded call.'),
     coachNotes(d.notes), secondary('Evidence Gates', '#gates')];
 }
 
 // The unit: who does what, who leans on whom. A support line names a real input or reader.
-const STAFF = [['Master Jedi', 'MJ', 'Head coach', 'Reviews settled results, writes one lesson per wrong pick. Proposes changes; never applies them itself.', 'COACH',
+const STAFF = [['Master J.E.D.I.', 'MJ', 'Head coach', 'Reviews settled results, writes one lesson per wrong pick. Proposes changes; never applies them itself.', 'COACH',
     'Depends on settled results in the ledger. Hands each lesson to Forge to trial.'],
   ['The Book', 'TB', 'Price coach', 'Reports price drift between fetches.', 'PRICE',
     'Depends on two price fetches. Its drift goes into the blend, so a sport AI\u2019s view is checked against where the money moved.'],
@@ -791,9 +791,9 @@ const PLUGINS = {get_live_odds: ['Odds', 'The latest stored price for each runne
 // The two members of staff that are code, not AI.
 const IN_CODE = {FENCE: ['get_ledger_row', 'get_gate_results'], FORGE: ['get_ledger_row', 'shadow']};
 
-const TEAMS = [['TB', 'Thoroughbred', ['Black Caviar', 'BC'], ['Phar Lap', 'PL'], 'draw, weight and track'],
-  ['HRN', 'Harness', ['Paleface Adios', 'PA'], ['Hondo Grattan', 'HG'], 'draw, gait and conditions'],
-  ['GRY', 'Greyhound', ['Brett Lee', 'BL'], ['Bombastic Shiraz', 'BS'], 'box draw, weight and track'],
+const TEAMS = [['TB', 'Thoroughbred', ['Late Surge', 'LS'], ['Barrier Map', 'BM'], 'draw, weight and track'],
+  ['HRN', 'Harness', ['Mile Rate', 'MR'], ['Front Row', 'FR'], 'draw, gait and conditions'],
+  ['GRY', 'Greyhound', ['First Split', 'FS'], ['Box Draw', 'BD'], 'box draw, weight and track'],
   ['AFL', 'AFL', ['Goal Sneak', 'GS'], ['Half Back', 'HB'], 'venue, rest and line-up'],
   ['NRL', 'NRL', ['Playmaker', 'PM'], ['Lock Forward', 'LF'], 'venue, rest and line-up'],
   ['NBA', 'NBA', ['Fast Break', 'FB'], ['Rim Protector', 'RP'], 'venue, rest and line-up'],
@@ -842,11 +842,10 @@ async function teamsScreen() {
     const n = staffLine(key); n.href = '#sheet/' + key; return n;
   });
   return [brand(), title('Sport AI Teams'), jediMenu('teams'), note('Nine sports, eighteen AIs. Form AI reads how they have been going. Structure AI reads how the set-up favours them.'),
-    box(head('The unit'), note('Chain of command: Master Jedi at the head, then The Book, The Auditor, Scratch and Track Whisper beside the eighteen sport AIs. The Fence holds the floor. Forge closes the loop.'), ...chain),
+    box(head('The unit'), note('Chain of command: Master J.E.D.I. at the head, then The Book, The Auditor, Scratch and Track Whisper beside the eighteen sport AIs. The Fence holds the floor. Forge closes the loop.'), ...chain),
     ...TEAMS.map(([code, sport]) => box(head(sport), ART[code] ? art(code) : null,
       grid('two', ...['FORM', 'STRUCTURE'].map(kind => { const r = roleOf(code + '_' + kind);
-        return opensSheet(r, d.agents, el('p', 'muted small', r.does), el('p', 'small', r.support)); })))),
-    note('Names honour past champions. No endorsement implied.')];
+        return opensSheet(r, d.agents, el('p', 'muted small', r.does), el('p', 'small', r.support)); }))))];
 }
 
 // One sheet per agent: what it does, how it helps, what it may look at, what the owner controls.
@@ -1634,10 +1633,12 @@ async function render(quiet) {
   clearTimeout(waiting);
   show(first, true);
   // Then fetch again, and redraw only if something changed and nothing is being typed.
-  const words = el('div', '', ...first.filter(Boolean)).textContent;
+  // Read the words without moving the nodes: they are on the screen now.
+  const said = parts => parts.filter(Boolean).map(n => n.textContent).join('');
+  const words = said(first);
   const next = await draw(false);
   const typing = view.querySelector('details[open], .sheet.open') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
-  if (mine === latest && !typing && el('div', '', ...next.filter(Boolean)).textContent !== words) show(next, false);
+  if (mine === latest && !typing && said(next) !== words) show(next, false);
 }
 
 // The header light, and a quiet redraw when a fetch has written new prices.
