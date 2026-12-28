@@ -1,5 +1,5 @@
 'use strict';
-const SHELL_CACHE = 'bt-shell-v36';
+const SHELL_CACHE = 'bt-shell-v37';
 const DATA_CACHE = 'bt-data';
 const SHELL = ['/', '/app.css', '/app.js', '/manifest.json', '/icon-192.png', '/icon-512.png', '/glove.webp','/inter.woff2','/d-top.webp','/d-panels.webp','/d-divider.webp','/d-tile-horse.webp','/d-tile-hound.webp','/d-nav.webp','/hero-harness.webp','/head-horse.webp','/head-greyhound.webp', '/hero-horse.webp','/hero-greyhound.webp','/hero-boxing.png', '/hero-card.webp', '/hero-ledger.webp'];
 
@@ -24,13 +24,27 @@ async function cardsFirstFromNetwork(request) {
   return res;
 }
 
-// Stale-while-revalidate for the shell.
+// The page, code and styles come from the server so an update shows at once.
+async function newestFirst(request) {
+  const cache = await caches.open(SHELL_CACHE);
+  const hit = await cache.match(request, {ignoreVary: true});
+  const fresh = fetch(request).then(async res => {
+    if (res.ok) await cache.put(request, res.clone());
+    return res;
+  });
+  if (!hit) return fresh;
+  const late = new Promise(done => setTimeout(() => done(hit), 4000));
+  return Promise.race([fresh.catch(() => hit), late]);
+}
+
+// Stale-while-revalidate for the artwork.
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   const isData = url.pathname === '/cards' || url.pathname.startsWith('/cards/');
   if (!isData && !SHELL.includes(url.pathname)) return;
   if (isData) return e.respondWith(cardsFirstFromNetwork(e.request));
+  if (['/', '/app.js', '/app.css'].includes(url.pathname)) return e.respondWith(newestFirst(e.request));
   const opened = caches.open(SHELL_CACHE);
   const cached = opened.then(c => c.match(e.request, {ignoreVary: true}));
   const fresh = opened.then(async cache => {

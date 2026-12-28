@@ -18,7 +18,7 @@ import scheduler
 STATIC = Path(__file__).parent / "static"
 SHELL_FILES = ("index.html", "app.css", "app.js", "sw.js", "manifest.json",
                "icon-192.png", "icon-512.png", "glove.webp", "inter.woff2", "hero-harness.webp", "head-horse.webp", "head-greyhound.webp",
-               "d-top.webp", "d-panels.webp", "d-divider.webp", "d-tile-horse.webp", "d-tile-hound.webp", "d-nav.webp", "hero-card.webp",
+               "d-top.webp", "d-panels.webp", "d-divider.webp", "d-tile-horse.webp", "d-tile-hound.webp", "d-nav.webp", "JEDI.apk", "hero-card.webp",
                "hero-ledger.webp", "hero-horse.webp", "hero-greyhound.webp", "hero-boxing.png")
 # Served without a token: none of these carries data.
 PUBLIC_PATHS = frozenset({"/", "/health"} | {f"/{name}" for name in SHELL_FILES})
@@ -116,6 +116,9 @@ def index():
 
 @views.get("/<any(%s):name>" % ",".join(f'"{n}"' for n in SHELL_FILES))
 def shell_file(name):
+    if name.endswith(".apk"):
+        return send_from_directory(STATIC, name, as_attachment=True,
+                                   mimetype="application/vnd.android.package-archive")
     response = send_from_directory(STATIC, name)
     response.headers["Cache-Control"] = "no-cache"
     return response

@@ -3,9 +3,12 @@ package au.jedi.bettruth;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.webkit.DownloadListener;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -16,7 +19,10 @@ import android.webkit.WebViewClient;
 public class MainActivity extends Activity {
     private static final String HOST = "jedi-trial-api.onrender.com";
     private static final String HOME = "https://" + HOST + "/";
+    private static final int BUILD = 2;           // matches versionCode
+    private static final long STALE_MS = 60000;   // away this long: load the screens again
     private WebView view;
+    private long leftAt;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -28,7 +34,18 @@ public class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        final SharedPreferences prefs = getSharedPreferences("jedi", MODE_PRIVATE);
         view.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                // Once per new build: drop saved screens, keep the sign-in.
+                if (prefs.getInt("build", 0) != BUILD && url.startsWith(HOME)) {
+                    prefs.edit().putInt("build", BUILD).apply();
+                    v.evaluateJavascript("window.caches&&caches.keys().then(function(k){return Promise.all("
+                            + "k.map(function(n){return caches.delete(n)}))}).then(function(){location.reload()})", null);
+                }
+            }
+
             // Called from Android 7 (API 24); the platform 23 jar does not declare it.
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
                 Uri uri = request.getUrl();
@@ -52,8 +69,28 @@ public class MainActivity extends Activity {
                 }
             }
         });
+        view.setDownloadListener(new DownloadListener() {
+            @Override  // an update file: hand it to the browser to download
+            public void onDownloadStart(String url, String agent, String disposition, String type, long size) {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            }
+        });
         setContentView(view);
         view.loadUrl(HOME);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        leftAt = SystemClock.elapsedRealtime();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > STALE_MS) {
+            view.reload();
+        }
     }
 
     @Override
