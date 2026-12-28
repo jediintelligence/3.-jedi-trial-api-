@@ -405,3 +405,8 @@ body[data-screen=today] #uncal{display:none}
 .band{padding-top:10px}
 .band .micro{letter-spacing:.16em;white-space:nowrap}
 .band .live{font-size:9px}
+.backdrop{position:fixed;inset:0;z-index:24;background:rgba(0,0,0,.66);display:none}
+.backdrop.open{display:block}
+/* 5: floor, confidence and stake on one line. */
+.values{font-size:clamp(10px,3.1vw,13px);white-space:nowrap}
+.model .values{white-space:normal}

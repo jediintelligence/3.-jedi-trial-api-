@@ -311,7 +311,7 @@ function settleForm(r, who) {
     ok.onclick = () => act(ok, () => send('/confirm', {result_id: r.result_id}));
     return el('div', 'settle', ok, note('Self-confirmed by ' + r.entered_by + '. Your confirm replaces that mark.'), said);
   }
-  const outcome = choose('Outcome', ['WIN', 'LOSS', 'VOID', 'UNSETTLED']);
+  const outcome = choose('Outcome', ['Choose outcome', 'WIN', 'LOSS', 'VOID', 'UNSETTLED']);
   const reason = choose('Void reason', r.market_type === 'FUTURES' ? ['ABANDONED', 'POSTPONED', 'NOT_HELD'] : ['ABANDONED', 'POSTPONED']);
   reason.hidden = true;
   outcome.onchange = () => { reason.hidden = outcome.value !== 'VOID'; };
@@ -320,8 +320,9 @@ function settleForm(r, who) {
   url.placeholder = r.authority ? 'https://www.' + r.authority + '/\u2026' : 'No authority registered';
   url.inputMode = 'url';
   url.setAttribute('aria-label', 'Official result link (official_source_url)');
-  const go = el('button', 'secondary-button', r.outcome ? 'Replace result' : 'Record result');
+  const go = el('button', r.outcome ? 'secondary-button' : 'primary-button', r.outcome ? 'Replace result' : 'Record result');
   go.onclick = () => act(go, () => {
+    if (outcome.selectedIndex === 0) return Promise.reject(new Error('Choose the outcome first.'));
     const body = {result_id: 'R-' + r.ticket_id + '-' + Date.now(), ticket_id: r.ticket_id,
       outcome: outcome.value, official_source_url: url.value.trim()};
     if (outcome.value === 'VOID') body.void_reason = reason.value;
@@ -508,7 +509,7 @@ const screens = {
     const day = iso => iso ? new Date(iso).toLocaleDateString('en-AU', {timeZone: 'Australia/Perth', day: 'numeric', month: 'short'}) : none;
     const signed = v => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
     const clvCell = v => el('div', '', el('span', '', v === null ? dash : signed(v)), clvBar(v));
-    const paper = r => !r.price_taken || !r.stake ? dash : r.outcome === 'WIN' ? '+' + (r.stake * (r.price_taken - 1)).toFixed(2) + '%'
+    const paper = r => !r.price_taken || !r.stake || !['CONFIRMED', 'SELF-CONFIRMED'].includes(r.confirm_status) ? dash : r.outcome === 'WIN' ? '+' + (r.stake * (r.price_taken - 1)).toFixed(2) + '%'
       : r.outcome === 'LOSS' ? '-' + r.stake.toFixed(2) + '%' : dash;
     const stateWord = r => !r.outcome ? 'No result' : r.outcome + ' ' + r.confirm_status;
     const rows = d.rows.map(r => line([day(r.event_start_utc || r.entered_at_utc), raceName(r),
@@ -519,10 +520,12 @@ const screens = {
     const close = el('button', 'secondary-button', 'Close');
     const sheet = el('div', 'sheet', el('div', 'head', el('h2', '', 'Results'), close),
       ...waiting.map(r => el('section', 'inner-panel', el('strong', '', raceName(r) + ' \u2022 ' + r.selection),
-        note(stateWord(r)), settleForm(r, who))));
-    const open = el('button', 'primary-button', waiting.some(r => r.outcome) ? 'Confirm or record results' : 'Record result');
-    open.onclick = () => sheet.classList.add('open');
-    close.onclick = () => sheet.classList.remove('open');
+        note(r.outcome ? stateWord(r) : 'No result entered yet'), settleForm(r, who))));
+    const behind = el('div', 'backdrop');
+    const open = el('button', 'secondary-button', waiting.some(r => r.outcome) ? 'Confirm or record results' : 'Record result');
+    const show = on => { sheet.classList.toggle('open', on); behind.classList.toggle('open', on); };
+    open.onclick = () => show(true);
+    close.onclick = behind.onclick = () => show(false);
     const settled = d.rows.filter(r => (r.confirm_status === 'CONFIRMED' || r.confirm_status === 'SELF-CONFIRMED') && (r.outcome === 'WIN' || r.outcome === 'LOSS'));
     const rate = settled.length ? (100 * settled.filter(r => r.outcome === 'WIN').length / settled.length).toFixed(1) + '%' : dash;
     const measured = settled.filter(r => r.clv !== null);
@@ -546,7 +549,7 @@ const screens = {
       box(head('Hash chain', badge(chainWords[d.chain.status], null, d.chain.status === 'BROKEN' ? 'loss' : '')),
         note(d.chain.tickets_checked + (d.chain.tickets_checked === 1 ? ' lock, ' : ' locks, ') + d.chain.results_checked + ' results checked.'),
         d.chain.failures.length ? note(d.chain.failures.join(', ')) : null),
-      secondary('Evidence Gates', '#gates'), waiting.length ? dock(open) : null, waiting.length ? sheet : null];
+      secondary('Evidence Gates', '#gates'), waiting.length ? dock(open) : null, waiting.length ? behind : null, waiting.length ? sheet : null];
   },
   async premium() {
     const start = el('button', 'secondary-button', 'Start PREMIUM \u2014 not on sale yet');
