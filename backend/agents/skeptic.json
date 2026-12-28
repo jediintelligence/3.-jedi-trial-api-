@@ -6,8 +6,8 @@
   "guiding_method": "Start from the market and ask what the pick's supporters are missing.",
   "plugins": [
     "get_live_odds",
-    "get_gate_results",
-    "run_price_blockers"
+    "get_ledger_row",
+    "get_gate_results"
   ],
   "output_schema": {
     "probabilities": "every listed runner to a win probability, 0 to 1",

@@ -7,6 +7,7 @@
   "plugins": [
     "get_live_odds",
     "get_runner_profile",
+    "get_similar_past_runs",
     "get_weather_track"
   ],
   "output_schema": {

@@ -19,6 +19,9 @@ def propose(conn, agent, field, value, reason, status=None):
     if agent not in sheets.BASE:
         raise ValueError("no such agent")
     value = sheets.check_change(field, value)
+    if (field == "plugins" and sheets.BASE[agent]["scope"] in ("TB", "HRN", "GRY")
+            and "get_live_odds" in value):
+        raise ValueError("a racing sport agent may not see prices")
     status = status or (MANUAL if agent in UNSCORABLE or field == "weight" else "SHADOW")
     stored = json.dumps(value)
     if conn.execute("SELECT 1 FROM agent_proposal WHERE agent = ? AND field = ? AND value = ? "

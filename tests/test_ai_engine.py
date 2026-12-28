@@ -217,3 +217,12 @@ def test_coach_writes_one_note_per_wrong_pick_and_flags_repeats(monkeypatch):
     assert {n["ticket_id"] for n in notes} == {"t-ai-1", "t-ai-2"} and all(n["structural"] for n in notes)
     assert coach.weekly() == ["AFL_FORM"] and coach.weekly() == []
     assert store.run(lambda c: sheets.current(c, "AFL_FORM"))["version"] == 1  # it only proposes
+
+
+def test_a_benched_agent_is_not_read_and_a_racing_ai_cannot_be_given_prices():
+    store.run(lambda c: sheets.bench(c, "PRICE", True, "2026-12-28T00:00:00Z"))
+    assert "PRICE" not in dispatch.run_market("ai-bench", "AFL", "c1", call=False)
+    store.run(lambda c: sheets.bench(c, "PRICE", False, "2026-12-28T00:01:00Z"))
+    assert "PRICE" in dispatch.run_market("ai-bench", "AFL", "c2", call=False)
+    with pytest.raises(ValueError):
+        store.run(lambda c: upgrade.propose(c, "TB_FORM", "plugins", ["get_live_odds"], "test"))

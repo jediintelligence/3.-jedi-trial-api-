@@ -71,6 +71,20 @@ def new_version(conn, name, field, value, reason, now):
     return version
 
 
+def bench(conn, name, off, now):
+    """The owner takes an agent off the board, or puts it back. A benched agent is not read."""
+    sheet = current(conn, name)
+    sheet["benched"] = bool(off)
+    last = conn.execute("SELECT MAX(version) FROM agent_version WHERE agent = ?", (name,)).fetchone()[0]
+    sheet["version"] = (last or 1) + 1
+    reason = "Moved to the bench by the owner" if off else "Returned to the board by the owner"
+    sheet["promotion_record"] = sheet["promotion_record"] + [{"version": sheet["version"], "at": now, "reason": reason}]
+    conn.execute("UPDATE agent_version SET current = 0 WHERE agent = ?", (name,))
+    conn.execute("INSERT INTO agent_version (agent, version, sheet, reason, made_at_utc, current) "
+                 "VALUES (?,?,?,?,?,1)", (name, sheet["version"], json.dumps(sheet), reason, now))
+    return sheet["version"]
+
+
 def revert(conn, name):
     """Back one version. Version 1 is the file."""
     version = current(conn, name)["version"]

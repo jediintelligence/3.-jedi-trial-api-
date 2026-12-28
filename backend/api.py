@@ -44,6 +44,7 @@ def overview():
         for name in sorted(sheets.BASE):
             sheet = sheets.current(conn, name)
             listed.append({"name": name, "sport": sheet["scope"], "version": sheet["version"],
+                           "plugins": sheet["plugins"], "benched": bool(sheet.get("benched")),
                            **telemetry.per_agent(conn, name)})
         used = telemetry.per_provider(conn)
         rows = []
@@ -55,6 +56,7 @@ def overview():
                          "privacy": privacy.NOTICES[key]})
         return {"agents": listed, "providers": rows, "switched_off": list(providers.PAID.values()),
                 "used_today": dispatch.used_today(conn, now), "cap": dispatch.CAP,
+                "near_cap": dispatch.used_today(conn, now) >= 0.8 * dispatch.CAP,
                 "throttled": dispatch.throttled(conn, now), "owner": owner, "read_on": privacy.READ_ON,
                 "notes": coach.notes(conn, limit=30),
                 "proposals": store.rows(conn, "SELECT proposal_id, agent, field, reason, status, made_at_utc "
@@ -101,6 +103,9 @@ def change(name):
         status = store.run(lambda c: c.execute("SELECT status FROM agent_proposal WHERE proposal_id = ?",
                                                (made,)).fetchone()[0])
         return jsonify(proposal_id=made, status=status)
+    if action in ("bench", "unbench"):
+        version = store.run(lambda c: sheets.bench(c, name, action == "bench", engine.now_utc()))
+        return jsonify(version=version)
     if action == "revert":
         def back(conn):
             version = sheets.revert(conn, name)
@@ -116,7 +121,7 @@ def change(name):
         version = store.run(lambda c: upgrade.decide_by_hand(c, str(data.get("proposal_id")),
                                                              action == "promote", g.member["member_id"]))
         return jsonify(version=version)
-    raise ValueError("action must be propose, promote, bin, revert or keep")
+    raise ValueError("action must be propose, promote, bin, revert, keep, bench or unbench")
 
 
 @agents.post("/agents/data/<name>/ask")

@@ -250,7 +250,8 @@ def run_market(market_id, sport, cycle, call=True, abandoned=None):
     PRICE is rules only. Sheets that may not see prices are sent none."""
     names = [f"{sport}_STRUCTURE", f"{sport}_FORM", "WEATHER", "SCRATCHINGS"]
     active = store.run(lambda c: {n: sheets.current(c, n) for n in names + ["PRICE"]})
-    signals = {n: s for n, s in ((n, _rules(active[n], market_id)) for n in active) if s}
+    signals = {n: s for n, s in ((n, _rules(active[n], market_id)) for n in active
+                                 if not active[n].get("benched")) if s}
     called = [n for n in names if n in signals]
     runners = store.run(lambda c: live_runners(c, market_id))
     if call and runners and called:
@@ -272,6 +273,8 @@ def run_market(market_id, sport, cycle, call=True, abandoned=None):
 def run_skeptic(market_id, cycle, call=True):
     """Only for a pick that passed every gate. Returns its signal, or None."""
     sheet = store.run(lambda c: sheets.current(c, "SKEPTIC"))
+    if sheet.get("benched"):
+        return None
     signal = _rules(sheet, market_id)
     runners = store.run(lambda c: live_runners(c, market_id))
     if signal and call and runners:
