@@ -7,6 +7,7 @@ import pytest
 import db
 import engine
 import fetcher
+from backend import markets
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "betfair_delayed.json").read_text())
 NOW = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)
@@ -31,14 +32,22 @@ def client(status=200):
 def conn(tmp_path, monkeypatch):
     monkeypatch.setenv("JEDI_PHASE4_DB", str(tmp_path / "f.sqlite"))
     db.init_db()
+    monkeypatch.setattr(markets, "PRICE_WINDOW_MINUTES", 24 * 60)
+    monkeypatch.setattr(markets, "BOOK_RANGE", (0.5, 1.5))  # the recorded two-runner books are short
     c = db.connect()
     yield c
     c.close()
 
 
-def test_start_times_are_utc_and_started_or_eastern_markets_get_no_ticket(conn):
-    ok, message = fetcher.run(conn, client(), now=NOW, now_epoch=EPOCH)
+def cycle(conn, now=NOW, epoch=EPOCH):
+    """The catalogue, then the prices."""
+    ok, message = fetcher.run(conn, client(), now=now, now_epoch=epoch)
     assert ok, message
+    return fetcher.price(conn, client(), now=now)
+
+
+def test_start_times_are_utc_and_started_or_eastern_markets_get_no_ticket(conn):
+    cycle(conn)
     starts = dict(conn.execute("SELECT market_id, event_start_utc FROM market"))
     assert starts == {"1.1": "2026-12-26T10:30:00Z", "1.2": "2026-12-26T12:15:00Z",
                       "1.3": "2026-12-26T11:00:00Z", "1.4": "2026-12-26T06:00:00Z",
@@ -51,14 +60,14 @@ def test_start_times_are_utc_and_started_or_eastern_markets_get_no_ticket(conn):
 
 
 def test_locked_rows_survive_a_second_run(conn, monkeypatch):
-    fetcher.run(conn, client(), now=NOW, now_epoch=EPOCH)
+    cycle(conn)
     monkeypatch.setattr(engine, "now_utc", lambda: "2026-12-26T09:00:00Z")
     engine.lock_ticket(conn, "BF-1.1", 2.5)
     before = conn.execute("SELECT * FROM trial_ticket WHERE ticket_id='BF-1.1'").fetchone()
     conn.execute("UPDATE trial_ticket SET selection='stale' WHERE ticket_id='BF-1.3'")
     conn.commit()
-    ok, message = fetcher.run(conn, client(), now=NOW, now_epoch=EPOCH + 1801)
-    assert ok and "3 tickets" in message, message
+    message = cycle(conn, epoch=EPOCH + 1801)
+    assert "3 racing tickets" in message, message
     assert conn.execute("SELECT * FROM trial_ticket WHERE ticket_id='BF-1.1'").fetchone() == before
     assert conn.execute("SELECT selection FROM trial_ticket WHERE ticket_id='BF-1.3'").fetchone() == ("1.3 One",)
 
@@ -93,8 +102,8 @@ def test_store_keeps_venue_and_race(tmp_path, monkeypatch):
 
 
 def test_each_cycle_keeps_one_price_per_runner_for_open_races(conn):
-    fetcher.run(conn, client(), now=NOW, now_epoch=EPOCH)
-    fetcher.run(conn, client(), now=NOW.replace(minute=31), now_epoch=EPOCH + 1860)
+    cycle(conn)
+    cycle(conn, NOW.replace(minute=31), EPOCH + 1860)
     rows = conn.execute("SELECT market_id, runner, COUNT(*) FROM quote_history GROUP BY 1, 2").fetchall()
     assert rows and {count for _, _, count in rows} == {2}
     assert "1.4" not in {market for market, _, _ in rows}  # already started
@@ -105,7 +114,7 @@ def test_each_cycle_keeps_one_price_per_runner_for_open_races(conn):
 def test_cards_and_status_serve_what_was_fetched(conn, monkeypatch):
     import app as app_module
     import views
-    fetcher.run(conn, client(), now=NOW, now_epoch=EPOCH)
+    cycle(conn)
     monkeypatch.setattr(engine, "now_utc", lambda: "2026-12-26T09:00:00Z")
     monkeypatch.setitem(app_module.app.before_request_funcs, None, [])
     web = app_module.app.test_client()

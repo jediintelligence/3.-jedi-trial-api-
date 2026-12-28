@@ -54,9 +54,11 @@ def model_line(sport, failed, flags="", agents="[]"):
             f"{', price below floor (flagged)' if 'BELOW_FLOOR' in (flags or '') else ''}.{notes}")
 
 
-def gates(prices, runner, age=0):
-    """The share the market gives this runner, and whether it passes."""
-    p = (1 / prices[runner]) / sum(1 / v for v in prices.values())
+def gates(prices, runner, age=0, mids=None):
+    """The share the market gives this runner, on the back/lay mid where one is
+    held, and whether it passes. The floor is judged against the back price."""
+    mids = mids or prices
+    p = (1 / mids[runner]) / sum(1 / v for v in mids.values())
     failed = []
     if not dict(hard_gates.GATES)["mode"]({"mode_ok": not hard_gates.CALIBRATION_EXISTS}):
         failed.append("mode")
@@ -75,11 +77,11 @@ def write_all(conn, favourites, stamp):
     """Each market's favourite as a real ticket, in one batch. A locked one is left alone."""
     locked = {r[0] for r in conn.execute("SELECT ticket_id FROM trial_ticket WHERE chain_seq IS NOT NULL").fetchall()}
     tickets, quotes = [], []
-    for market_id, market_type, prices in favourites:
+    for market_id, market_type, prices, mids in favourites:
         if len(prices) < 2 or f"BF-{market_id}" in locked:
             continue
         runner = min(prices, key=lambda r: (prices[r], r))
-        found = gates(prices, runner)
+        found = gates(prices, runner, mids=mids)
         tickets.append((f"BF-{market_id}", market_id, market_type, runner, fusion.PAPER_STAKE, found["p"],
                         found["floor"], ",".join(found["failed"]), runner, ",".join(found["flags"])))
         quotes.append((f"BF-{market_id}", prices[runner], stamp))

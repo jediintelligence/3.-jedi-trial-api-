@@ -36,13 +36,40 @@ def even_line(prices):
     return {first: p, second: q}
 
 
-PRICE_TOLERANCE = 0.03
+# Prices are pulled per market once it is this close to its start, and again this often.
+PRICE_WINDOW_MINUTES, PRICE_EVERY_MINUTES = 30, 5
+# Runners matched below this are dropped. 0 is off: the delayed Betfair key reports
+# every runner's matched amount as 0, so any higher figure would drop them all.
+MIN_MATCHED = 0.0
+BOOK_RANGE = (1.00, 1.15)  # the raw back book a market must sit in, before de-vig
+PP_TOLERANCE = 0.15        # secondary check, logged only: p x price against 1/coverage
 
 
-def price_check(prices):
-    """De-vigged chance times back price, the same for every runner: one over the
-    book. It should be within PRICE_TOLERANCE of 1."""
-    return 1 / sum(1 / p for p in prices.values())
+def quote(runner):
+    """(back, lay, matched), or None for a runner with no real price: a side that
+    is missing or has no size, or too little matched."""
+    ex, sides = runner.get("ex", {}), []
+    for side in ("availableToBack", "availableToLay"):
+        best = (ex.get(side) or [{}])[0]
+        if not (best.get("price") or 0) > 1.0 or not (best.get("size") or 0) > 0:
+            return None
+        sides.append(best["price"])
+    matched = runner.get("totalMatched") or 0.0
+    return (sides[0], sides[1], matched) if matched >= MIN_MATCHED else None
+
+
+def mid(back, lay):
+    """One over the average of the two implied probabilities."""
+    return 2 / (1 / back + 1 / lay) if lay else back
+
+
+def book(backs):
+    return sum(1 / price for price in backs)
+
+
+def book_ok(backs):
+    backs = list(backs)
+    return len(backs) >= 2 and BOOK_RANGE[0] <= book(backs) <= BOOK_RANGE[1]
 
 
 def seeded(sport, name):

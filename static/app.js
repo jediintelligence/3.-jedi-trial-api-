@@ -502,8 +502,7 @@ function boardRow(r, n, commission) {
     ...legs.map(l => el('div', 'leg', el('strong', '', l.runner),
       el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, kindWords(l), when(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
     el('div', 'head', value, el('span', 'muted small num', (p * 100).toFixed(1) + '% chance')),
-    el('div', 'tabs marks', r.market_only ? badge('MARKET-ONLY', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing,
-      legs.some(l => l.price_ok === false) ? badge('PRICE CHECK FAILED', null, 'loss') : null),
+    el('div', 'tabs marks', r.market_only ? badge('MARKET-ONLY', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing),
     shop, add, ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
 }
 function slipBox(d) {

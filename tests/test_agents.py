@@ -54,7 +54,7 @@ def test_devig_needs_half_the_field_and_normalises_any_book():
 
 
 def test_fair_price_averages_the_two_probabilities():
-    runner = {"ex": {"availableToBack": [{"price": 2.0}], "availableToLay": [{"price": 10.0}]}}
+    runner = {"ex": {"availableToBack": [{"price": 2.0, "size": 5}], "availableToLay": [{"price": 10.0, "size": 5}]}}
     assert round(1 / fetcher.fused_price(runner), 3) == 0.3  # (0.5 + 0.1) / 2
 
 

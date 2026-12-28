@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from statistics import median
 
 import agent_read
 import db
@@ -151,11 +152,14 @@ def collect(client, now):
                                        "to": (now + timedelta(hours=markets_config.RACING_HOURS)).strftime(UTC_FORMAT)}},
         "marketProjection": ["EVENT", "EVENT_TYPE", "MARKET_START_TIME", "RUNNER_DESCRIPTION"],
         "sort": "FIRST_TO_START", "maxResults": 1000})
-    ids = [m["marketId"] for m in catalogue if _is_au(m)]
+    return {"catalogue": catalogue, "books": []}
+
+
+def fetch_books(client, ids):
     chunks = [ids[i:i + 40] for i in range(0, len(ids), 40)]  # Betfair's data limit for best offers
-    books = pool.fetch(lambda chunk: client.call("listMarketBook", {
+    parts = pool.fetch(lambda chunk: client.call("listMarketBook", {
         "marketIds": chunk, "priceProjection": {"priceData": ["EX_BEST_OFFERS"]}}), chunks)
-    return {"catalogue": catalogue, "books": [b for part in books for b in part]}
+    return [b for part in parts for b in part]
 
 
 def _is_wa(market):
@@ -179,20 +183,16 @@ def _sport(market):
 
 def best_back(runner):
     """The price that can be taken now, or None."""
-    back = runner.get("ex", {}).get("availableToBack")
-    price = back[0]["price"] if back else None
-    return price if price and price > 1.0 else None
+    found = markets_config.quote(runner)
+    return found[0] if found else None
 
 
 def fused_price(runner):
     """The fair price from best back and best lay: one over the average of their
     two implied probabilities. Betfair is the only source so far."""
-    ex = runner.get("ex", {})
-    back, lay = ex.get("availableToBack"), ex.get("availableToLay")
-    if not back or not lay or not back[0]["price"] or not lay[0]["price"]:
-        return None
-    price = 2 / (1 / back[0]["price"] + 1 / lay[0]["price"])
-    return price if price > 1.0 else None
+    found = markets_config.quote(runner)
+    price = markets_config.mid(found[0], found[1]) if found else None
+    return price if price and price > 1.0 else None
 
 
 def choose(market_id, sport, runners, reader, now, vetoes=None):
@@ -252,16 +252,13 @@ def forecasts(catalogue):
     return out
 
 
-def _soon(market, now):
-    return _utc(market["marketStartTime"]) <= now + timedelta(hours=markets_config.TICKET_HOURS)
-
-
 def fetch_sports(conn, client, now):
-    """Prices for the other sports. Never costs the racing."""
+    """The other sports' catalogue, and prices for futures, which have no start time
+    to come inside 30 minutes of. Never costs the racing."""
     try:
         catalogue, books = sports.collect(client, now)
-        counts = sports.store(conn, catalogue, books, best_back, now)
-        print(f"[sports] open markets stored: {counts or 'none'}", flush=True)
+        counts = sports.store(conn, catalogue, books, now)
+        print(f"[sports] markets listed: {counts or 'none'}", flush=True)
     except Exception as exc:
         print(f"[sports] FAILED ({type(exc).__name__})", flush=True)
 
@@ -279,7 +276,7 @@ def price_ticket(runners):
     if len(prices) < 2 or len(prices) < len(runners):
         return None
     runner = min(prices, key=lambda r: (prices[r], r))
-    found = market_only.gates(prices, runner)
+    found = market_only.gates(prices, runner, mids={r[1]: r[2] for r in runners if r[2]})
     return {"selection": runner, "fused_price": prices[runner], "source": "FAVOURITE",
             "confidence": found["p"], "floor_price": found["floor"], "stake": fusion.PAPER_STAKE,
             "failed": found["failed"], "flags": found["flags"], "checked": runner, "stub": 0,
@@ -311,6 +308,8 @@ def parse(payload, now, reader=None, cards=None, agents=None):
                    for r in book["runners"]
                    if r.get("status") == "ACTIVE" and r["selectionId"] in names]
         sport = markets[-1]["sport"]
+        if not markets_config.book_ok(r[3] for r in runners if r[3]):
+            continue
         if sport in markets_config.NEEDS_FORM and not has_form(sport, market_id, cards or {}):
             ticket = price_ticket(runners)
             if ticket:
@@ -432,18 +431,17 @@ def store_history(conn, payload, markets, now):
                 or book.get("inplay")):
             continue
         names = {r["selectionId"]: r["runnerName"] for r in catalogue[market_id].get("runners", [])}
-        rows += [(market_id, names[r["selectionId"]], best_back(r), stamp) for r in book["runners"]
-                 if r.get("status") == "ACTIVE" and r["selectionId"] in names and best_back(r)]
+        for r in book["runners"]:
+            found = markets_config.quote(r)
+            if found and r.get("status") == "ACTIVE" and r["selectionId"] in names:
+                rows.append((market_id, names[r["selectionId"]], found[0], stamp, found[1], found[2]))
     with conn:
-        conn.executemany("INSERT OR IGNORE INTO quote_history VALUES (?, ?, ?, ?)", rows)
+        conn.executemany(sports.HISTORY_SQL, rows)
     return len(rows)
 
 
 def report_boards(conn, now):
     try:
-        for sport, (count, failed, worst, where) in sorted(boards.price_report(conn, now).items()):
-            print(f"[price-check] {sport}: {failed} of {count} markets outside 3%; worst chance x price "
-                  f"{worst:.3f} ({where})", flush=True)
         for horizon in boards.HORIZONS:
             best = boards.build(conn, horizon, now, 0.05)["best"]
             mix = Counter(s for row in best for s in row["sports"])
@@ -493,13 +491,6 @@ def run(conn, client, now=None, now_epoch=None):
     def fetch():
         try:
             got["payload"] = collect(client, now)
-            got["cards"] = {}
-            try:  # a missing racecard never costs the markets or the prices
-                got["cards"] = racecard.fetch(client, [m["marketId"] for m in got["payload"]["catalogue"]
-                                                       if _is_au(m) and _soon(m, now)])
-            except Exception as exc:
-                print(f"[racecard] RACECARD_FETCH_FAILED ({exc if isinstance(exc, FetchError) else type(exc).__name__})",
-                      flush=True)
         except FetchError as exc:
             # engine.py treats other 4xx codes as success, so raise for those.
             if exc.status is not None and (exc.status in (0, 402) or exc.status >= 500):
@@ -514,16 +505,8 @@ def run(conn, client, now=None, now_epoch=None):
     if state != "OK":
         return False, state
     try:
-        reader = reader_for(got["payload"], got["cards"], forecasts(got["payload"]["catalogue"]))
-        agents = prepare_agents(conn, got["payload"], got["cards"], now)
-        markets, tickets = parse(got["payload"], now, agents.reader(reader) if agents else reader,
-                                 got["cards"], agents=agents)
-        report_agents(got["payload"], reader, markets)
-        report_separation(tickets)
-        for t in tickets:
-            if t.get("case"):
-                print(f"[skeptic] {t['market_id']} {t['checked']}: {t['case']}", flush=True)
-        written = store(conn, markets, tickets, now)
+        markets, _ = parse(got["payload"], now, agent_read.reader_for({}))
+        store_markets(conn, markets)
         store_states(conn, got["payload"])
         fetch_sports(conn, client, now)
         for m in got["payload"]["catalogue"]:
@@ -532,26 +515,116 @@ def run(conn, client, now=None, now_epoch=None):
                 print(f"[quotes] market venue={event.get('venue')} | name={m.get('marketName')} | "
                       f"start_utc={m['marketStartTime']} | tz={event.get('timezone')}", flush=True)
         named = sum(1 for m in markets if m["venue"] and m["race_no"])
-        fired = sum(1 for t in tickets if t["source"] == "FUSION")
-        stopped = {}
-        for t in tickets:
-            for gate_name in t["failed"]:
-                stopped[gate_name] = stopped.get(gate_name, 0) + 1
-        only_mode = sum(1 for t in tickets if t["failed"] == ["mode"])
-        print(f"[quotes] {'STUB' if hard_gates.stub_allowed() else 'UNCALIBRATED'} reads: "
-              f"{fired} FUSION, {len(tickets) - fired} FAVOURITE; stopped by {stopped}; "
-              f"stopped by mode alone {only_mode}", flush=True)
         print(f"[quotes] venue and race stored for {named} of {len(markets)} markets", flush=True)
-        report_boards(conn, now)
-        print(f"[quotes] FETCH TOOK {time.monotonic() - began:.0f} s", flush=True)
+        print(f"[quotes] CATALOGUE TOOK {time.monotonic() - began:.0f} s", flush=True)
     except Exception as exc:
         return False, f"STORE_FAILED:{type(exc).__name__}"
-    return True, f"{len(markets)} AU racing markets, {written} tickets written"
+    return True, f"{len(markets)} AU racing markets listed"
+
+
+RACING = ("TB", "GRY", "HRN")
+
+
+def price(conn, client, now=None):
+    """Prices for every market inside PRICE_WINDOW_MINUTES of its start, and the
+    picks made from them. No call is made when nothing is that close."""
+    began = time.monotonic()
+    now = now or datetime.now(timezone.utc)
+    ahead = now + timedelta(minutes=markets_config.PRICE_WINDOW_MINUTES)
+    due = dict(conn.execute(
+        "SELECT market_id, sport FROM market WHERE market_type <> 'FUTURES' AND event_start_utc > ? "
+        "AND event_start_utc <= ?", (now.strftime(UTC_FORMAT), ahead.strftime(UTC_FORMAT))).fetchall())
+    conn.commit()
+    if not due:
+        return "nothing inside the window"
+    checks, written = [], 0
+    racing = [i for i, sport in due.items() if sport in RACING]
+    if racing:
+        written = _price_racing(conn, client, now, racing, checks)
+    others = {i: sport for i, sport in due.items() if sport not in RACING}
+    if others:
+        try:
+            catalogue, books = sports.due(client, others)
+            sports.store(conn, catalogue, books, now, checks)
+        except Exception as exc:
+            print(f"[sports] FAILED ({type(exc).__name__})", flush=True)
+    report_checks(checks)
+    report_boards(conn, now)
+    print(f"[quotes] PRICES TOOK {time.monotonic() - began:.0f} s for {len(due)} markets", flush=True)
+    return f"{len(due)} priced, {written} racing tickets written"
+
+
+def check(market_id, sport, quotes, active):
+    """One market's row for the report: its raw back book, whether it passes, and
+    whether p x back sits within tolerance of 1/coverage for every quoted runner."""
+    backs = [q[0] for q in quotes]
+    if not backs:
+        return {"market_id": market_id, "sport": sport, "book": 0.0, "ok": False, "second": False}
+    mids = [1 / markets_config.mid(q[0], q[1]) for q in quotes]
+    target = active / len(backs)
+    second = all(abs(p / sum(mids) * back / target - 1) <= markets_config.PP_TOLERANCE
+                 for p, back in zip(mids, backs))
+    return {"market_id": market_id, "sport": sport, "book": markets_config.book(backs),
+            "ok": markets_config.book_ok(backs), "second": second}
+
+
+def report_checks(checks):
+    by_sport = {}
+    for row in checks:
+        by_sport.setdefault(row["sport"], []).append(row)
+        if not row["ok"]:
+            print(f"[price-check] {row['market_id']} dropped: back book {row['book']:.3f}", flush=True)
+    for sport, rows in sorted(by_sport.items()):
+        print(f"[price-check] {sport}: {sum(r['ok'] for r in rows)} of {len(rows)} passed, median book "
+              f"{median(r['book'] for r in rows):.3f}; p x price secondary: {sum(r['second'] for r in rows)} "
+              f"within {markets_config.PP_TOLERANCE:.0%}", flush=True)
+
+
+def _price_racing(conn, client, now, ids, checks):
+    catalogue = client.call("listMarketCatalogue", {
+        "filter": {"marketIds": ids}, "maxResults": len(ids),
+        "marketProjection": ["EVENT", "EVENT_TYPE", "MARKET_START_TIME", "RUNNER_DESCRIPTION"]})
+    payload = {"catalogue": [m for m in catalogue if m["marketId"] in ids], "books": fetch_books(client, ids)}
+    cards = {}
+    try:  # a missing racecard never costs the prices
+        cards = racecard.fetch(client, ids)
+    except Exception as exc:
+        print(f"[racecard] RACECARD_FETCH_FAILED ({exc if isinstance(exc, FetchError) else type(exc).__name__})",
+              flush=True)
+    reader = reader_for(payload, cards, forecasts(payload["catalogue"]))
+    agents = prepare_agents(conn, payload, cards, now)
+    markets, tickets = parse(payload, now, agents.reader(reader) if agents else reader, cards, agents=agents)
+    report_agents(payload, reader, markets)
+    report_separation(tickets)
+    for t in tickets:
+        if t.get("case"):
+            print(f"[skeptic] {t['market_id']} {t['checked']}: {t['case']}", flush=True)
+    written = store(conn, markets, tickets, now)
+    store_states(conn, payload)
+    sport_of = {m["market_id"]: m["sport"] for m in markets}
+    for b in payload["books"]:
+        if b["marketId"] not in sport_of or b.get("status") != "OPEN" or b.get("inplay"):
+            continue
+        live = [r for r in b["runners"] if r.get("status") == "ACTIVE"]
+        quotes = [q for q in map(markets_config.quote, live) if q]
+        checks.append(check(b["marketId"], sport_of[b["marketId"]], quotes, len(live)))
+    failed = [(c["market_id"],) for c in checks if not c["ok"]]
+    with conn:  # an earlier pick must not be locked on a market that now fails
+        conn.executemany("UPDATE trial_ticket SET gates_failed = 'book' WHERE market_id = ? AND chain_seq IS NULL",
+                         failed)
+    fired = sum(1 for t in tickets if t["source"] == "FUSION")
+    stopped = Counter(gate_name for t in tickets for gate_name in t["failed"])
+    only_mode = sum(1 for t in tickets if t["failed"] == ["mode"])
+    print(f"[quotes] {'STUB' if hard_gates.stub_allowed() else 'UNCALIBRATED'} reads: "
+          f"{fired} FUSION, {len(tickets) - fired} FAVOURITE; stopped by {dict(stopped)}; "
+          f"stopped by mode alone {only_mode}", flush=True)
+    return written
 
 
 def record(path, client, now=None):
     """Save real market responses (never the login reply or any header) as a fixture."""
     payload = collect(client, now or datetime.now(timezone.utc))
+    payload["books"] = fetch_books(client, [m["marketId"] for m in payload["catalogue"] if _is_au(m)])
     wa = {m["marketId"] for m in payload["catalogue"] if _is_wa(m)}
     payload["catalogue"] = [m for m in payload["catalogue"] if m["marketId"] in wa]
     with open(path, "w") as out:

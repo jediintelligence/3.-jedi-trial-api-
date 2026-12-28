@@ -8,7 +8,7 @@ import db
 import engine
 import fetcher
 import locker
-from backend import dispatch, providers, rules, store
+from backend import dispatch, markets, providers, rules, store
 from backend.plugins import registry
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
@@ -39,6 +39,7 @@ def own_database(monkeypatch, tmp_path):
         for name in providers.FREE[p]["env"]:
             monkeypatch.setenv(name, "x" * 20)
     db.init_db()
+    monkeypatch.setattr(markets, "BOOK_RANGE", (0.5, 1.5))  # this made-up book is short of 100%
     dispatch.reset()
     registry.reset()
     now = engine.now_utc()
@@ -64,6 +65,8 @@ def fetch(epoch=None):
     try:
         ok, message = fetcher.run(conn, fetcher.Betfair("k", "u", "p", http=http), now=NOW,
                                   now_epoch=epoch or NOW.timestamp())
+        assert ok, message
+        fetcher.price(conn, fetcher.Betfair("k", "u", "p", http=http), now=NOW)
     finally:
         conn.close()
     assert ok, message
@@ -117,8 +120,7 @@ def test_a_runner_gone_since_the_last_fetch_is_a_scratching(monkeypatch):
     monkeypatch.delitem(RUNNERS, 14)
     registry.reset()
     conn = db.connect()
-    fetcher.run(conn, fetcher.Betfair("k", "u", "p", http=http), now=NOW + timedelta(minutes=1),
-                now_epoch=NOW.timestamp() + 1801)
+    fetcher.price(conn, fetcher.Betfair("k", "u", "p", http=http), now=NOW + timedelta(minutes=1))
     conn.close()
     row = store.run(lambda c: store.rows(c, "SELECT * FROM scratching"))[0]
     assert (row["runner"], row["count_before"], row["count_after"]) == ("Fourth Gate", 4, 3)

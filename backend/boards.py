@@ -30,7 +30,7 @@ def net(price, commission):
 
 def latest_prices(conn, start, end):
     """{market_id: (market row, {runner: price}, fetched at)} for events in the window."""
-    found = store.rows(conn, "SELECT q.market_id, q.runner, q.price, q.fetched_at_utc, m.sport, m.market_type, "
+    found = store.rows(conn, "SELECT q.market_id, q.runner, q.price, q.lay, q.fetched_at_utc, m.sport, m.market_type, "
                              "m.venue, m.race_no, m.market_name, m.event_start_utc FROM quote_history q "
                              "JOIN market m ON m.market_id = q.market_id WHERE m.event_start_utc > ? "
                              "AND m.event_start_utc <= ? AND m.market_type <> 'FUTURES'", (start, end))
@@ -41,6 +41,7 @@ def latest_prices(conn, start, end):
             held = out[row["market_id"]] = (row, {}, row["fetched_at_utc"])
         if row["fetched_at_utc"] == held[2]:
             held[1][row["runner"]] = row["price"]
+            held[0].setdefault("mids", {})[row["runner"]] = markets.mid(row["price"], row["lay"])
     for row, prices, _ in out.values():  # ladders stored before lines were paired
         if row["market_type"] == "LINE":
             even = markets.even_line(prices)
@@ -61,36 +62,22 @@ def entries(conn, horizon, now, commission):
         "t.market_id WHERE m.event_start_utc > ? AND m.event_start_utc <= ?", (start, end)).fetchall()}
     out = []
     for market_id, (row, prices, at) in latest_prices(conn, start, end).items():
-        if len(prices) < 2:
+        if not markets.book_ok(prices.values()):
             continue
+        mids = {r: row["mids"][r] for r in prices}
         pick = picks.get(market_id)
         if pick and pick[0] in prices and pick[1]:
             runner, p, market_only = pick[0], pick[1], False
         else:
             runner = min(prices, key=lambda r: (prices[r], r))
-            p, market_only = (1 / prices[runner]) / sum(1 / v for v in prices.values()), True
+            p, market_only = (1 / mids[runner]) / sum(1 / v for v in mids.values()), True
         price = prices[runner]
         where = f"{row['venue'] or ''}{' R' + str(row['race_no']) if row['race_no'] else ''}".strip()
         out.append({"market_id": market_id, "ticket_id": tickets.get((market_id, runner)), "sport": row["sport"], "sports": [row["sport"]],
                     "event": where, "market": row["market_name"], "market_type": row["market_type"],
                     "two_way": len(prices) == 2, "start_utc": row["event_start_utc"], "priced_utc": at,
                     "runner": runner, "p": p, "price": price, "ev": p * net(price, commission) - 1,
-                    "market_only": market_only,
-                    "price_ok": abs(markets.price_check(prices) - 1) <= markets.PRICE_TOLERANCE})
-    return out
-
-
-def price_report(conn, now):
-    """{sport: (markets, failed, worst chance x price, where)} for the next week."""
-    out = {}
-    for row, prices, _ in latest_prices(conn, *(now.strftime(FORMAT), window("week", now)[1])).values():
-        if len(prices) < 2:
-            continue
-        value = markets.price_check(prices)
-        count, failed, worst, where = out.get(row["sport"], (0, 0, 1.0, ""))
-        if abs(value - 1) > abs(worst - 1):
-            worst, where = value, f"{row['venue']}{' R' + str(row['race_no']) if row['race_no'] else ''} {row['market_type']}"
-        out[row["sport"]] = (count + 1, failed + (abs(value - 1) > markets.PRICE_TOLERANCE), worst, where)
+                    "market_only": market_only})
     return out
 
 

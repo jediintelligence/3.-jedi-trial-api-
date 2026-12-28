@@ -25,7 +25,13 @@ def own_database(monkeypatch, tmp_path):
     monkeypatch.setenv("JEDI_PHASE4_DB", str(tmp_path / "p.sqlite"))
     db.init_db()
     sports.reset()
+    monkeypatch.setattr(markets, "PRICE_WINDOW_MINUTES", 10**6)  # price everything listed
     monkeypatch.setattr(markets, "FUTURES_ONLY", ())  # most tests here use AFL and NRL matches
+
+
+def sides(p):
+    offer = [{"price": p, "size": 10}]
+    return {"availableToBack": offer, "availableToLay": offer}
 
 
 def market(market_id, event, competition, prices, code="MATCH_ODDS", hours=3, betting="ODDS"):
@@ -34,7 +40,7 @@ def market(market_id, event, competition, prices, code="MATCH_ODDS", hours=3, be
               "description": {"marketType": code, "bettingType": betting},
               "runners": [{"selectionId": i, "runnerName": n} for i, n in enumerate(prices, 1)]}
     book = {"marketId": market_id, "status": "OPEN", "inplay": False, "runners": [
-        {"selectionId": i, "status": "ACTIVE", "ex": {"availableToBack": [{"price": p}]}}
+        {"selectionId": i, "status": "ACTIVE", "ex": sides(p)}
         for i, p in enumerate(prices.values(), 1)]}
     return listed, book
 
@@ -63,6 +69,8 @@ class Client:
             return [{"eventType": {"id": i, "name": n}} for n, i in TYPES.items()]
         if method == "listMarketCatalogue":
             wanted = payload["filter"]
+            if "marketIds" in wanted:
+                return [m for rows in LISTED.values() for m, _ in rows if m["marketId"] in wanted["marketIds"]]
             if "marketStartTime" not in wanted:
                 return [OUTRIGHT[0]] if "a" in wanted["eventTypeIds"] else []
             return [m for i in wanted["eventTypeIds"] for m, _ in LISTED.get(i, [])]
@@ -78,6 +86,7 @@ def load(tick=True):
             conn.execute("INSERT OR IGNORE INTO competition VALUES (?,?,1,?)", (sport, name, iso(0)))
         conn.commit()
     fetcher.fetch_sports(conn, Client(), NOW)
+    fetcher.price(conn, Client(), NOW)
     conn.close()
 
 
@@ -157,7 +166,7 @@ def test_futures_book_locks_at_the_price_and_stays_off_the_boards():
     body = {"market_id": "2.9", "runner": "Lions", "stake": 2.5}
     assert client.post("/futures/add", json={**body, "stake": 12}, headers=head).status_code == 400
     assert client.post("/futures/add", json=body, headers=head).get_json()["price_taken"] == 4.0
-    store.run(lambda c: c.execute("INSERT INTO quote_history VALUES ('2.9','Lions',3.2,?)", (iso(1),)))
+    store.run(lambda c: c.execute("INSERT INTO quote_history (market_id, runner, price, fetched_at_utc) VALUES ('2.9','Lions',3.2,?)", (iso(1),)))
     held = client.get("/futures", headers=head).get_json()["book"][0]
     assert held["stake"] == 2.5 and held["clv"] == 25.0
     assert client.get("/cards", headers=head).get_json()["cards"] == []
@@ -233,8 +242,8 @@ class Tapped(Client):
             return [LISTED["a"][0][0]]
         if method == "listMarketBook":
             book = dict(LISTED["a"][0][1])
-            book["runners"] = [{"selectionId": i, "status": "ACTIVE", "ex": {"availableToBack": [{"price": p}]}}
-                               for i, p in ((1, self.price), (2, 3.0))]
+            book["runners"] = [{"selectionId": i, "status": "ACTIVE", "ex": sides(p)}
+                               for i, p in ((1, self.price), (2, round(1 / (1.03 - 1 / self.price), 2)))]
             return [book]
         return super().call(method, payload)
 
@@ -260,7 +269,7 @@ def test_three_failures_report_no_price_and_lock_nothing():
     with pytest.raises(ondemand.NoPrice, match="No price"):
         ondemand.lock(conn, "BF-2.1", api=api)
     with pytest.raises(ValueError, match="fails"):
-        ondemand.lock(conn, "BF-2.1", api=Tapped(price=2.9))  # moved: no longer passes
+        ondemand.lock(conn, "BF-2.1", api=Tapped(price=1.95))  # moved: no longer passes
     with pytest.raises(ValueError, match="did not pass"):
         ondemand.lock(conn, "BF-3.1", api=Tapped())
     conn.close()
@@ -418,7 +427,7 @@ def test_futures_exposure_is_capped():
     def add(n, stake):
         store.run(lambda c: (c.execute("INSERT INTO market (market_id, sport, market_type, scheduled_conclusion_utc) "
                                        "VALUES (?, 'AFL', 'FUTURES', ?)", (f"f{n}", iso(2000))),
-                             c.execute("INSERT INTO quote_history VALUES (?, 'Lions', 4.0, ?)", (f"f{n}", iso(0)))))
+                             c.execute("INSERT INTO quote_history (market_id, runner, price, fetched_at_utc) VALUES (?, 'Lions', 4.0, ?)", (f"f{n}", iso(0)))))
         return client.post("/futures/add", json={"market_id": f"f{n}", "runner": "Lions", "stake": stake}, headers=head)
     assert [add(n, 3).status_code for n in range(4)] == [200, 200, 200, 400]  # 9% held, 12% would pass the cap
     assert add(9, 1.5).status_code == 400 and add(5, 2).status_code == 400
@@ -431,7 +440,7 @@ def test_board_three_cannot_be_all_greyhounds():
             c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc, venue) VALUES (?,'GRY','MATCH',?,'x')",
                       (f"g{n}", iso(1)))
             for runner, price in (("a", 1.5), ("b", 3.0)):
-                c.execute("INSERT INTO quote_history VALUES (?,?,?,?)", (f"g{n}", runner, price, iso(0)))
+                c.execute("INSERT INTO quote_history (market_id, runner, price, fetched_at_utc) VALUES (?,?,?,?)", (f"g{n}", runner, price, iso(0)))
     store.run(add)
     built = store.run(lambda c: boards.build(c, "today", NOW, 0.05))
     assert sum("GRY" in r["sports"] for r in built["singles"]) == boards.PER_SPORT == 3  # board one unchanged
@@ -487,7 +496,7 @@ def test_board_three_sees_a_model_pick_that_board_one_left_off():
             c.execute("INSERT INTO market (market_id, sport, market_type, event_start_utc, venue) VALUES (?,'TB','MATCH',?,'x')",
                       (f"t{n}", iso(1)))
             for runner, price in (("a", 1.2), ("b", 6.0)):
-                c.execute("INSERT INTO quote_history VALUES (?,?,?,?)", (f"t{n}", runner, price, iso(0)))
+                c.execute("INSERT INTO quote_history (market_id, runner, price, fetched_at_utc) VALUES (?,?,?,?)", (f"t{n}", runner, price, iso(0)))
         c.execute("INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake, "
                   "selection_source, confidence, gates_failed) VALUES ('mm','t3','MATCH','betfair_au','b',1,'FUSION',0.3,'')")
     store.run(add)
@@ -541,6 +550,22 @@ def test_no_leg_sits_in_more_than_three_multis():
     assert len(boards._rotated(rows)) == boards.LEG_REPEAT == 3
 
 
-def test_price_check_is_chance_times_price():
-    assert markets.price_check({"a": 2.0, "b": 2.0}) == 1.0
-    assert abs(markets.price_check({"a": 1.02, "b": 1.02}) - 0.51) < 0.001
+def test_a_market_outside_the_book_range_gets_no_pick():
+    assert markets.book_ok([2.0, 1.9]) and not markets.book_ok([1.4, 1.4]) and not markets.book_ok([4.0, 4.0])
+
+
+def test_no_size_or_too_little_matched_is_not_a_price(monkeypatch):
+    runner = {"totalMatched": 0.0, "ex": sides(3.0)}
+    assert markets.quote(runner) == (3.0, 3.0, 0.0)
+    assert markets.quote({"ex": {**sides(3.0), "availableToLay": [{"price": 3.0}]}}) is None
+    monkeypatch.setattr(markets, "MIN_MATCHED", 1.0)
+    assert markets.quote(runner) is None
+
+
+def test_no_price_is_asked_for_when_nothing_is_close(monkeypatch):
+    monkeypatch.setattr(markets, "PRICE_WINDOW_MINUTES", 30)
+    conn = db.connect()
+    fetcher.fetch_sports(conn, Client(), NOW)
+    assert fetcher.price(conn, None, NOW) == "nothing inside the window"
+    assert conn.execute("SELECT COUNT(*) FROM trial_ticket").fetchone() == (0,)
+    conn.close()

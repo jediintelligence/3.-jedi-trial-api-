@@ -34,7 +34,7 @@ def market(market_id="ai-1", sport="AFL"):
         conn.execute("INSERT OR IGNORE INTO field_snapshot VALUES (?,?,2,?)",
                      (market_id, "2026-01-01T00:00:00Z", json.dumps({"1": "Home", "2": "Away"})))
         for runner, price in (("Home", 1.8), ("Away", 2.1)):
-            conn.execute("INSERT OR IGNORE INTO quote_history VALUES (?,?,?,?)", (market_id, runner, price, LATER))
+            conn.execute("INSERT OR IGNORE INTO quote_history (market_id, runner, price, fetched_at_utc) VALUES (?,?,?,?)", (market_id, runner, price, LATER))
     store.run(add)
 
 

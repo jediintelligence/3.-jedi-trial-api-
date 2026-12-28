@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import engine
 import locker
 
-from backend import ondemand, store
+from backend import ondemand, sports, store
 
 A_DAY, WINDOW_SECONDS = 3, 150
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -40,15 +40,15 @@ def run(conn, api=None, now=None):
         if hard or credits <= 100 or (last_reset == engine.today_utc() and used >= budget):
             break
         try:
-            prices = ondemand._prices(api or ondemand.client(), ticket["market_id"], ticket["selection"])
+            prices, sides = ondemand._prices(api or ondemand.client(), ticket["market_id"], ticket["selection"])
         except Exception as exc:
             print(f"[clv] {ticket['ticket_id']} no price ({type(exc).__name__})", flush=True)
             continue
         stamp = now.strftime(FORMAT)
         with conn:
             ondemand._count(conn, now, "clv")
-            conn.executemany("INSERT OR IGNORE INTO quote_history VALUES (?, ?, ?, ?)",
-                             [(ticket["market_id"], r, p, stamp) for r, p in prices.items()])
+            conn.executemany(sports.HISTORY_SQL, [(ticket["market_id"], r, q[0], stamp, q[1], q[2])
+                                                  for r, q in sides.items()])
             conn.execute("INSERT OR IGNORE INTO clv_sample (ticket_id, at_utc) VALUES (?,?)",
                          (ticket["ticket_id"], stamp))
         sampled.append(ticket["ticket_id"])

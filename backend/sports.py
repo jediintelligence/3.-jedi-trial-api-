@@ -3,6 +3,7 @@ from datetime import timedelta
 
 from backend import market_only, markets, pool, store as db_store
 
+
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _types = {}  # Betfair event type id -> sport, read once per process
 
@@ -80,8 +81,11 @@ def collect(client, now):
         db_store.run(keep)
         if unticked:
             print(f"[sports] {sport}: unmatched: {sorted(map(str, unticked))}", flush=True)
-    ids = list(found)
+    futures = [m for m, held in found.items() if held["futures"]]
+    return list(found.values()), _books(client, futures)
 
+
+def _books(client, ids):
     def book(chunk):
         try:
             return client.call("listMarketBook", {
@@ -90,8 +94,19 @@ def collect(client, now):
             print(f"[sports] BOOK_FAILED ({type(exc).__name__})", flush=True)
             return []
 
-    books = [b for part in pool.fetch(book, [ids[i:i + 40] for i in range(0, len(ids), 40)]) for b in part]
-    return list(found.values()), books
+    return [b for part in pool.fetch(book, [ids[i:i + 40] for i in range(0, len(ids), 40)]) for b in part]
+
+
+def due(client, wanted):
+    """(catalogue, books) for {market_id: sport} already listed and now close to the start."""
+    ids = list(wanted)
+    found = client.call("listMarketCatalogue", {
+        "filter": {"marketIds": ids}, "maxResults": len(ids),
+        "marketProjection": ["EVENT", "COMPETITION", "MARKET_START_TIME", "MARKET_DESCRIPTION",
+                             "RUNNER_DESCRIPTION"]})
+    catalogue = [{**m, "sport": wanted[m["marketId"]], "futures": False}
+                 for m in found if m["marketId"] in wanted]
+    return catalogue, _books(client, ids)
 
 
 def _row(market, now):
@@ -111,31 +126,53 @@ def label(name, handicap):
     return f"{name} {handicap:+g}" if handicap else name
 
 
-def store(conn, catalogue, books, price_of, now):
-    """Market rows and each runner's price that could be taken. Returns {sport: markets}."""
+HISTORY_SQL = ("INSERT OR IGNORE INTO quote_history (market_id, runner, price, fetched_at_utc, lay, matched) "
+               "VALUES (?, ?, ?, ?, ?, ?)")
+
+
+def store(conn, catalogue, books, now, checks=None):
+    """Market rows, and each quoted runner's prices where a book came with them.
+    Only a market whose back book passes gets a pick. Returns {sport: markets}."""
     by_id = {b["marketId"]: b for b in books}
-    stamp, counts, rows, listed, favourites = now.strftime(FORMAT), {}, [], [], []
+    stamp, counts, rows, listed, favourites, dropped = now.strftime(FORMAT), {}, [], [], [], []
     for market in catalogue:
         book = by_id.get(market["marketId"])
         row = _row(market, now)
         if row["market_type"] == "LINE" and row["sport"] in markets.NO_LINES:
             continue
-        if not book or book.get("status") != "OPEN" or book.get("inplay"):
-            continue
         if row["event_start_utc"] is not None and row["event_start_utc"] <= stamp:
             continue
+        if not book:
+            if row["market_type"] != "FUTURES":  # listed now, priced near the start
+                listed.append(row)
+                counts[row["sport"]] = counts.get(row["sport"], 0) + 1
+            continue
+        if book.get("status") != "OPEN" or book.get("inplay"):
+            continue
         names = {r["selectionId"]: r["runnerName"] for r in market.get("runners", [])}
-        prices = [(label(names[r["selectionId"]], r.get("handicap")), price_of(r)) for r in book["runners"]
-                  if r.get("status") == "ACTIVE" and r["selectionId"] in names and price_of(r)]
+        live = [r for r in book["runners"] if r.get("status") == "ACTIVE" and r["selectionId"] in names]
+        quotes = {label(names[r["selectionId"]], r.get("handicap")): markets.quote(r) for r in live}
+        quotes = {name: q for name, q in quotes.items() if q}
+        active = len(live)
         if row["market_type"] == "LINE":
-            prices = list(markets.even_line(dict(prices)).items())
-        if not prices:
+            even = markets.even_line({name: q[0] for name, q in quotes.items()})
+            quotes, active = {name: quotes[name] for name in even}, len(even)
+        backs = {name: q[0] for name, q in quotes.items()}
+        if checks is not None and active:
+            import fetcher
+            checks.append(fetcher.check(market["marketId"], row["sport"], list(quotes.values()), active))
+        ok = markets.book_ok(backs.values())
+        if not ok:
+            dropped.append((market["marketId"],))
+        if not quotes:
             continue
         listed.append(row)
-        rows += [(market["marketId"], name, price, stamp) for name, price in prices]
-        if row["market_type"] != "FUTURES":
-            favourites.append((market["marketId"], row["market_type"], dict(prices)))
+        rows += [(market["marketId"], name, q[0], stamp, q[1], q[2]) for name, q in quotes.items()]
+        if row["market_type"] == "FUTURES" or checks is not None:
             counts[row["sport"]] = counts.get(row["sport"], 0) + 1
+        if ok and row["market_type"] != "FUTURES":
+            favourites.append((market["marketId"], row["market_type"], backs,
+                               {name: markets.mid(q[0], q[1]) for name, q in quotes.items()}))
     with conn:
         conn.executemany(
             "INSERT INTO market (market_id, sport, market_type, event_start_utc, scheduled_conclusion_utc, "
@@ -144,5 +181,7 @@ def store(conn, catalogue, books, price_of, now):
             "event_start_utc = excluded.event_start_utc, venue = excluded.venue, "
             "market_name = excluded.market_name", listed)
         market_only.write_all(conn, favourites, stamp)
-        conn.executemany("INSERT OR IGNORE INTO quote_history VALUES (?, ?, ?, ?)", rows)
+        conn.executemany("UPDATE trial_ticket SET gates_failed = 'book' WHERE market_id = ? AND chain_seq IS NULL",
+                         dropped)
+        conn.executemany(HISTORY_SQL, rows)
     return counts

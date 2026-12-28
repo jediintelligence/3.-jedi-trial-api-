@@ -156,6 +156,9 @@ def init_db():
             conn.execute("CREATE TABLE IF NOT EXISTS quote_history (market_id TEXT NOT NULL, "
                          "runner TEXT NOT NULL, price REAL NOT NULL, fetched_at_utc TEXT NOT NULL, "
                          "PRIMARY KEY (market_id, runner, fetched_at_utc))")
+            for name in ("lay", "matched"):
+                if name not in [r[1] for r in conn.execute("PRAGMA table_info(quote_history)")]:
+                    conn.execute(f"ALTER TABLE quote_history ADD COLUMN {name} REAL")
             conn.execute("CREATE TABLE IF NOT EXISTS members (member_id TEXT PRIMARY KEY, "
                          "token_hash TEXT NOT NULL UNIQUE, issued_at_utc TEXT NOT NULL, "
                          "expires_at_utc TEXT NOT NULL, can_settle INTEGER NOT NULL DEFAULT 0)")

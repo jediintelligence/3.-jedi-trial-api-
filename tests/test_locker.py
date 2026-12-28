@@ -51,7 +51,7 @@ def test_closing_price_is_the_last_quote_between_lock_and_jump(conn):
     assert locker.close_due(conn, after) == []  # no later quote: nothing is invented
     for minutes, price in ((10, 3.2), (20, 3.1), (40, 9.9)):
         stamp = (datetime.now(timezone.utc) + timedelta(minutes=minutes)).strftime(FMT)
-        conn.execute("INSERT INTO quote_history VALUES ('MDUE', 'Runner', ?, ?)", (price, stamp))
+        conn.execute("INSERT INTO quote_history (market_id, runner, price, fetched_at_utc) VALUES ('MDUE', 'Runner', ?, ?)", (price, stamp))
     conn.commit()
     assert locker.close_due(conn, after) == ["DUE"]
     assert conn.execute("SELECT closing_price FROM trial_ticket").fetchone() == (3.1,)

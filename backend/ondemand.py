@@ -12,7 +12,7 @@ import fetcher
 import hard_gates
 import locker
 
-from backend import market_only, racing_authorities, sports, store
+from backend import market_only, markets, racing_authorities, sports, store
 
 PER_DAY, ATTEMPTS = 6, 3
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -80,7 +80,7 @@ def _count(conn, now, kind="ondemand"):
 
 
 def _prices(api, market_id, selection):
-    """{runner: price} for the one market, or NoPrice."""
+    """({runner: back}, {runner: (back, lay, matched)}) for the one market, or NoPrice."""
     catalogue = api.call("listMarketCatalogue", {
         "filter": {"marketIds": [market_id]}, "maxResults": 1,
         "marketProjection": ["RUNNER_DESCRIPTION"]})
@@ -89,12 +89,15 @@ def _prices(api, market_id, selection):
     if not catalogue or not books or books[0].get("status") != "OPEN" or books[0].get("inplay"):
         raise NoPrice("closed")
     names = {r["selectionId"]: r["runnerName"] for r in catalogue[0].get("runners", [])}
-    prices = {sports.label(names[r["selectionId"]], r.get("handicap")): fetcher.best_back(r)
-              for r in books[0]["runners"]
-              if r.get("status") == "ACTIVE" and r["selectionId"] in names and fetcher.best_back(r)}
+    quotes = {sports.label(names[r["selectionId"]], r.get("handicap")): markets.quote(r)
+              for r in books[0]["runners"] if r.get("status") == "ACTIVE" and r["selectionId"] in names}
+    prices = {name: q[0] for name, q in quotes.items() if q}
     if selection not in prices:
         raise NoPrice("no price")
-    return prices
+    judged = markets.even_line(prices) if any(n.rsplit(" ", 1)[-1][:1] in "+-" for n in prices) else prices
+    if not markets.book_ok(judged.values()):
+        raise NoPrice("the market's prices do not add up")
+    return prices, {name: q for name, q in quotes.items() if q}
 
 
 def lock(conn, ticket_id, api=None, now=None):
@@ -103,10 +106,10 @@ def lock(conn, ticket_id, api=None, now=None):
     ticket = _ticket(conn, ticket_id, now)
     _budget(conn, now)
     api = api or client()
-    prices = None
+    prices = sides = None
     for attempt in range(1, ATTEMPTS + 1):
         try:
-            prices = _prices(api, ticket["market_id"], ticket["selection"])
+            prices, sides = _prices(api, ticket["market_id"], ticket["selection"])
             break
         except Exception as exc:
             reason = str(exc) if isinstance(exc, (fetcher.FetchError, NoPrice)) else type(exc).__name__
@@ -121,11 +124,12 @@ def lock(conn, ticket_id, api=None, now=None):
     price = prices[ticket["selection"]]
     with conn:
         _count(conn, now)
-        conn.executemany("INSERT OR IGNORE INTO quote_history VALUES (?, ?, ?, ?)",
-                         [(ticket["market_id"], runner, p, stamp) for runner, p in prices.items()])
+        conn.executemany(sports.HISTORY_SQL, [(ticket["market_id"], runner, q[0], stamp, q[1], q[2])
+                                              for runner, q in sides.items()])
         conn.execute("INSERT OR REPLACE INTO quote VALUES (?, ?, ?)", (ticket_id, price, stamp))
     if ticket["market_only"]:  # the gates again, on the price just fetched
-        failed = market_only.gates(prices, ticket["selection"])["failed"]
+        failed = market_only.gates(prices, ticket["selection"], mids={
+            name: markets.mid(q[0], q[1]) for name, q in sides.items()})["failed"]
         if failed:
             raise ValueError(f"the new price fails {', '.join(failed)}, so nothing was locked")
     done = engine.lock_ticket(conn, ticket_id, price)
