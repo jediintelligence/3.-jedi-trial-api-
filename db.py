@@ -13,7 +13,7 @@ from operators import OPERATORS
 TABLES = ("operator_registry", "operator_market_type", "settlement_authority", "market",
           "trial_ticket", "ticket_leg", "trial_result", "trial_result_leg", "trial",
           "quote_governor", "runner", "quote", "quote_history",
-          "schema_migrations")
+          "members", "schema_migrations")
 
 
 def postgres_target():
@@ -107,6 +107,9 @@ def init_db():
             conn.execute("CREATE TABLE IF NOT EXISTS quote_history (market_id TEXT NOT NULL, "
                          "runner TEXT NOT NULL, price REAL NOT NULL, fetched_at_utc TEXT NOT NULL, "
                          "PRIMARY KEY (market_id, runner, fetched_at_utc))")
+            conn.execute("CREATE TABLE IF NOT EXISTS members (member_id TEXT PRIMARY KEY, "
+                         "token_hash TEXT NOT NULL UNIQUE, issued_at_utc TEXT NOT NULL, "
+                         "expires_at_utc TEXT NOT NULL, can_settle INTEGER NOT NULL DEFAULT 0)")
         report(conn)
     finally:
         conn.close()

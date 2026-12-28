@@ -10,6 +10,7 @@ from functools import wraps
 
 from flask import Flask, g, jsonify, request
 
+import auth
 import db
 import engine
 import scheduler
@@ -31,11 +32,13 @@ _hits = defaultdict(deque)
 _lock = threading.Lock()
 
 
-def _token_name():
-    """Return which configured token was supplied, if it is still valid."""
+def _bearer():
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        return None
+    return token if scheme.lower() == "bearer" else ""
+
+
+def _pair_name(token):
+    """Which of the two expiring tokens was supplied, if it is still valid."""
     for name in ("TEST_TOKEN_1", "TEST_TOKEN_2"):
         expected, _, issued = os.getenv(name, "").partition(":")
         if not expected or not hmac.compare_digest(token.encode(), expected.encode()):
@@ -63,16 +66,57 @@ def _rate_limited(name):
         return False
 
 
+def _caller():
+    """(name, member or None, may write). The expiring pair works only until a member exists."""
+    token = _bearer()
+    if not token:
+        return None, None, False
+    conn = db.connect()
+    try:
+        member = auth.find(conn, token)
+        if member:
+            return member["member_id"], member, member["can_settle"]
+        if auth.any_member(conn):
+            return None, None, False
+    finally:
+        conn.close()
+    name = _pair_name(token)
+    return name, None, name is not None
+
+
 @app.before_request
 def require_token():
-    if request.path in PUBLIC_PATHS:
+    if request.path in PUBLIC_PATHS or request.path == "/join":
         return None
-    name = _token_name()
+    name, member, may_write = _caller()
     if name is None:
         return jsonify(error="unauthorised"), 401
     if _rate_limited(name):
         return jsonify(error="rate limit exceeded"), 429
-    g.token_name = name
+    if request.method == "POST" and not may_write:
+        return jsonify(error="this member is not approved to record results"), 403
+    g.token_name, g.member, g.may_write = name, member, may_write
+
+
+@app.post("/join")
+def join():
+    """Public: the first open of the app. Issues one member token."""
+    if _rate_limited("join"):
+        return jsonify(error="rate limit exceeded"), 429
+    conn = db.connect()
+    try:
+        return jsonify(auth.join(conn))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 403
+    finally:
+        conn.close()
+
+
+@app.get("/me")
+def me():
+    member = g.member or {}
+    return jsonify(member_id=member.get("member_id"), expires_at_utc=member.get("expires_at_utc"),
+                   can_settle=g.may_write)
 
 
 @app.after_request

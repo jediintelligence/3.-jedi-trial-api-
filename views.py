@@ -17,7 +17,7 @@ import scheduler
 
 STATIC = Path(__file__).parent / "static"
 SHELL_FILES = ("index.html", "app.css", "app.js", "sw.js", "manifest.json",
-               "icon-192.png", "icon-512.png", "glove.webp", "hero-card.webp",
+               "icon-192.png", "icon-512.png", "glove.webp", "inter.woff2", "hero-card.webp",
                "hero-ledger.webp", "hero-horse.webp", "hero-greyhound.webp", "hero-boxing.png")
 # Served without a token: none of these carries data.
 PUBLIC_PATHS = frozenset({"/", "/health"} | {f"/{name}" for name in SHELL_FILES})
@@ -169,11 +169,31 @@ def card(ticket_id):
                    gates=None, closing_price=found["closing_price"])
 
 
+def blockers(rows, state, chain, now):
+    """What stands between the trial and sign-off, races only."""
+    races = [r for r in rows if r["market_type"] != "FUTURES"]
+    waiting = sum(1 for r in races if r["confirm_status"] == "UNCONFIRMED" and r["outcome"] != "UNSETTLED")
+    unsettled = sum(1 for r in races if r["outcome"] == "UNSETTLED")
+    missing = sum(1 for r in races if not r["outcome"] and (r["event_start_utc"] or "") <= now)
+    found = []
+    if state == "PENDING":
+        found.append("No confirmed result yet, so the trial is still PENDING.")
+    if waiting:
+        found.append(f"Results UNCONFIRMED, needing a second member: {waiting}.")
+    if unsettled:
+        found.append(f"Results marked UNSETTLED: {unsettled}.")
+    if missing:
+        found.append(f"Locked races run with no result entered: {missing}.")
+    if chain["status"] == "BROKEN":
+        found.append("The hash chain is BROKEN.")
+    return found
+
+
 @views.get("/ledger")
 def ledger():
     def query(conn):
         rows = _rows(conn, """SELECT r.result_id, t.ticket_id, t.selection, t.operator_id,
-            t.price_taken, t.closing_price, t.lock_time_utc, t.stake, r.outcome, r.confirm_status, r.entered_at_utc,
+            t.price_taken, t.closing_price, t.lock_time_utc, t.stake, r.outcome, r.confirm_status, r.entered_at_utc, r.entered_by, r.void_reason, t.market_type, m.sport,
             m.venue, m.race_no, m.market_name,
             COALESCE(t.event_start_utc, m.event_start_utc) AS event_start_utc
             FROM trial_ticket t JOIN market m ON m.market_id = t.market_id
@@ -185,8 +205,9 @@ def ledger():
                           if row["price_taken"] and row["closing_price"] else None)
         state, unconfirmed = conn.execute(
             "SELECT state, unconfirmed_count FROM trial WHERE trial_id = 1").fetchone()
+        chain = verify_chain(conn)
         return {"rows": rows, "trial_state": state, "unconfirmed_count": unconfirmed,
-                "chain": verify_chain(conn)}
+                "chain": chain, "blockers": blockers(rows, state, chain, engine.now_utc())}
     return jsonify(_read(query))
 
 

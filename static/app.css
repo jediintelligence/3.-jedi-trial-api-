@@ -1,3 +1,4 @@
+@font-face{font-family:'Inter';src:url('/inter.woff2') format('woff2');font-weight:100 900;font-display:swap}
 /* Tokens: the coded spec's exact values. No other colours in this file. */
 :root{
 --bg:#050505;--bg-2:#0E0E0A;--panel:#161612;--panel-2:#1D1B14;--panel-3:#27241B;--line:#39352C;
@@ -208,3 +209,8 @@ textarea.field{min-height:84px}
 .brand img,.mast img{-webkit-mask-image:radial-gradient(closest-side,#000 70%,transparent);mask-image:radial-gradient(closest-side,#000 70%,transparent)}
 .mast.full img{margin-top:-44px}
 .brand img{width:44px;height:44px;object-fit:cover}
+.settle{display:flex;flex-direction:column;gap:8px;padding-top:8px}
+.ledger-table tr.action td{padding:0 4px 8px}
+.ledger-table details{position:sticky;left:0;width:calc(min(100vw,430px) - 84px);white-space:normal}
+.ledger-table summary{color:var(--gold-300);cursor:pointer;padding:6px 0;font-size:12px}
+.primary-button:disabled{background:var(--panel-3);border:1px solid var(--line);color:var(--faint);cursor:default}

@@ -25,7 +25,26 @@ const when = iso => iso ? new Date(iso).toLocaleString('en-AU', {timeZone: 'Aust
 const clock = iso => iso ? new Date(iso).toLocaleTimeString('en-AU', {timeZone: 'Australia/Perth', weekday: 'short', hour: 'numeric', minute: '2-digit'}) + ' AWST' : none;
 const stored = key => { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } };
 const keep = (key, v) => { try { localStorage.setItem(key, v); return true; } catch (e) { return false; } };
-const token = () => stored('token');
+// A member token beats the pasted one. It is issued on first open and never renewed.
+const token = () => stored('member') || stored('token');
+let me = null;
+async function join() {
+  if (stored('member') || !navigator.onLine) return;
+  if (!keep('member', '')) return;  // nowhere to keep it: do not take a place
+  try {
+    const res = await fetch('/join', {method: 'POST'});
+    if (!res.ok) return;
+    keep('member', (await res.json()).token);
+    if (window.caches) await caches.delete(DATA_CACHE);
+  } catch (e) { /* the next open tries again */ }
+}
+async function send(path, body) {
+  const res = await fetch(path, {method: 'POST', body: JSON.stringify(body),
+    headers: {Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json'}});
+  const reply = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(reply.error || 'Request failed (' + res.status + ')');
+  return reply;
+}
 // Trial: every member starts PREMIUM ACTIVE so selections show. Nothing is on sale or charged.
 const premium = () => stored('premiumPreview') !== '0';
 
@@ -33,7 +52,7 @@ async function api(path) {
   const res = await fetch(path, {headers: {Authorization: 'Bearer ' + token()}});
   document.getElementById('stub').hidden = res.headers.get('X-JEDI-Stub') !== '1';
   document.getElementById('uncal').hidden = res.headers.get('X-JEDI-Uncalibrated') !== '1';
-  if (res.status === 401) throw new Error('Token missing, wrong or expired. Add one in Profile.');
+  if (res.status === 401) throw new Error(stored('member') ? 'Your trial access has ended.' : 'No access yet. Reopen the app.');
   if (!res.ok) throw new Error('Request failed (' + res.status + ')');
   return res.json();
 }
@@ -225,6 +244,51 @@ async function offlineScreen() {
     again, secondary('VIEW CACHED DATA', '#ledger')];
 }
 
+const choose = (label, values) => {
+  const node = el('select', 'field', ...values.map(v => el('option', '', v)));
+  node.setAttribute('aria-label', label);
+  return node;
+};
+// Races only. The server decides who may record and refuses a self-confirm.
+function settleForm(r, who) {
+  if (r.market_type !== 'MATCH') return note('Futures are not settled on this screen.');
+  if (new Date(r.event_start_utc) > new Date()) return note('Not run yet.');
+  if (!who.can_settle) return note('Your membership is not approved to record results.');
+  const said = el('p', 'muted small', '');
+  const act = async (button, work) => {
+    button.disabled = true;
+    try { await work(); if (window.caches) await caches.delete(DATA_CACHE); render(true); }
+    catch (e) { said.textContent = e.message; button.disabled = false; }
+  };
+  const parts = [];
+  if (r.confirm_status === 'UNCONFIRMED' && r.outcome !== 'UNSETTLED') {
+    const ok = el('button', 'primary-button', 'Confirm ' + r.outcome);
+    const own = r.entered_by === (who.member_id || '');
+    ok.disabled = own;
+    ok.onclick = () => act(ok, () => send('/confirm', {result_id: r.result_id}));
+    parts.push(ok, note(own ? 'You entered this. A different member must confirm it.' : 'Entered by ' + r.entered_by + '.'));
+  }
+  if (r.confirm_status === 'CONFIRMED') return note('Confirmed. No further action.');
+  const outcome = choose('Outcome', ['WIN', 'LOSS', 'VOID', 'UNSETTLED']);
+  const reason = choose('Void reason', ['ABANDONED', 'POSTPONED']);
+  reason.hidden = true;
+  outcome.onchange = () => { reason.hidden = outcome.value !== 'VOID'; };
+  const url = el('input', 'field');
+  url.type = 'url';
+  url.placeholder = 'https://www.racingwa.com.au/\u2026';
+  url.setAttribute('aria-label', 'Official result link (official_source_url)');
+  const go = el('button', 'secondary-button', r.outcome ? 'Replace result' : 'Record result');
+  go.onclick = () => act(go, () => {
+    const body = {result_id: 'R-' + r.ticket_id + '-' + Date.now(), ticket_id: r.ticket_id,
+      outcome: outcome.value, official_source_url: url.value.trim()};
+    if (outcome.value === 'VOID') body.void_reason = reason.value;
+    if (r.result_id) body.supersedes = r.result_id;
+    return send('/settle', body);
+  });
+  parts.push(outcome, reason, url, go, said);
+  return el('div', 'settle', ...parts);
+}
+
 const screens = {
   async today() {
     if (!navigator.onLine) return offlineScreen();
@@ -367,16 +431,23 @@ const screens = {
       id && c ? primary('Back to Card Detail', '#card/' + encodeURIComponent(id)) : null];
   },
   async ledger() {
-    const [d, self, cards] = await Promise.all([api('/ledger'), api('/self-test'), api('/cards')]);
+    const [d, self, cards, who] = await Promise.all([api('/ledger'), api('/self-test'), api('/cards'), api('/me')]);
     const line = (cells, kind) => el('tr', '', ...cells.map(x => el(kind, '', x)));
     const day = iso => iso ? new Date(iso).toLocaleDateString('en-AU', {timeZone: 'Australia/Perth', day: 'numeric', month: 'short'}) : none;
     const signed = v => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
     const clvCell = v => el('div', '', el('span', '', v === null ? dash : signed(v)), clvBar(v));
     const paper = r => !r.price_taken || !r.stake ? dash : r.outcome === 'WIN' ? '+' + (r.stake * (r.price_taken - 1)).toFixed(2) + '%'
       : r.outcome === 'LOSS' ? '-' + r.stake.toFixed(2) + '%' : dash;
-    const rows = d.rows.map(r => line([day(r.event_start_utc || r.entered_at_utc), raceName(r),
-      r.price_taken ? dollars(r.price_taken) : dash, r.closing_price ? dollars(r.closing_price) : r.price_taken ? 'Pending' : dash,
-      clvCell(r.clv), r.outcome ? r.outcome + ' ' + r.confirm_status : 'Pending', paper(r)], 'td'));
+    const stateWord = r => !r.outcome ? 'No result' : r.outcome + ' ' + r.confirm_status;
+    const rows = d.rows.flatMap(r => {
+      const form = el('details', '', el('summary', '', !r.outcome ? 'Record result' : r.confirm_status === 'CONFIRMED' ? 'Confirmed' : r.outcome === 'UNSETTLED' ? 'UNSETTLED \u2022 resolve' : 'UNCONFIRMED \u2022 confirm'),
+        settleForm(r, who));
+      const holder = el('td', '', form);
+      holder.colSpan = 7;
+      return [line([day(r.event_start_utc || r.entered_at_utc), raceName(r),
+        r.price_taken ? dollars(r.price_taken) : dash, r.closing_price ? dollars(r.closing_price) : r.price_taken ? 'Pending' : dash,
+        clvCell(r.clv), stateWord(r), paper(r)], 'td'), el('tr', 'action', holder)];
+    });
     const settled = d.rows.filter(r => r.confirm_status === 'CONFIRMED' && (r.outcome === 'WIN' || r.outcome === 'LOSS'));
     const rate = settled.length ? (100 * settled.filter(r => r.outcome === 'WIN').length / settled.length).toFixed(1) + '%' : dash;
     const measured = settled.filter(r => r.clv !== null);
@@ -390,6 +461,8 @@ const screens = {
         el('h1', '', 'RECORD & EVIDENCE GATES'), el('div', 'small', 'Paper trial. Every selection logged.'), badge('Paper trial \u2022 No wager placed in app')))),
       grid('four', box(cell('Strike rate', rate, settled.length + ' settled')), box(cell('Wilson', dash, 'Not measured')),
         box(cell('Gates', gateCount(g), 'Next card')), box(cell('Avg CLV', average, measured.length + ' measured'))),
+      box(head('Sign-off', badge(d.blockers.length ? 'Blocked' : 'Nothing outstanding', null, d.blockers.length ? 'loss' : '')),
+        ...d.blockers.map(note), note('Races only. Futures are settled separately and are not on this screen.')),
       box(head('Price model (AUD)'), strip(key('lock', 'Locked price', 'At issue'), key('card', 'Floor price', 'Minimum odds'),
         key('ledger', 'Paper stake', '% of bank'))),
       box(head('Ledger record', badge(d.rows.length + (d.rows.length === 1 ? ' lock' : ' locks'))), rows.length ? null : note('No locked card yet.'),
@@ -455,7 +528,7 @@ const screens = {
       'Uncalibrated: no probability here has been tested against results.',
       'Racing only.', 'Price lines start from the first fetch after 28 December.',
       'Operator prices are absent. Only Betfair is held.',
-      'Results cannot be entered from this app yet.',
+      'Only approved members can record results.',
       'Operator links are not an account or bet test.'];
     return [crest(), el('h1', '', 'Feedback'), note('Tell us what\u2019s working and what isn\u2019t.'), micro('What broke?'),
       ...choices, micro('Your message'), message, send, note('Opens your email app. Attach a screenshot there.'),
@@ -479,7 +552,12 @@ const screens = {
     preview.onclick = () => { if (keep('premiumPreview', premium() ? '0' : '1')) render(); };
     const planned = () => badge('Planned', null, 'off');
     const trial = el('span', '', 'Needs a token');
-    const access = box(head('Access'), input, save, el('div', 'extra', row('Trial state', trial)));
+    const memberRows = el('div', '', note('Checking membership\u2026'));
+    const access = stored('member') ? box(head('Access'), memberRows, el('div', 'extra', row('Trial state', trial)))
+      : box(head('Access'), input, save, el('div', 'extra', row('Trial state', trial)));
+    if (token()) api('/me').then(who => memberRows.replaceChildren(...(who.member_id
+      ? [row('Member', who.member_id), row('Access until', when(who.expires_at_utc)), row('Can record results', who.can_settle ? 'Yes' : 'No')]
+      : [note('Using a pasted test token.')]))).catch(e => memberRows.replaceChildren(note(e.message)));
     const view = el('div', 'toggle');
     const full = stored('detail') === '1';
     [['0', 'Simple'], ['1', 'Full Detail']].forEach(([value, text]) => {
@@ -580,7 +658,7 @@ async function poll() {
     status = await res.json();
     document.querySelectorAll('.live').forEach(paintLive);
     const screen = (location.hash.slice(1) || 'today').split('/')[0];
-    if (before && before !== status.last_fetch_utc && ['today', 'card', 'analytics', 'gates', 'ledger'].includes(screen)) render(true);
+    if (before && before !== status.last_fetch_utc && ['today', 'card', 'analytics', 'gates', 'ledger'].includes(screen) && !view.querySelector('details[open]')) render(true);  // never under an open form
   } catch (e) { /* the light keeps its last reading */ }
 }
 
@@ -589,5 +667,4 @@ addEventListener('online', () => render());
 addEventListener('offline', () => render());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
 setInterval(poll, 15000);
-render();
-poll();
+join().finally(() => { render(); poll(); });
