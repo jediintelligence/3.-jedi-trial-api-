@@ -374,7 +374,8 @@ def test_boards_show_the_days_lock_ceiling():
     assert taps == {"used": 0, "limit": 6}
 
 
-def test_tracks_come_from_the_feed_and_eastern_ones_wait_for_a_state():
+def test_tracks_come_from_the_feed_and_eastern_ones_wait_for_a_state(monkeypatch):
+    monkeypatch.setattr(racing_authorities, "KNOWN", {})  # as for a track nobody has listed
     def add(c):
         for mid, venue in (("b1", "Ballarat"), ("p1", "Pinjarra")):
             c.execute("INSERT INTO market (market_id, sport, market_type, venue) VALUES (?,'TB','MATCH',?)", (mid, venue))
@@ -652,3 +653,12 @@ def test_the_sweep_prices_what_has_no_fresh_price(monkeypatch):
     finally:
         conn.close()
     assert "s1" in asked and "s2" in asked and "s3" not in asked
+
+
+def test_a_well_known_track_needs_no_asking():
+    from backend import racing_authorities
+    db.init_db()
+    store.run(lambda c: c.execute("INSERT OR IGNORE INTO track (name, zone, state, seen_at_utc) "
+                                  "VALUES ('pinjarra','Australia/Perth',NULL,'2026-12-29T00:00:00Z')"))
+    store.run(racing_authorities.place_known)
+    assert "pinjarra" not in store.run(racing_authorities.unmatched)

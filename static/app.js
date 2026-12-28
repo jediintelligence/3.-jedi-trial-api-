@@ -636,7 +636,6 @@ async function trackBox() {
   const block = el('details', 'card disclosure', el('summary', '', 'Tracks to match (' + found.unmatched.length + ')'),
     note('Racing on these cannot lock until you say which state they are in.'),
     ...(found.unmatched.length ? found.unmatched.map(line) : [note('All matched.')]), said);
-  block.open = found.unmatched.length > 0;
   return block;
 }
 async function boardsScreen() {
@@ -653,7 +652,6 @@ async function boardsScreen() {
   return [brand(), title('Boards'), jediMenu('boards'), el('h2', '', boardTime(d[view_.board].flatMap(r => r.legs || [r]))), note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
     note('Prices are refreshed every 15 minutes near the start and hourly further out. MARKET-ONLY rows are the market\u2019s favourites, not a prediction.'),
     d.taps ? box(row('Tapped locks today', d.taps.used + ' of ' + d.taps.limit), note('Each tap spends one fetch. The count resets at midnight Perth time.')) : null,
-    await trackBox(),
     tabs, windowNote(view_.horizon),
     el('div', 'rail', ...[{id: '', name: 'All', markets: null}, ...d.rail].map(x => {
       const b = el('button', x.id === view_.sport ? 'primary-button small-button' : 'secondary-button small-button',
@@ -664,7 +662,7 @@ async function boardsScreen() {
     toggles(view_.board, [['singles', 'Singles'], ['best', 'Best 20']], v => { view_.board = v; }),
     view_.sport ? note(SPORT_BASIS[view_.sport] || '') : null,
     ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(empty(why))]),
-    creditLine(d.shop_credit), bookBox(), slipBox(d), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
+    creditLine(d.shop_credit), bookBox(), slipBox(d), await trackBox(), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
 }
 async function futuresScreen() {
   const d = await api('/futures');
@@ -731,12 +729,6 @@ const limitNote = d => d.price_limit ? note('At most ' + d.price_limit.markets +
 const windowNote = h => note({today: 'Races and matches in the next 24 hours.', '48h': '24 to 48 hours from now.', week: '2 to 7 days from now.'}[h]);
 
 // Shown only while there is no real multi. Names and prices are made up.
-const SAMPLE_MULTIS = [['Double', 'Golden Harbour + Southern Comet', '$5.46', '20%'],
-  ['Treble', 'Coastal Kings + R. Vasquez + Northern Stars', '$4.88', '21%'],
-  ['Double', 'Iron Bay Sharks + Harbour City', '$3.90', '24%']];
-const sampleMultis = () => [note('Made-up names and prices, to show the layout. These are not picks.'),
-  ...SAMPLE_MULTIS.map(([kind, legs, price, chance]) => box(el('div', 'head', el('strong', '', kind, el('span', 'tag', 'Sample')), el('span', 'price side', price)),
-    el('p', 'small', legs), el('span', 'muted small num', chance + ' all legs')))];
 const repeatedLegs = multis => {
   const seen_ = new Map();
   multis.forEach(m => m.legs.forEach(l => seen_.set(l.runner, (seen_.get(l.runner) || 0) + 1)));
@@ -752,7 +744,7 @@ async function multisScreen() {
     note('A multi\u2019s chance assumes its legs are independent. That has not been proven.'),
     repeatedLegs(d.multis),
     ...(d.multis.length ? d.multis.map((r, i) => boardRow(r, i + 1, d.commission))
-      : [box(empty('No multi yet. It needs two priced races or matches in this window.')), ...sampleMultis()]), creditLine(d.shop_credit), bookBox(), slipBox(d)];
+      : [box(empty('No multi yet. It needs two priced races or matches in this window.'))]), creditLine(d.shop_credit), bookBox(), slipBox(d)];
 }
 
 async function pickScreen(id) {
@@ -1073,7 +1065,7 @@ async function playroomScreen() {
     return usable ? 'healthy' : 'idle';
   };
   const agents = d.agents.filter(a => roleOf(a.name)).map(a => ({...a, left}));
-  const groups = [...TEAMS.map(t => [t[0], t[1], agents.filter(a => a.sport === t[0])]), ['SHARED', 'Staff', agents.filter(a => a.sport === 'SHARED')]];
+  const groups = [...TEAMS.map(t => [t[0], t[1], agents.filter(a => a.sport === t[0])])];
   const benched = agents.filter(a => a.benched);
   const drag = (card, a) => d.owner ? dragHandle(card, a) : card;
   const headRow = (id, sport) => el('div', 'play-sport', el('h3', '', sport.toUpperCase()), SPORT_HEADS[id] ? image(SPORT_HEADS[id]) : null);
@@ -1084,6 +1076,8 @@ async function playroomScreen() {
     el('div', 'arena-title', el('span', '', 'GOLD COLOSSEUM \u00b7 SPARTAN HELMET'), el('strong', '', 'AI All Stars')));
   return [top, arena,
     d.throttled || !usable ? el('div', 'play-bar', el('strong', '', 'AGENTS THROTTLED'), el('span', '', 'rules only')) : null,
+    el('div', 'play-sport', el('h3', '', 'COACHING STAFF')), note('They direct and check the whole team. Tap one to open its sheet.'),
+    ...STAFF.map(s => roleOf(s[4])).map(r => opensSheet(r, d.agents, el('p', 'small', r.does))),
     micro('Coach feed'), d.notes.length ? el('div', 'play-feed', ...d.notes.map(noteRow)) : empty('No notes yet. The coach reports after settlement.'),
     ...groups.flatMap(([id, sport, list]) => { const on = list.filter(a => !a.benched);
       return [headRow(id, sport), on.length ? el('div', 'play-grid board', ...on.map(a => drag(playCard(a, d, state(a)), a))) : el('div', 'play-empty', 'No agents on this sport.')]; }),

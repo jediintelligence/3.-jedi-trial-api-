@@ -74,6 +74,7 @@ def tick():
 
 @product.get("/tracks")
 def tracks():
+    store.run(racing_authorities.place_known)
     return jsonify(unmatched=store.run(racing_authorities.unmatched),
                    owner=bool(g.member and g.member.get("owner")))
 

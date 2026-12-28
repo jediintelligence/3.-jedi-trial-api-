@@ -41,6 +41,25 @@ def every(sport):
     return sorted({d for state in DOMAINS.values() for d in state.get(sport, ())})
 
 
+# Tracks whose state is not in doubt, so the owner is not asked about them.
+_KNOWN = {
+    "NSW": "bowraville|gosford|grafton|lismore|maitland|randwick|rosehill|warwick farm|canterbury|newcastle|wyong|kembla grange|hawkesbury|wentworth park|the gardens|richmond|menangle|bathurst|dubbo|tamworth|wagga|ballina|port macquarie|taree|nowra|goulburn|bulli|casino|muswellbrook|scone|mudgee|orange",
+    "VIC": "ballarat|bendigo|stony creek|warrnambool|yarra valley|flemington|caulfield|moonee valley|sandown|sandown hillside|sandown lakeside|sandown park|geelong|cranbourne|mornington|pakenham|sale|seymour|mildura|horsham|shepparton|warragul|traralgon|the meadows|healesville|melton|kilmore|echuca|wangaratta|hamilton",
+    "QLD": "q straight|q lakeside|q parklands|doomben|eagle farm|ipswich|toowoomba|rockhampton|townsville|mackay|cairns|gold coast|sunshine coast|beaudesert|albion park|capalaba|redcliffe",
+    "SA": "angle park|naracoorte|victor harbor|morphettville|murray bridge|gawler|mount gambier|port augusta|port lincoln|port pirie|globe derby|strathalbyn|balaklava",
+    "WA": "bunbury|pinjarra|ascot|belmont|northam|geraldton|albany|kalgoorlie|cannington|mandurah|gloucester park|york|narrogin|broome|esperance",
+    "TAS": "launceston|hobart|devonport|mowbray",
+    "NT": "darwin|alice springs",
+}
+KNOWN = {name: state for state, names in _KNOWN.items() for name in names.split("|")}
+
+
+def place_known(conn):
+    for (name,) in conn.execute("SELECT name FROM track WHERE state IS NULL").fetchall():
+        if name in KNOWN:
+            map_track(conn, name, KNOWN[name])
+
+
 def seed(conn):
     """engine.py allows one address pattern per sport, so it gets every state's;
     the state itself is checked where a result is entered."""
@@ -67,8 +86,8 @@ def remember_all(conn, meetings):
             state = zone_state(zone)
         else:
             if name not in held:
-                held[name] = None
-                new.append((name, zone, None, engine.now_utc()))
+                held[name] = KNOWN.get(name)
+                new.append((name, zone, held[name], engine.now_utc()))
             state = held[name]
         if state:
             stated.append((market_id, state))
