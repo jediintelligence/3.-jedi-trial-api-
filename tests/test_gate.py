@@ -1,14 +1,10 @@
-from datetime import datetime, timedelta, timezone
-
 import gate
 
 
 def _env(monkeypatch):
-    now = datetime.now(timezone.utc)
     monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
     monkeypatch.setenv("STAGING_BASE_URL", "https://staging.invalid")
-    monkeypatch.setenv("TEST_TOKEN_1", f"secret-one:{now.isoformat()}")
-    monkeypatch.setenv("TEST_TOKEN_2", f"secret-two:{(now - timedelta(hours=30)).isoformat()}")
+    monkeypatch.setenv("SERVICE_TOKEN", "secret-" + "s" * 40)
 
 
 def _server():
@@ -19,7 +15,7 @@ def _server():
             return 301, {"Location": "https://staging.invalid/health"}
         if not post:
             return 200, {"Strict-Transport-Security": "max-age=31536000"}
-        if token != "secret-one":
+        if token != "secret-" + "s" * 40:
             return 401, {}
         count[0] += 1
         return (400 if count[0] <= 60 else 429), {}

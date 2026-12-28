@@ -14,15 +14,15 @@ with `STAGING_BASE_URL` as the fallback.
 `ODDS_API_KEY`, `STAGING_BASE_URL`, `TEST_TOKEN_1`, `TEST_TOKEN_2`
 
 ## Staging gate
-`python gate.py` with `STAGING_BASE_URL`, `TEST_TOKEN_1` (fresh) and
-`TEST_TOKEN_2` (issued over 24h ago, same value as on the server).
-Exit 0 means every check passed. `/confirm` needs both tokens fresh,
-so renew `TEST_TOKEN_2` after the gate.
+`python gate.py` with `STAGING_BASE_URL` and `SERVICE_TOKEN` (same value as on
+the server, 32 characters or more). The service token can only send an empty
+`/settle`, so it cannot write. Exit 0 means every check passed.
 
-## /confirm and two-person checks
-`/confirm` is only two-eyes if `TEST_TOKEN_2` sits on another person's
-device. Anyone who can read the Render environment variables can see
-both tokens, so that person must not use the second one.
+## Sign-in and confirming
+Members sign in with an invite code; the same code reattaches to the same member.
+The owner makes a code in the database (see `ops/invite.sql`). `/confirm` needs a
+second member. With none, the member who entered a result may send
+`self_confirm: true`; the row is marked SELF-CONFIRMED.
 
 ## Router stage (not enforced here)
 - `preferred_singles` on an operator.

@@ -1,14 +1,13 @@
 """Staging gate. Prints PASS or RED per check; exit 0 only if every check passes.
 
-Needs RENDER_EXTERNAL_URL or STAGING_BASE_URL, TEST_TOKEN_1 (fresh) and
-TEST_TOKEN_2 (issued more than 24h ago, matching the server's value).
-Tokens are never printed.
+Needs RENDER_EXTERNAL_URL or STAGING_BASE_URL and SERVICE_TOKEN (32 characters
+or more, the same value as on the server). It does not use member sign-in.
+The token is never printed.
 """
 import os
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
 
 TIMEOUT = 90  # a sleeping free-plan service is slow to wake
 
@@ -37,16 +36,6 @@ def fetch(url, token=None, post=False):
         raise TransportError(type(exc).__name__) from None
 
 
-def _token(name):
-    value, _, issued = os.getenv(name, "").partition(":")
-    try:
-        issued_at = datetime.fromisoformat(issued.replace("Z", "+00:00"))
-        age = datetime.now(timezone.utc) - issued_at
-    except (ValueError, TypeError):
-        return None, None
-    return value or None, age
-
-
 def run(fetch=fetch):
     base = (os.getenv("RENDER_EXTERNAL_URL") or os.getenv("STAGING_BASE_URL") or "").rstrip("/")
     results = []
@@ -58,8 +47,7 @@ def run(fetch=fetch):
     check("https scheme", base.startswith("https://"))
     if not results[0]:
         return 1
-    fresh, fresh_age = _token("TEST_TOKEN_1")
-    old, old_age = _token("TEST_TOKEN_2")
+    service = os.getenv("SERVICE_TOKEN", "")
     try:
         _, headers = fetch(base + "/health")
         check("HSTS present", "max-age=" in (headers.get("Strict-Transport-Security") or ""))
@@ -72,22 +60,19 @@ def run(fetch=fetch):
         status, _ = fetch(base + "/settle", post=True)
         check("401 on missing token", status == 401, f"got {status}")
 
-        if old and old_age > timedelta(hours=24):
-            status, _ = fetch(base + "/settle", old, post=True)
-            check("401 on expired token", status == 401, f"got {status}")
-        else:
-            check("401 on expired token", False, "TEST_TOKEN_2 is not an expired token")
+        status, _ = fetch(base + "/settle", "x" * 43, post=True)
+        check("401 on wrong token", status == 401, f"got {status}")
 
-        if fresh and fresh_age <= timedelta(hours=24):
+        if len(service) >= 32:
             seen = []
             for _ in range(61):
-                seen.append(fetch(base + "/settle", fresh, post=True)[0])
+                seen.append(fetch(base + "/settle", service, post=True)[0])
                 if seen[-1] in (401, 429):
                     break
             check("429 past 60/min", seen == [400] * 60 + [429],
                   f"{seen.count(400)} accepted, last {seen[-1]}")
         else:
-            check("429 past 60/min", False, "TEST_TOKEN_1 missing or expired")
+            check("429 past 60/min", False, "SERVICE_TOKEN missing or short")
     except TransportError as exc:
         print(f"RED   transport error ({exc})")
         return 1

@@ -37,6 +37,11 @@ def _bearer():
     return token if scheme.lower() == "bearer" else ""
 
 
+def _is_service(token):
+    expected = os.getenv("SERVICE_TOKEN", "")
+    return len(expected) >= 32 and hmac.compare_digest(token.encode(), expected.encode())
+
+
 def _pair_name(token):
     """Which of the two expiring tokens was supplied, if it is still valid."""
     for name in ("TEST_TOKEN_1", "TEST_TOKEN_2"):
@@ -71,6 +76,10 @@ def _caller():
     token = _bearer()
     if not token:
         return None, None, False
+    if _is_service(token):
+        # gate.py's own identity: it may only send an empty /settle, which writes nothing.
+        empty = request.path == "/settle" and not request.get_json(silent=True)
+        return "SERVICE", None, empty
     conn = db.connect()
     try:
         member = auth.find(conn, token)
@@ -100,12 +109,15 @@ def require_token():
 
 @app.post("/join")
 def join():
-    """Public: the first open of the app. Issues one member token."""
+    """Public: sign in with an invite code. The same code always gives the same member."""
     if _rate_limited("join"):
         return jsonify(error="rate limit exceeded"), 429
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not auth.clean(data.get("code")):
+        return jsonify(error="an invite code is needed"), 400
     conn = db.connect()
     try:
-        return jsonify(auth.join(conn))
+        return jsonify(auth.join(conn, data["code"]))
     except ValueError as exc:
         return jsonify(error=str(exc)), 403
     finally:
@@ -115,7 +127,14 @@ def join():
 @app.get("/me")
 def me():
     member = g.member or {}
-    return jsonify(member_id=member.get("member_id"), expires_at_utc=member.get("expires_at_utc"),
+    second = None
+    if member:
+        conn = db.connect()
+        try:
+            second = auth.second_member_exists(conn, member["member_id"])
+        finally:
+            conn.close()
+    return jsonify(second_member=second, member_id=member.get("member_id"), expires_at_utc=member.get("expires_at_utc"),
                    can_settle=g.may_write)
 
 
@@ -278,6 +297,10 @@ def settle_multi(conn, data):
 
 @route("/confirm")
 def confirm(conn, data):
-    d = _fields(data, ("result_id",))
+    d = _fields(data, ("result_id",), ("self_confirm",))
     _text(d, "result_id")
+    _require(d.get("self_confirm") in (None, True, False), "self_confirm must be true or false")
+    if d.get("self_confirm") is True:  # explicit, never a fallback taken for the caller
+        _require(g.member, "self-confirm needs a signed-in member")
+        return auth.self_confirm(conn, d["result_id"], g.token_name)
     return engine.confirm_result(conn, d["result_id"], g.token_name)

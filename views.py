@@ -17,7 +17,7 @@ import scheduler
 
 STATIC = Path(__file__).parent / "static"
 SHELL_FILES = ("index.html", "app.css", "app.js", "sw.js", "manifest.json",
-               "icon-192.png", "icon-512.png", "glove.webp", "inter.woff2", "hero-card.webp",
+               "icon-192.png", "icon-512.png", "glove.webp", "inter.woff2", "hero-harness.webp", "head-horse.webp", "head-greyhound.webp", "hero-card.webp",
                "hero-ledger.webp", "hero-horse.webp", "hero-greyhound.webp", "hero-boxing.png")
 # Served without a token: none of these carries data.
 PUBLIC_PATHS = frozenset({"/", "/health"} | {f"/{name}" for name in SHELL_FILES})
@@ -76,6 +76,10 @@ def verify_chain(conn):
         JOIN trial_ticket t ON t.ticket_id = r.ticket_id""")
     for r in results:
         # Multi settlements hash their legs differently; only singles are recomputed.
+        own = conn.execute("SELECT member_id, confirmed_at_utc, confirm_hash FROM self_confirm "
+                           "WHERE result_id = ?", (r["result_id"],)).fetchone()
+        if own and own[2] != engine.sha256(f"{r['settlement_hash']}|{own[0]}|{own[1]}"):
+            bad.append(f"self-confirmation {r['result_id']}")
         legs = conn.execute("SELECT 1 FROM ticket_leg WHERE ticket_id = ?", (r["ticket_id"],)).fetchone()
         if not legs:
             expected = engine.sha256(
@@ -170,20 +174,23 @@ def card(ticket_id):
 
 
 def blockers(rows, state, chain, now):
-    """What stands between the trial and sign-off, races only."""
-    races = [r for r in rows if r["market_type"] != "FUTURES"]
+    """What stands between the trial and sign-off."""
+    races = rows
     waiting = sum(1 for r in races if r["confirm_status"] == "UNCONFIRMED" and r["outcome"] != "UNSETTLED")
     unsettled = sum(1 for r in races if r["outcome"] == "UNSETTLED")
-    missing = sum(1 for r in races if not r["outcome"] and (r["event_start_utc"] or "") <= now)
+    missing = sum(1 for r in races if not r["outcome"] and r["event_start_utc"] and r["event_start_utc"] <= now)
+    own = sum(1 for r in races if r["confirm_status"] == "SELF-CONFIRMED")
     found = []
     if state == "PENDING":
         found.append("No confirmed result yet, so the trial is still PENDING.")
     if waiting:
         found.append(f"Results UNCONFIRMED, needing a second member: {waiting}.")
+    if own:
+        found.append(f"Results only SELF-CONFIRMED: {own}. A second member can still confirm them.")
     if unsettled:
         found.append(f"Results marked UNSETTLED: {unsettled}.")
     if missing:
-        found.append(f"Locked races run with no result entered: {missing}.")
+        found.append(f"Locked cards run with no result entered: {missing}.")
     if chain["status"] == "BROKEN":
         found.append("The hash chain is BROKEN.")
     return found
@@ -194,12 +201,18 @@ def ledger():
     def query(conn):
         rows = _rows(conn, """SELECT r.result_id, t.ticket_id, t.selection, t.operator_id,
             t.price_taken, t.closing_price, t.lock_time_utc, t.stake, r.outcome, r.confirm_status, r.entered_at_utc, r.entered_by, r.void_reason, t.market_type, m.sport,
+            (SELECT a.official_domain FROM settlement_authority a
+             WHERE a.sport = m.sport AND a.market_type = t.market_type) AS authority,
+            (SELECT 1 FROM self_confirm s WHERE s.result_id = r.result_id) AS self_confirmed,
             m.venue, m.race_no, m.market_name,
             COALESCE(t.event_start_utc, m.event_start_utc) AS event_start_utc
             FROM trial_ticket t JOIN market m ON m.market_id = t.market_id
             LEFT JOIN trial_result r ON r.ticket_id = t.ticket_id AND r.superseded_by IS NULL
             WHERE t.chain_seq IS NOT NULL OR r.result_id IS NOT NULL
             ORDER BY COALESCE(t.event_start_utc, m.event_start_utc) DESC""")
+        for row in rows:
+            if row.pop("self_confirmed") and row["confirm_status"] == "UNCONFIRMED":
+                row["confirm_status"] = "SELF-CONFIRMED"
         for row in rows:  # CLV as a percent: locked / closing - 1
             row["clv"] = (round((row["price_taken"] / row["closing_price"] - 1) * 100, 1)
                           if row["price_taken"] and row["closing_price"] else None)

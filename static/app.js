@@ -28,15 +28,14 @@ const keep = (key, v) => { try { localStorage.setItem(key, v); return true; } ca
 // A member token beats the pasted one. It is issued on first open and never renewed.
 const token = () => stored('member') || stored('token');
 let me = null;
-async function join() {
-  if (stored('member') || !navigator.onLine) return;
-  if (!keep('member', '')) return;  // nowhere to keep it: do not take a place
-  try {
-    const res = await fetch('/join', {method: 'POST'});
-    if (!res.ok) return;
-    keep('member', (await res.json()).token);
-    if (window.caches) await caches.delete(DATA_CACHE);
-  } catch (e) { /* the next open tries again */ }
+// Sign-in: the same code on any browser is the same member.
+async function join(code) {
+  const res = await fetch('/join', {method: 'POST', body: JSON.stringify({code}),
+    headers: {'Content-Type': 'application/json'}});
+  const reply = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(reply.error || 'Sign-in failed (' + res.status + ')');
+  if (!keep('member', reply.token)) throw new Error('This browser will not keep the sign-in.');
+  if (window.caches) await caches.delete(DATA_CACHE);
 }
 async function send(path, body) {
   const res = await fetch(path, {method: 'POST', body: JSON.stringify(body),
@@ -52,7 +51,7 @@ async function api(path) {
   const res = await fetch(path, {headers: {Authorization: 'Bearer ' + token()}});
   document.getElementById('stub').hidden = res.headers.get('X-JEDI-Stub') !== '1';
   document.getElementById('uncal').hidden = res.headers.get('X-JEDI-Uncalibrated') !== '1';
-  if (res.status === 401) throw new Error(stored('member') ? 'Your trial access has ended.' : 'No access yet. Reopen the app.');
+  if (res.status === 401) throw new Error('Sign in with your invite code in Profile.');
   if (!res.ok) throw new Error('Request failed (' + res.status + ')');
   return res.json();
 }
@@ -75,9 +74,10 @@ const paperStake = c => num(c.stake ? c.stake.toFixed(2) + '% of bank' : dash);
 const belowFloor = c => (c.gates_flags || '').includes('BELOW_FLOOR') && c.selection_source === 'FUSION';
 
 const SPORTS = {TB: 'Horse', HRN: 'Harness', GRY: 'Greyhound', BOX: 'Boxing'};
-// Supplied artwork by sport. No harness file was supplied, so HRN keeps an empty slot.
+// Supplied artwork by sport.
 const ART = {TB: ['/hero-horse.webp', 'A bay horse at a gallop'], GRY: ['/hero-greyhound.webp', 'A black greyhound at full stretch'],
-  BOX: ['/hero-boxing.png', 'Two armoured boxers with gold gloves']};
+  HRN: ['/hero-harness.webp', 'A pacer and driver at speed'], BOX: ['/hero-boxing.png', 'Two armoured boxers with gold gloves']};
+const HEADS = {TB: '/head-horse.webp', HRN: '/head-horse.webp', GRY: '/head-greyhound.webp'};
 const art = sport => ART[sport] ? image(...ART[sport]) : el('span', 'art-slot');
 const SPORTS_LINE = 'HORSE \u2022 GREYHOUND \u2022 INTELLIGENCE';
 // Only Betfair is held. These three are what a best price needs.
@@ -160,8 +160,7 @@ const edgeHero = c => el('div', 'hero edge', art(c.sport), el('div', 'shade',
 // Boxing takes the whole splash when it is the featured card. Otherwise horse and greyhound.
 const splash = (c, ...caption) => el('div', 'hero' + (c && c.sport === 'BOX' ? '' : ' split'),
   ...(c && c.sport === 'BOX' ? [art('BOX')] : [art('TB'), art('GRY')]), el('div', 'shade', ...caption));
-// The picture's horse and greyhound head icons were not supplied as files: the slot is left empty.
-const headSlot = () => el('span', 'head-slot');
+const headSlot = sport => HEADS[sport] ? el('span', 'head-slot', image(HEADS[sport])) : el('span', 'head-slot');
 const title = (text, extra) => el('div', 'title-row', el('h1', '', text), extra || null);
 const pillHead = (text, extra) => el('div', 'head', el('span', 'pill', text), extra || null);
 const cell = (label, v, small, cls) => el('div', 'cell', micro(label), el('span', cls || 'price', v), small ? el('span', 'muted small', small) : null);
@@ -218,7 +217,7 @@ function ring(share) {
 const noFalsifier = () => el('section', 'falsifier', el('h3', '', 'FALSIFIER'), el('p', '', 'None recorded for this race.'));
 
 function tile(c) {
-  return link('card tile enter', cardHash(c), headSlot(),
+  return link('card tile enter', cardHash(c), headSlot(c.sport),
     el('h3', 'center', (SPORTS[c.sport] || c.sport) + (c.race_no ? ' \u2013 Race #' + c.race_no : '')),
     el('div', 'muted small center', [c.venue, clock(c.event_start_utc)].filter(Boolean).join(' \u2022 ')),
     el('strong', 'center', selection(c)),
@@ -249,10 +248,10 @@ const choose = (label, values) => {
   node.setAttribute('aria-label', label);
   return node;
 };
-// Races only. The server decides who may record and refuses a self-confirm.
+// The server decides who may record, and checks the link against the authority register.
 function settleForm(r, who) {
-  if (r.market_type !== 'MATCH') return note('Futures are not settled on this screen.');
-  if (new Date(r.event_start_utc) > new Date()) return note('Not run yet.');
+  if (r.market_type !== 'MATCH' && r.market_type !== 'FUTURES') return note('This market type is not settled on this screen.');
+  if (r.event_start_utc && new Date(r.event_start_utc) > new Date()) return note('Not run yet.');
   if (!who.can_settle) return note('Your membership is not approved to record results.');
   const said = el('p', 'muted small', '');
   const act = async (button, work) => {
@@ -261,21 +260,33 @@ function settleForm(r, who) {
     catch (e) { said.textContent = e.message; button.disabled = false; }
   };
   const parts = [];
+  if (r.confirm_status === 'CONFIRMED') return note('Confirmed. No further action.');
   if (r.confirm_status === 'UNCONFIRMED' && r.outcome !== 'UNSETTLED') {
-    const ok = el('button', 'primary-button', 'Confirm ' + r.outcome);
     const own = r.entered_by === (who.member_id || '');
+    const ok = el('button', 'primary-button', 'Confirm ' + r.outcome);
     ok.disabled = own;
     ok.onclick = () => act(ok, () => send('/confirm', {result_id: r.result_id}));
     parts.push(ok, note(own ? 'You entered this. A different member must confirm it.' : 'Entered by ' + r.entered_by + '.'));
+    if (own && !who.second_member) {
+      const alone = el('button', 'secondary-button', 'Self-confirm (no second member)');
+      alone.onclick = () => act(alone, () => send('/confirm', {result_id: r.result_id, self_confirm: true}));
+      parts.push(alone, note('The row will be marked SELF-CONFIRMED.'));
+    }
   }
-  if (r.confirm_status === 'CONFIRMED') return note('Confirmed. No further action.');
+  if (r.confirm_status === 'SELF-CONFIRMED') {
+    if (r.entered_by === (who.member_id || '')) return note('SELF-CONFIRMED. A second member can still confirm it.');
+    const ok = el('button', 'primary-button', 'Confirm ' + r.outcome);
+    ok.onclick = () => act(ok, () => send('/confirm', {result_id: r.result_id}));
+    return el('div', 'settle', ok, note('Self-confirmed by ' + r.entered_by + '. Your confirm replaces that mark.'), said);
+  }
   const outcome = choose('Outcome', ['WIN', 'LOSS', 'VOID', 'UNSETTLED']);
-  const reason = choose('Void reason', ['ABANDONED', 'POSTPONED']);
+  const reason = choose('Void reason', r.market_type === 'FUTURES' ? ['ABANDONED', 'POSTPONED', 'NOT_HELD'] : ['ABANDONED', 'POSTPONED']);
   reason.hidden = true;
   outcome.onchange = () => { reason.hidden = outcome.value !== 'VOID'; };
   const url = el('input', 'field');
   url.type = 'url';
-  url.placeholder = 'https://www.racingwa.com.au/\u2026';
+  url.placeholder = r.authority ? 'https://www.' + r.authority + '/\u2026' : 'No authority registered';
+  url.inputMode = 'url';
   url.setAttribute('aria-label', 'Official result link (official_source_url)');
   const go = el('button', 'secondary-button', r.outcome ? 'Replace result' : 'Record result');
   go.onclick = () => act(go, () => {
@@ -377,7 +388,7 @@ const screens = {
     };
     return [masthead(), title('OPERATOR ROWS', el('div', 'inner-panel', micro('Price checked'),
         el('span', 'small', c.fetched_at_utc ? clock(c.fetched_at_utc) : none))), micro('Decimal odds (AUD)'),
-      box(el('div', 'operator', headSlot(), el('div', 'grow', el('strong', '', raceName(c)), el('span', 'muted small', about(c) + ' \u2022 ' + c.selection)),
+      box(el('div', 'operator', headSlot(c.sport), el('div', 'grow', el('strong', '', raceName(c)), el('span', 'muted small', about(c) + ' \u2022 ' + c.selection)),
         cell('Held price', price(c.price)))),
       el('section', 'card best', el('span', 'ribbon', 'ONLY PRICE HELD'), el('div', 'operator', el('span', 'mark', 'B'),
         el('div', 'grow', el('strong', '', 'Betfair exchange'), el('span', 'muted small', asAt(c))),
@@ -440,7 +451,7 @@ const screens = {
       : r.outcome === 'LOSS' ? '-' + r.stake.toFixed(2) + '%' : dash;
     const stateWord = r => !r.outcome ? 'No result' : r.outcome + ' ' + r.confirm_status;
     const rows = d.rows.flatMap(r => {
-      const form = el('details', '', el('summary', '', !r.outcome ? 'Record result' : r.confirm_status === 'CONFIRMED' ? 'Confirmed' : r.outcome === 'UNSETTLED' ? 'UNSETTLED \u2022 resolve' : 'UNCONFIRMED \u2022 confirm'),
+      const form = el('details', '', el('summary', '', !r.outcome ? 'Record result' : r.confirm_status === 'CONFIRMED' ? 'Confirmed' : r.confirm_status === 'SELF-CONFIRMED' ? 'SELF-CONFIRMED' : r.outcome === 'UNSETTLED' ? 'UNSETTLED \u2022 resolve' : 'UNCONFIRMED \u2022 confirm'),
         settleForm(r, who));
       const holder = el('td', '', form);
       holder.colSpan = 7;
@@ -448,7 +459,7 @@ const screens = {
         r.price_taken ? dollars(r.price_taken) : dash, r.closing_price ? dollars(r.closing_price) : r.price_taken ? 'Pending' : dash,
         clvCell(r.clv), stateWord(r), paper(r)], 'td'), el('tr', 'action', holder)];
     });
-    const settled = d.rows.filter(r => r.confirm_status === 'CONFIRMED' && (r.outcome === 'WIN' || r.outcome === 'LOSS'));
+    const settled = d.rows.filter(r => (r.confirm_status === 'CONFIRMED' || r.confirm_status === 'SELF-CONFIRMED') && (r.outcome === 'WIN' || r.outcome === 'LOSS'));
     const rate = settled.length ? (100 * settled.filter(r => r.outcome === 'WIN').length / settled.length).toFixed(1) + '%' : dash;
     const measured = settled.filter(r => r.clv !== null);
     const average = measured.length ? signed(measured.reduce((t, r) => t + r.clv, 0) / measured.length) : dash;
@@ -462,7 +473,7 @@ const screens = {
       grid('four', box(cell('Strike rate', rate, settled.length + ' settled')), box(cell('Wilson', dash, 'Not measured')),
         box(cell('Gates', gateCount(g), 'Next card')), box(cell('Avg CLV', average, measured.length + ' measured'))),
       box(head('Sign-off', badge(d.blockers.length ? 'Blocked' : 'Nothing outstanding', null, d.blockers.length ? 'loss' : '')),
-        ...d.blockers.map(note), note('Races only. Futures are settled separately and are not on this screen.')),
+        ...d.blockers.map(note), note('Races and futures. A self-confirm does not move the trial out of PENDING.')),
       box(head('Price model (AUD)'), strip(key('lock', 'Locked price', 'At issue'), key('card', 'Floor price', 'Minimum odds'),
         key('ledger', 'Paper stake', '% of bank'))),
       box(head('Ledger record', badge(d.rows.length + (d.rows.length === 1 ? ' lock' : ' locks'))), rows.length ? null : note('No locked card yet.'),
@@ -552,11 +563,24 @@ const screens = {
     preview.onclick = () => { if (keep('premiumPreview', premium() ? '0' : '1')) render(); };
     const planned = () => badge('Planned', null, 'off');
     const trial = el('span', '', 'Needs a token');
-    const memberRows = el('div', '', note('Checking membership\u2026'));
-    const access = stored('member') ? box(head('Access'), memberRows, el('div', 'extra', row('Trial state', trial)))
-      : box(head('Access'), input, save, el('div', 'extra', row('Trial state', trial)));
+    const memberRows = el('div', '', note('Not signed in.'));
+    const code = el('input', 'field');
+    code.autocomplete = 'off';
+    code.autocapitalize = 'characters';
+    code.placeholder = 'Invite code';
+    code.setAttribute('aria-label', 'Invite code');
+    const said = el('p', 'muted small', '');
+    const signIn = el('button', 'primary-button', 'Sign in');
+    signIn.onclick = async () => {
+      signIn.disabled = true;
+      try { await join(code.value); render(); }
+      catch (e) { said.textContent = e.message; signIn.disabled = false; }
+    };
+    const access = box(head('Access'), memberRows, code, signIn, said,
+      stored('member') ? null : el('details', '', el('summary', '', 'Use a test token'), input, save),
+      el('div', 'extra', row('Trial state', trial)));
     if (token()) api('/me').then(who => memberRows.replaceChildren(...(who.member_id
-      ? [row('Member', who.member_id), row('Access until', when(who.expires_at_utc)), row('Can record results', who.can_settle ? 'Yes' : 'No')]
+      ? [row('Member', who.member_id), row('Renews on use, until', when(who.expires_at_utc)), row('Can record results', who.can_settle ? 'Yes' : 'No')]
       : [note('Using a pasted test token.')]))).catch(e => memberRows.replaceChildren(note(e.message)));
     const view = el('div', 'toggle');
     const full = stored('detail') === '1';
@@ -567,7 +591,7 @@ const screens = {
     });
     const out = [crest(), el('h1', 'center', 'SETTINGS & HEALTH SUPPORT'),
       el('p', 'muted small center', 'Manage your experience. We\u2019re here to help.'), view,
-      token() ? null : access,
+      stored('member') ? null : access,
       box(head('Settings'), item('issues', 'Notifications', 'Selections and results', planned()),
         item('ledger', 'Odds Format', 'Decimal (AUD)'), item('feedback', 'Language', 'English (AU)'),
         item('settings', 'Appearance', 'Dark only'), item('lock', 'Data & Privacy', 'Your information, your control', planned())),
@@ -579,7 +603,7 @@ const screens = {
         row('Subscription', 'AUD $49/month'), premium() ? note('Trial: every member is PREMIUM ACTIVE. No subscription exists and nothing is charged.') : null,
         preview, secondary('View PREMIUM', '#premium'))];
     try {
-      if (token()) out.push(access);
+      if (stored('member')) out.push(access);
       const [version, ledger] = await Promise.all([api('/version'), api('/ledger')]);
       trial.textContent = ledger.trial_state;
       out.push(el('div', 'extra', note('Version ' + version.commit + ' \u00b7 ' + version.mode)));
@@ -667,4 +691,5 @@ addEventListener('online', () => render());
 addEventListener('offline', () => render());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
 setInterval(poll, 15000);
-join().finally(() => { render(); poll(); });
+render();
+poll();
