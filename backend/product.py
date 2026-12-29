@@ -55,6 +55,10 @@ def board():
     except Exception as exc:
         found["shop_credit"] = None
         print(f"[shop] board left without prices ({type(exc).__name__})", flush=True)
+    # A row priced from the bookmakers shows their price even if nothing else matched.
+    if not found["shop_credit"] and any(leg.get("source") == "book" for row in found["singles"] + found["multis"] + found["best"]
+                                        for leg in row.get("legs", [row])):
+        found["shop_credit"] = dict(shop_prices.CREDIT)
     return jsonify(found)
 
 

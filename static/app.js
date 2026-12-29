@@ -1453,6 +1453,7 @@ async function watchScreen() {
   const boards = await Promise.all(['today', '48h', 'week'].map(h => api('/boards?horizon=' + h).catch(() => null)));
   const now = new Map();
   boards.filter(Boolean).forEach(d => d.singles.forEach(r => (r.legs || [r]).forEach(l => now.set(watchKey(l), l.price))));
+  const credit = (boards.find(d => d && d.shop_credit) || {}).shop_credit; // any price here may be a bookmaker's
   const list = Object.entries(watchList()).sort((a, b) => String(a[1].start).localeCompare(String(b[1].start)));
   const card = ([key, w]) => {
     const price = now.get(key), moved = price && w.price ? (price / w.price - 1) * 100 : null, left = minutesTo(w.start);
@@ -1464,7 +1465,7 @@ async function watchScreen() {
       moved !== null && Math.abs(moved) >= 5 ? row('Price alert', (moved > 0 ? 'Out ' : 'In ') + Math.abs(moved).toFixed(0) + '%') : null, remove);
   };
   return [brand(), title('Watch List'), jediMenu('watch'), note('Alerts show while the app is open. Nothing is sent to your phone when it is closed.'),
-    ...(list.length ? list.map(card) : [box(empty('Nothing watched yet. Tap Watch on any row on Boards.'))])];
+    ...(list.length ? list.map(card) : [box(empty('Nothing watched yet. Tap Watch on any row on Boards.'))]), creditLine(credit)];
 }
 // How many ways a boxed bet can come in, from how many runners are picked.
 const BOXED = [['Quinella', 2, false], ['Exacta', 2, true], ['Trifecta', 3, true], ['First four', 4, true]];
