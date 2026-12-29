@@ -1,4 +1,4 @@
-"""The History pick: dogs and thoroughbreds only, from Betfair's free past results.
+"""The History pick: local harness results and archived dog and thoroughbred results.
 No price goes into the pick. The data is downloaded by the server itself and kept
 in a temporary file; none of it is stored in this repository or sent anywhere.
 Weights were fitted to July 2024 - November 2026."""
@@ -181,14 +181,15 @@ def make_picks(conn, db, now):
 def run(conn, now):
     """Called each cycle. Only on the server: the first call starts the download."""
     global _builder
+    local = harness(conn, now)
     if not STORE.exists():
         if os.environ.get("RENDER") and not (_builder and _builder.is_alive()):
             _builder = threading.Thread(target=_build_quietly, daemon=True)
             _builder.start()
-        return 0
+        return local
     db = sqlite3.connect(STORE)
     try:
-        made = make_picks(conn, db, now)
+        made = local + make_picks(conn, db, now)
     finally:
         db.close()
     if made:
@@ -203,3 +204,39 @@ def saved(conn, market_id):
     out = conn.execute("SELECT 1 FROM scratching WHERE market_id = ? AND runner = ?",
                        (market_id, row[0])).fetchone()
     return {"runner": row[0], "chance": row[1], "scratched": bool(out)}
+
+
+def harness_pick(field):
+    """Smoothed rates against a one-in-field prior. No odds or external archive."""
+    n = len(field)
+    if n < 4 or sum(starts > 0 for _, starts, _ in field) * 2 < n:
+        return None
+    ranked = sorted((((wins + 4 / n) / (starts + 4), name) for name, starts, wins in field), reverse=True)
+    if ranked[0][0] > ranked[1][0] and ranked[0][0] > 1 / n:
+        return ranked[0][1], ranked[0][0] / sum(v for v, _ in ranked)
+
+
+def harness(conn, now):
+    stamp = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = conn.execute("""
+        WITH past AS (
+          SELECT i.selection_id, count(*) starts, sum(CASE WHEN r.status='WINNER' THEN 1 ELSE 0 END) wins
+          FROM runner_id i JOIN market m ON m.market_id=i.market_id
+          JOIN race_result r ON r.market_id=i.market_id AND r.runner=i.runner
+          WHERE m.sport='HRN' AND m.event_start_utc < ? AND r.recorded_at_utc < ?
+          AND r.status IN ('WINNER','LOSER') GROUP BY i.selection_id)
+        SELECT m.market_id, u.name, coalesce(p.starts,0), coalesce(p.wins,0)
+        FROM market m JOIN runner u ON m.market_id=u.market_id LEFT JOIN past p ON u.selection_id=p.selection_id
+        WHERE m.sport='HRN' AND m.event_start_utc > ? AND m.event_start_utc <= ?
+        AND NOT EXISTS (SELECT 1 FROM history_pick WHERE market_id=m.market_id)
+        AND NOT EXISTS (SELECT 1 FROM scratching WHERE market_id=m.market_id AND runner=u.name)
+        AND NOT EXISTS (SELECT 1 FROM race_result WHERE market_id=m.market_id AND runner=u.name AND status='REMOVED')
+        """, (stamp(now),)*3 + (stamp(now + AHEAD),)).fetchall()
+    fields = {}
+    for mid, *entry in rows:
+        fields.setdefault(mid, []).append(entry)
+    picks = [(mid, *pick, stamp(now)) for mid, field in fields.items() if (pick := harness_pick(field))]
+    if picks:
+        with conn:
+            conn.executemany("INSERT OR IGNORE INTO history_pick (market_id, runner, chance, made_at_utc) VALUES (?,?,?,?)", picks)
+    return len(picks)

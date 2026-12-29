@@ -793,6 +793,8 @@ async function pickScreen(id) {
 // The History pick: past results only, no price.
 function historyPickBox(c) {
   const h = c.history_pick;
+  if (!h && c.sport === 'HRN') return box(head('History says'), note('No clear pick from recorded starts yet.'));
+  if (c.sport === 'HRN') return box(head('History says'), row(h.runner, h.scratched ? 'Scratched' : Math.round(h.chance * 100) + '%'), note('Local harness results only. Experimental, uncalibrated.'));
   if (!h) return null;
   return box(head('History says'), row(h.runner, h.scratched ? 'Scratched' : Math.round(h.chance * 100) + '%'),
     note(c.sport === 'GRY' ? 'Past results only. Tested on 2026 dog races it won 27%; the price favourite won 44%.'

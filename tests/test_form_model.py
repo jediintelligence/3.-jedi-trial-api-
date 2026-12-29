@@ -57,3 +57,34 @@ def test_later_results_never_change_the_figures(tmp_path):
     before = form_model.features(db, "GRY", field, "Angle Park", 342, day)[0]
     db.execute("UPDATE run SET won = 1 - won WHERE day >= ?", (day,))
     assert form_model.features(db, "GRY", field, "Angle Park", 342, day)[0] == before
+
+
+def test_harness_abstains_on_sparse_history_and_ties():
+    field = [('A', 2, 1), ('B', 0, 0), ('C', 0, 0)]
+    assert form_model.harness_pick(field + [('D', 0, 0)]) is None
+    assert form_model.harness_pick(field + [('D', 2, 1)]) is None
+    assert form_model.harness_pick(field + [('D', 2, 0)])[0] == 'A'
+
+
+def test_harness_only_uses_earlier_recorded_results(tmp_path, monkeypatch):
+    import db
+    from datetime import datetime, timezone
+    from tests.test_locker import add
+    monkeypatch.setenv("JEDI_PHASE4_DB", str(tmp_path / 'history.sqlite'))
+    db.init_db()
+    c = db.connect()
+    add(c, 'H', 10)
+    add(c, 'OLD', -120)
+    c.execute("UPDATE market SET sport='HRN'")
+    for i in range(4):
+        c.execute("INSERT INTO runner(market_id, selection_id, name) VALUES ('MH',?,?)", (i, str(i)))
+        c.execute("INSERT INTO runner_id VALUES ('MOLD',?,?)", (i, str(i)))
+        c.execute("INSERT INTO race_result VALUES ('MOLD',?,?,?)",
+                  (str(i), 'WINNER' if i == 0 else 'LOSER', '2099-01-01T00:00:00Z'))
+    now = datetime.now(timezone.utc)
+    assert form_model.harness(c, now) == 0
+    c.execute("UPDATE race_result SET recorded_at_utc='2020-01-01T00:00:00Z'")
+    assert form_model.harness(c, now) == 1
+    assert form_model.harness(c, now) == 0
+    assert form_model.saved(c, 'MH')['runner'] == '0'
+    c.close()
