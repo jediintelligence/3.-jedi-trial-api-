@@ -43,3 +43,22 @@ def test_each_season_is_asked_once_and_ratings_follow_results(monkeypatch):
 def test_a_forecast_never_sees_its_own_result():
     _, scored = afl.rate([(2023, "Eagles", "Dockers", 10, 200, 100)])
     assert scored == [(afl.chance(afl.START, afl.START), 0.0)]
+
+
+def test_freeze_once_and_score_draw(monkeypatch):
+    fetch_all(monkeypatch, [])
+    def check(c):
+        at = 1999999999
+        c.execute("UPDATE afl_game SET year=2026 WHERE game_id=2")
+        c.execute("UPDATE afl_source SET received_epoch=? WHERE year=2027", (at,))
+        afl.freeze(c, at)
+        afl.freeze(c, at)
+        assert afl.live(c, at)["n"] == 0
+        start = datetime.fromtimestamp(at+1, timezone.utc).isoformat()
+        assert afl.matched(c, start, ["Dockers", "Eagles"])["Eagles"] > .5
+        assert afl.matched(c, start, ["Other", "Eagles"]) is None
+        c.execute("UPDATE afl_game SET complete=100 WHERE game_id=3")
+        assert afl.live(c, at+2)["n"] == 1
+        c.execute("UPDATE afl_game SET away='Other' WHERE game_id=3")
+        assert afl.live(c, at+2)["n"] == 0
+    store.run(check)

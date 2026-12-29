@@ -53,6 +53,10 @@ def refresh(conn, now=None):
                 conn.execute("DELETE FROM afl_game WHERE game_id = ?", (row[0],))
                 conn.execute("INSERT INTO afl_game (game_id, year, round, start_epoch, home, away, home_score, "
                              "away_score, complete) VALUES (?,?,?,?,?,?,?,?,?)", row)
+            if found:
+                conn.execute("DELETE FROM afl_source WHERE year=?", (year,))
+                conn.execute("INSERT INTO afl_source VALUES (?,?)", (year, int(now.timestamp())))
+                freeze(conn, int(now.timestamp()))
         return year, len(found)
     return None
 
@@ -83,23 +87,66 @@ def rate(games):
     return ratings, scored
 
 
+def freeze(conn, at):
+    """Freeze once within 48 hours. Only the successfully refreshed fixtures qualify."""
+    games = conn.execute("SELECT year, home, away, home_score, away_score, complete FROM afl_game "
+                         "WHERE start_epoch < ? AND complete=100 AND home_score IS NOT NULL "
+                         "AND away_score IS NOT NULL ORDER BY start_epoch, game_id", (at,)).fetchall()
+    ratings, _ = rate(games)
+    if not games:
+        return
+    for gid, year, h, a, start in conn.execute(
+            "SELECT game_id,g.year,home,away,start_epoch FROM afl_game g JOIN afl_source s ON s.year=g.year "
+            "WHERE complete=0 AND start_epoch>? AND start_epoch<=? AND received_epoch=?",
+            (at, at + 172800, at)).fetchall():
+        if h not in ratings or a not in ratings or games[-1][0] < year - 1:
+            continue
+        carry = CARRY if year > games[-1][0] else 1
+        p = chance(START + carry*(ratings[h]-START), START + carry*(ratings[a]-START))
+        conn.execute("INSERT OR IGNORE INTO afl_forecast VALUES (?,?,?,?,?,?,1)", (gid,h,a,start,at,p))
+
+
+def live(conn, at):
+    rows = conn.execute("SELECT f.probability,g.home_score,g.away_score FROM afl_forecast f JOIN afl_game g "
+                        "ON g.game_id=f.game_id AND g.home=f.home AND g.away=f.away AND g.start_epoch=f.start_epoch "
+                        "WHERE g.complete=100 AND g.start_epoch<? AND g.home_score IS NOT NULL "
+                        "AND g.away_score IS NOT NULL", (at,)).fetchall()
+    pairs = [(p, .5 if h == a else float(h > a)) for p,h,a in rows]
+    n = len(pairs)
+    return {"n": n, "brier": round(sum((p-y)**2 for p,y in pairs)/n, 4) if n else None,
+            "loss": round(-sum(y*math.log(p)+(1-y)*math.log1p(-p) for p,y in pairs)/n, 4) if n else None}
+
+
 def report(conn, now=None):
     now = now or datetime.now(timezone.utc)
     ratings, scored = rate(conn.execute(
-        "SELECT year, home, away, home_score, away_score, complete FROM afl_game ORDER BY start_epoch, game_id"
+        "SELECT year, home, away, home_score, away_score, complete FROM afl_game WHERE start_epoch<? ORDER BY start_epoch, game_id", (now.timestamp(),)
     ).fetchall())
     n = len(scored)
     decided = [(p, r) for p, r in scored if r != 0.5]
-    coming = conn.execute("SELECT home, away, start_epoch FROM afl_game WHERE complete = 0 AND start_epoch > ? "
-                          "ORDER BY start_epoch LIMIT 9", (now.timestamp(),)).fetchall()
+    coming = conn.execute("SELECT g.home, g.away, g.start_epoch,f.probability,f.made_epoch FROM afl_game g LEFT JOIN afl_forecast f ON f.game_id=g.game_id AND f.start_epoch=g.start_epoch AND f.home=g.home AND f.away=g.away WHERE complete = 0 AND g.start_epoch > ? "
+                          "ORDER BY g.start_epoch LIMIT 9", (now.timestamp(),)).fetchall()
     return {
-        "on": bool(contact()), "games": n,
+        "live": live(conn, now.timestamp()), "on": bool(contact()), "games": n,
         "picked": round(100 * sum((p > 0.5) == (r == 1) for p, r in decided) / len(decided), 1) if decided else None,
         "home_won": round(100 * sum(r == 1 for _, r in decided) / len(decided), 1) if decided else None,
         "log_loss": round(-sum(r * math.log(p) + (1 - r) * math.log(1 - p) for p, r in scored) / n, 3) if n else None,
         "brier": round(sum((p - r) ** 2 for p, r in scored) / n, 3) if n else None,
         "teams": [[team, round(r)] for team, r in sorted(ratings.items(), key=lambda x: -x[1])],
         "coming": [{"home": h, "away": a, "at": start,
-                    "home_chance": round(100 * chance(ratings.get(h, START), ratings.get(a, START)))}
-                   for h, a, start in coming],
+                    "made": made, "pick": (h if p > .5 else a) if p and p != .5 else None,
+                    "home_chance": round(100 * (p or chance(ratings.get(h, START), ratings.get(a, START))))}
+                   for h, a, start, p, made in coming],
     }
+
+
+def matched(conn, start, names):
+    """Only an exact two-team, same-start match can use a frozen pick."""
+    if not start or len(names) != 2:
+        return None
+    epoch = datetime.fromisoformat(start.replace("Z", "+00:00")).timestamp()
+    rows = conn.execute("SELECT f.home,f.away,f.probability FROM afl_forecast f JOIN afl_game g "
+                        "ON f.game_id=g.game_id AND f.home=g.home AND f.away=g.away AND f.start_epoch=g.start_epoch "
+                        "WHERE f.start_epoch=? AND g.complete=0", (epoch,)).fetchall()
+    matches = [{h: p, a: 1-p} for h,a,p in rows if {h,a} == set(names)]
+    return matches[0] if len(matches) == 1 else None

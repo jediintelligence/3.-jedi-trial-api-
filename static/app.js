@@ -552,7 +552,7 @@ function boardRow(r, n, commission) {
   return el('section', 'card board-row',
     el('div', 'head', el('span', 'mark', String(n)), el('span', 'price side', dollars(price))),
     ...legs.map(l => el('div', 'leg', el('strong', '', l.runner),
-      el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, kindWords(l), startAt(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
+      el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, l.afl_model ? 'AFL Elo • paper' : kindWords(l), startAt(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
     el('div', 'head', value), evidenceBars(p, price, (p * 100).toFixed(1) + '% chance \u2022 see why'),
     r.shop ? shopBlock(r.shop, multi) : note('Win comparison unavailable.'),
     shopBlock(r.shop_place, false, true),
@@ -716,7 +716,7 @@ const boardTime = rows => {
 const HORIZONS_SHOWN = [['today', 'TODAY'], ['48h', '48 HOURS'], ['week', 'WEEK']];
 // What each sport's picks rest on today.
 const SPORT_BASIS = {TB: 'Price plus a simple form rule when a racecard arrives. Not yet proven.', HRN: 'Price plus a simple form rule when a racecard arrives. Not yet proven.',
-  GRY: 'No greyhound form source. Picks follow the market favourite.', AFL: 'Price only. No team data is loaded.', NRL: 'Price only. No team data is loaded.',
+  GRY: 'No greyhound form source. Picks follow the market favourite.', AFL: 'Exact team and time matches use frozen AFL ratings. Other fixtures follow prices.', NRL: 'Price only. No team data is loaded.',
   NBA: 'Price only. No team data is loaded.', TENNIS: 'Price only. No player data is loaded.', CRICKET: 'Price only. No team data is loaded.',
   COMBAT: 'Price only. No fighter data is loaded.'};
 const HELP = [['What this app is', 'A paper journal for sports picks. It never places a bet or holds money.'],
@@ -1132,16 +1132,16 @@ function recordBox(r) {
     r.without_evidence ? note('Locked before the full inputs were saved, so they cannot be rebuilt: ' + r.without_evidence + '.') : null);
 }
 
-// AFL team ratings worked out on the server from scores alone. Shadow only: no pick uses them.
+// Pre-game forecasts are frozen separately from historical scores.
 function aflBox(a) {
   if (!a) return null;
-  const top = head('AFL ratings', badge('SHADOW', null, 'off'));
-  if (!a.games) return box(top, note(a.on ? 'Loading past seasons.' : 'Off until a contact email is added for the free score service.'));
-  return box(top, row('Past games tested', String(a.games)), row('Winner picked', a.picked + '%'), row('Home team won', a.home_won + '%'),
-    row('Log loss (lower is better, a coin is 0.693)', String(a.log_loss)),
-    ...a.coming.map(g => row(g.home + ' v ' + g.away, g.home_chance + '% home')),
+  const top = head('AFL model', badge('PAPER', null, 'off'));
+  if (!a.teams.length) return box(top, note(a.on ? 'Loading past seasons.' : 'Off until a contact email is added for the free score service.'));
+  return box(top, row('Frozen forecasts scored', String(a.live.n)), a.live.n ? note('Brier ' + a.live.brier + ' • Log loss ' + a.live.loss + ' • Draws count half') : null, row('Past games tested', String(a.games)), row('Winner picked', a.picked == null ? dash : a.picked + '%'), row('Home team won', a.home_won == null ? dash : a.home_won + '%'),
+    row('Log loss (lower is better, a coin is 0.693)', a.log_loss == null ? dash : String(a.log_loss)),
+    ...a.coming.map(g => row(g.home + ' v ' + g.away, (g.made ? (g.pick || 'Even') + ' • ' : 'Preview • ') + g.home_chance + '% home')),
     ...a.teams.map(([team, rating], i) => row((i + 1) + '. ' + team, String(rating))),
-    note('From scores only. No injuries, teams or prices. No pick uses this and it has not been compared with betting odds.'),
+    note('From scores only. No injuries, teams or prices. Only frozen picks count toward prospective scores. No edge proven.'),
     note('AFL fixture and score data sourced from Squiggle.'));
 }
 

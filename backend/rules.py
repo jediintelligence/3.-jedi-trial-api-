@@ -18,6 +18,17 @@ def _prices(sheet, market_id):
 
 
 def _market(sheet, market_id):
+    if sheet["scope"] != "SHARED":
+        if sheet["name"] == "AFL_FORM":
+            from backend import afl, dispatch, store
+            def forecast(conn):
+                row = conn.execute("SELECT event_start_utc FROM market WHERE market_id=? AND sport='AFL'",
+                                   (market_id,)).fetchone()
+                return afl.matched(conn, row[0], dispatch.live_runners(conn, market_id)) if row else None
+            pick = store.run(forecast)
+            if pick:
+                return _answer(pick, note="Frozen AFL team ratings. Draws count half.")
+        return _answer(note="No independent sport forecast available.")
     prices = _prices(sheet, market_id)
     book = fusion.devig(prices)[0] if prices else None
     if not book:

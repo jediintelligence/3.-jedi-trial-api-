@@ -6,7 +6,7 @@ probability from the market and says MARKET-ONLY.
 from datetime import datetime, timedelta, timezone
 from itertools import combinations
 
-from backend import markets, store
+from backend import afl, markets, store
 
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 PERTH = timezone(timedelta(hours=8))
@@ -66,7 +66,11 @@ def entries(conn, horizon, now, commission):
             continue
         mids = {r: row["mids"][r] for r in prices}
         pick = picks.get(market_id)
-        if pick and pick[0] in prices and pick[1]:
+        forecast = afl.matched(conn, row["event_start_utc"], prices) if row["sport"] == "AFL" else None
+        if forecast and max(forecast.values()) > .5:
+            runner = max(forecast, key=forecast.get)
+            p, market_only = forecast[runner], False
+        elif pick and pick[0] in prices and pick[1]:
             runner, p, market_only = pick[0], pick[1], False
         else:
             runner = min(prices, key=lambda r: (prices[r], r))
@@ -77,7 +81,7 @@ def entries(conn, horizon, now, commission):
                     "event": where, "market": row["market_name"], "market_type": row["market_type"],
                     "two_way": len(prices) == 2, "start_utc": row["event_start_utc"], "priced_utc": at,
                     "runner": runner, "p": p, "price": price, "ev": p * net(price, commission) - 1,
-                    "market_only": market_only, **_freshness(now, row["event_start_utc"], at)})
+                    "afl_model": bool(forecast and max(forecast.values()) > .5), "market_only": market_only, **_freshness(now, row["event_start_utc"], at)})
     return out
 
 
