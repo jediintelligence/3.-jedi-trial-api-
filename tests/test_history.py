@@ -26,3 +26,12 @@ def test_only_what_was_known_before_the_start_is_read():
     found = store.run(lambda c: history.features(c, now))["1. Fast Jet"]
     assert (found["starts"], found["wins"], found["here_starts"], found["days_since"]) == (1, 1, 1, 10)
     assert found["here_chance"] == 58  # one win in one, pulled toward an even field
+
+
+def test_a_numbered_result_matches_the_plain_racecard_name():
+    db.init_db()
+    race(11, "2026-11-01T10:00:00Z", ("WINNER", "LOSER"), "2026-11-01T11:00:00Z")
+    now = race(12, "2026-11-11T10:00:00Z")
+    store.run(lambda c: c.execute("UPDATE runner SET name = substr(name, 4) WHERE market_id IN ('h.11','h.12')"))
+    found = store.run(lambda c: history.features(c, now))["Fast Jet"]
+    assert (found["starts"], found["wins"]) == (1, 1)

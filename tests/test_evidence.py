@@ -188,3 +188,22 @@ def test_a_clearly_better_method_goes_live_by_itself_and_a_weight_waits(monkeypa
     done = dict(upgrade.score(NOW + timedelta(days=400)))
     assert done["TB_STRUCTURE"] == "PROMOTED" and done["HRN_FORM"] == "PENDING MANUAL"
     assert store.run(lambda c: sheets.current(c, "TB_STRUCTURE"))["guiding_method"] == "Better method."
+
+
+def test_the_longest_waiting_is_asked_first_until_a_day_and_a_half():
+    for market_id, start in (("1.1", -60), ("1.2", -600), ("1.3", -60 * 40)):
+        race(market_id, start=start)
+    assert store.run(lambda c: evidence.due(c, NOW)) == ["1.2", "1.1", "1.3"]
+
+
+def test_a_race_called_off_is_kept_and_not_asked_again():
+    race("1.1")
+
+    class CalledOff(Exchange):
+        def call(self, method, payload):
+            return [{"marketId": "1.1", "status": "CLOSED", "runners": [
+                {"selectionId": 1, "status": "REMOVED"}, {"selectionId": 2, "status": "REMOVED"}]}]
+
+    assert record(CalledOff()) == 0  # no winner is claimed
+    assert store.run(lambda c: evidence.due(c, NOW)) == []
+    assert store.run(lambda c: evidence.scoreboard(c))["same_races"] is not None

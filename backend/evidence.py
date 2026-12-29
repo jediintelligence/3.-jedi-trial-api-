@@ -14,6 +14,7 @@ PERTH = timezone(timedelta(hours=8))
 RESULT_CALLS_A_DAY, RESULT_BATCH = 3, 40
 RESULT_WAIT = timedelta(minutes=20)  # after the start, before asking who won
 RESULT_KEPT = timedelta(days=85)     # Betfair holds runner status for 90
+RESULT_PATIENCE = timedelta(hours=36)  # past this, newer races are asked about first
 SETTLED = ("WINNER", "LOSER", "REMOVED", "PLACED")
 LATE_SECONDS = 120   # a record taken longer after the lock than this says so
 TRACKS = (("market", "Market only"), ("sport", "Sporting only"), ("blend", "Blend in use"), ("ai", "AI reads"),
@@ -67,14 +68,17 @@ LOCKED = "EXISTS (SELECT 1 FROM trial_ticket t WHERE t.market_id = m.market_id A
 
 
 def due(conn, now):
-    """Priced markets that have started and have no result yet: locked ones first, then newest."""
+    """Priced markets that have started and have no result yet: locked ones first, and
+    inside each group the longest waiting. One still unanswered after a day and a half
+    goes behind the rest, so it cannot hold up a place for ever."""
     return [r[0] for r in conn.execute(
         "SELECT m.market_id FROM market m WHERE m.market_type = 'MATCH' AND m.event_start_utc < ? "
         "AND m.event_start_utc > ? "
         "AND EXISTS (SELECT 1 FROM quote_history q WHERE q.market_id = m.market_id) "
         "AND NOT EXISTS (SELECT 1 FROM race_result r WHERE r.market_id = m.market_id) "
-        "ORDER BY CASE WHEN " + LOCKED + " THEN 0 ELSE 1 END, m.event_start_utc DESC LIMIT ?",
-        (_stamp(now - RESULT_WAIT), _stamp(now - RESULT_KEPT), RESULT_BATCH)).fetchall()]
+        "ORDER BY CASE WHEN " + LOCKED + " THEN 0 ELSE 1 END, "
+        "CASE WHEN m.event_start_utc < ? THEN 1 ELSE 0 END, m.event_start_utc, m.market_id LIMIT ?",
+        (_stamp(now - RESULT_WAIT), _stamp(now - RESULT_KEPT), _stamp(now - RESULT_PATIENCE), RESULT_BATCH)).fetchall()]
 
 
 def _ask(conn, client, ids, now, day):
@@ -91,10 +95,13 @@ def _ask(conn, client, ids, now, day):
             found = [(book["marketId"], names[r["selectionId"]], r["status"], _stamp(now))
                      for r in book.get("runners", [])
                      if r.get("selectionId") in names and r.get("status") in SETTLED]
-            if any(f[2] == "WINNER" for f in found):
+            won = any(f[2] == "WINNER" for f in found)
+            # Closed with every runner removed: the race was called off. Kept, so it is not asked about again.
+            off = bool(found) and all(r.get("status") == "REMOVED" for r in book["runners"])
+            if won or off:
                 conn.executemany("INSERT OR IGNORE INTO race_result (market_id, runner, status, recorded_at_utc) "
                                  "VALUES (?,?,?,?)", found)
-                written += 1
+                written += won
     return books, written
 
 

@@ -9,8 +9,9 @@ TEMPORARY = ("HRN",)  # until World Championships is named
 # Betfair event type name -> sport. Any type not listed is ignored.
 EVENT_TYPES = {"Australian Rules": "AFL", "Rugby League": "NRL", "Basketball": "NBA", "Tennis": "TENNIS",
                "Cricket": "CRICKET", "Boxing": "COMBAT", "Mixed Martial Arts": "COMBAT"}
+NO_LEAGUE = "Fights with no league named"  # boxing is often listed without a competition
 # Every name the feed returns is kept. These five start switched on; all else starts off.
-SEEDED = {"AFL": r"^AFL$", "NRL": r"^NRL$", "NBA": r"^NBA( 20\d\d.*)?$", "CRICKET": r"(Big Bash|\bBBL\b)", "COMBAT": r"\bUFC\b",
+SEEDED = {"AFL": r"^AFL$", "NRL": r"^NRL$", "NBA": r"^NBA( 20\d\d.*)?$", "CRICKET": r"(Big Bash|\bBBL\b)", "COMBAT": r"\bUFC\b|Boxing|" + NO_LEAGUE,
           # The summer events and the Slams carry no ATP or WTA in their names. Recheck before January.
           "TENNIS": r"\b(ATP|WTA)\b|Australian Open|French Open|Roland Garros|Wimbledon|US Open|United Cup|"
                     r"Brisbane|Sydney|Adelaide|Melbourne Summer"}

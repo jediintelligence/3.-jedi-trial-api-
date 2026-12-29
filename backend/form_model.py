@@ -15,6 +15,8 @@ import zipfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from backend.history import plain
+
 SOURCE = "https://betfair-datascientists.github.io/data/assets/"
 FILES = ["2024.zip", "2025.zip"] + [f"2026_{m:02d}.csv" for m in range(1, 12)]
 KINDS = {"GRY": "Greyhounds", "TB": "Thoroughbreds"}
@@ -159,10 +161,10 @@ def make_picks(conn, db, now):
                             "ORDER BY selection_id", (market_id,)).fetchall()
         if not metres or not rows:
             continue
-        gone = {r[0] for r in conn.execute(
+        gone = {plain(r[0]) for r in conn.execute(
             "SELECT runner FROM race_result WHERE market_id = ? AND status = 'REMOVED' "
             "UNION SELECT runner FROM scratching WHERE market_id = ?", (market_id, market_id)).fetchall()}
-        rows = [r for r in rows if r[1] not in gone]
+        rows = [r for r in rows if plain(r[1]) not in gone]
         field = []
         for selection, runner, cloth in rows:
             number = re.match(r"\s*(\d+)\.", runner)
@@ -201,9 +203,8 @@ def saved(conn, market_id):
     row = conn.execute("SELECT runner, chance FROM history_pick WHERE market_id = ?", (market_id,)).fetchone()
     if not row:
         return None
-    out = conn.execute("SELECT 1 FROM scratching WHERE market_id = ? AND runner = ?",
-                       (market_id, row[0])).fetchone()
-    return {"runner": row[0], "chance": row[1], "scratched": bool(out)}
+    out = {plain(r[0]) for r in conn.execute("SELECT runner FROM scratching WHERE market_id = ?", (market_id,)).fetchall()}
+    return {"runner": row[0], "chance": row[1], "scratched": plain(row[0]) in out}
 
 
 def harness_pick(field):

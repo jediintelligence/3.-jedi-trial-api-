@@ -6,7 +6,7 @@ from datetime import datetime
 PRIOR_STARTS = 5  # a small record is pulled toward an even field
 
 
-def _plain(name):
+def plain(name):
     return re.sub(r"^\s*\d+\.\s*", "", name or "").strip().lower()
 
 
@@ -28,13 +28,18 @@ def features(conn, market_id):
     sport, start, venue, metres = race[0], race[1], race[2], _metres(race[3])
     field = conn.execute("SELECT name, jockey FROM runner WHERE market_id = ?", (market_id,)).fetchall()
     past = conn.execute(
-        "SELECT r.name, r.jockey, m.venue, m.market_name, m.event_start_utc, x.status, x.recorded_at_utc "
+        "SELECT r.name, r.jockey, m.venue, m.market_name, m.event_start_utc, r.market_id "
         "FROM runner r JOIN market m ON m.market_id = r.market_id "
-        "LEFT JOIN race_result x ON x.market_id = r.market_id AND x.runner = r.name "
         "WHERE m.sport = ? AND m.event_start_utc < ?", (sport, start)).fetchall()
+    # The exchange writes "4. Name" and the racecard writes "Name", so match without the number.
+    results = {(r[0], plain(r[1])): (r[2], r[3]) for r in conn.execute(
+        "SELECT x.market_id, x.runner, x.status, x.recorded_at_utc FROM race_result x "
+        "JOIN market m ON m.market_id = x.market_id WHERE m.sport = ? AND m.event_start_utc < ?",
+        (sport, start)).fetchall()}
+    past = [tuple(p[:5]) + results.get((p[5], plain(p[0])), (None, None)) for p in past]
     out = {}
     for name, jockey in field:
-        mine = [p for p in past if _plain(p[0]) == _plain(name) and p[5] != "REMOVED"]
+        mine = [p for p in past if plain(p[0]) == plain(name) and p[5] != "REMOVED"]
         known = [p for p in mine if p[5] and p[6] < start]  # results in hand before the start
         here = [p for p in known if metres and p[2] == venue and _metres(p[3]) == metres]
         rides = [p for p in past if jockey and p[1] == jockey and p[5] in ("WINNER", "LOSER") and p[6] < start]

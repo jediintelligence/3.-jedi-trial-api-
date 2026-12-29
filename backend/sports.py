@@ -74,7 +74,8 @@ def collect(client, now):
                 "SELECT name, allowed FROM competition WHERE sport = ?", (sport,)).fetchall()}
             new = []
             for market, futures in listed:
-                competition = (market.get("competition") or {}).get("name")
+                competition = (market.get("competition") or {}).get("name") or (
+                    markets.NO_LEAGUE if sport == "COMBAT" else None)
                 if competition and competition not in held:
                     held[competition] = int(markets.seeded(sport, competition))
                     new.append((sport, competition, held[competition], now.strftime(FORMAT)))

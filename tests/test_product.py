@@ -109,11 +109,11 @@ def test_only_mapped_types_and_allowed_competitions_are_stored():
     load()
     assert set(sports.event_types(Client()).values()) == {"AFL", "NRL", "NBA", "TENNIS", "CRICKET", "COMBAT"}
     assert kinds() == {"2.1": "MATCH", "2.3": "LINE", "2.9": "FUTURES", "3.1": "MATCH", "5.1": "MATCH",
-                       "6.1": "MATCH", "7.1": "MATCH"}
+                       "6.1": "MATCH", "7.1": "MATCH", "7.2": "MATCH"}
     counts = {r["id"]: r["markets"] for r in store.run(lambda c: boards.counts(c, NOW))}
-    assert counts["AFL"] == 2 and counts["NBA"] == 0 and counts["COMBAT"] == 1
+    assert counts["AFL"] == 2 and counts["NBA"] == 0 and counts["COMBAT"] == 2
     made = store.run(lambda c: c.execute("SELECT market_id FROM trial_ticket ORDER BY 1").fetchall())
-    assert [r[0] for r in made] == ["2.1", "2.3", "3.1", "5.1", "6.1", "7.1"]  # real tickets, none for futures
+    assert [r[0] for r in made] == ["2.1", "2.3", "3.1", "5.1", "6.1", "7.1", "7.2"]  # real tickets, none for futures
 
 
 def test_two_way_separation_band():
@@ -195,10 +195,10 @@ def test_authorities_are_listed_for_every_sport():
 
 def test_only_the_five_seeded_start_switched_on():
     load(tick=False)
-    assert set(kinds()) == {"2.1", "2.3", "2.9", "5.1", "6.1", "7.1"}  # AFL is on too; NRL Premiership is not "NRL"
+    assert set(kinds()) == {"2.1", "2.3", "2.9", "5.1", "6.1", "7.1", "7.2"}  # AFL is on too; NRL Premiership is not "NRL"
     for sport, name, on in (("NBA", "NBA", True), ("TENNIS", "ATP Brisbane 2027", True), ("TENNIS", "WTA Adelaide", True),
                             ("TENNIS", "ATP Challenger Tour", False), ("CRICKET", "Women's Big Bash League", False),
-                            ("COMBAT", "Boxing Matches", False), ("AFL", "AFL Reserves", False), ("NBA", "Australian NBL", False)):
+                            ("COMBAT", "Boxing Matches", True), ("COMBAT", markets.NO_LEAGUE, True), ("AFL", "AFL Reserves", False), ("NBA", "Australian NBL", False)):
         assert markets.seeded(sport, name) is on, name
     names = {(c["sport"], c["name"]) for c in store.run(sports.competitions)}
     assert ("AFL", "AFL Reserves") in names and ("NBA", "Australian NBL") in names
@@ -677,3 +677,13 @@ def test_wnbl_league_survives_repricing_and_does_not_relabel_nba():
         assert boards.search(conn, 'WNBL', NOW)[0]['market_id'] == 'basket1'
         assert {r['id']: r['markets'] for r in boards.counts(conn, NOW) if r['markets']} == {'NBA': 1, 'WNBL': 1}
     store.run(check)
+
+
+def test_a_fight_with_no_league_is_kept_and_other_sports_are_not(monkeypatch):
+    fight, game = market("7.3", "C v D", None, {"C": 1.4, "D": 3.2}), market("4.2", "E v F", None, {"E": 1.4, "F": 3.2})
+    for listed, _ in (fight, game):
+        del listed["competition"]
+    monkeypatch.setitem(LISTED, "f", [fight])
+    monkeypatch.setitem(LISTED, "c", [game])
+    load(tick=False)
+    assert "7.3" in kinds() and "4.2" not in kinds()

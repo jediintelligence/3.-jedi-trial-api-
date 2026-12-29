@@ -166,6 +166,7 @@ def _attach(conn, found, now):
     for market_id, runner, at in conn.execute(
             "SELECT market_id, runner, detected_at_utc FROM scratching").fetchall():
         scratched.setdefault((market_id, runner), []).append(at)
+    out_plain = {(market_id, history.plain(runner)) for market_id, runner in scratched}
     vetoes = {}
     for market_id, runner, at, reason in conn.execute(
             "SELECT market_id, runner, at_utc, reason FROM agent_veto").fetchall():
@@ -183,7 +184,7 @@ def _attach(conn, found, now):
                 row["pulled"] = next((why for at, why in vetoes.get(key, []) if since < at < start), None)
         pick = picks.get(row["market_id"])
         row["history_pick"] = pick and {"runner": pick[0], "chance": pick[1],
-                                        "scratched": (row["market_id"], pick[0]) in scratched}
+                                        "scratched": (row["market_id"], history.plain(pick[0])) in out_plain}
 
 
 @views.get("/cards")
@@ -212,7 +213,8 @@ def card(ticket_id):
         _gate_line(rows[0])
         rows[0]["pulled"] = last_call.pulled(conn, rows[0])
         rows[0]["history_pick"] = form_model.saved(conn, rows[0]["market_id"])
-        rows[0]["history"] = history.features(conn, rows[0]["market_id"]).get(rows[0]["selection"])
+        rows[0]["history"] = {history.plain(name): held for name, held in
+                              history.features(conn, rows[0]["market_id"]).items()}.get(history.plain(rows[0]["selection"]))
         rows[0]["notes"] = [r[0] for r in conn.execute(
             "SELECT note FROM card_note WHERE market_id = ? ORDER BY at_utc", (rows[0]["market_id"],)).fetchall()]
         return rows[0], [{"name": name, "points": points}

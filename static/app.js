@@ -429,6 +429,21 @@ function todayScreen(data, waitingTracks) {
       premium() ? '#operators/' + encodeURIComponent(c.ticket_id) : cardHash(c)))];
 }
 
+// Today at a glance: what is open, the first multis, and what is switched on.
+async function dashboardBox() {
+  try {
+    const [d, agents] = await Promise.all([api('/boards?horizon=today'), api('/agents/data').catch(() => ({}))]);
+    const next = d.singles.filter(r => r.start_utc > new Date().toISOString()).sort((a, b) => a.start_utc < b.start_utc ? -1 : 1)[0];
+    return box(head('Race day'),
+      row('Next to start', next ? [SPORTS[next.sport] || next.sport, next.event, startAt(next.start_utc)].filter(Boolean).join(' \u2022 ') : dash),
+      row('Open this week', d.rail.filter(x => x.markets).map(x => x.name + ' ' + x.markets).join(', ') || dash),
+      row('Multis in the next 24 hours', String(d.multis.length)),
+      row('New paper picks', agents.engine ? (agents.engine.paused ? 'Paused' : 'On') : dash),
+      ...d.multis.slice(0, 3).map(m => row(multiText(m), dollars(m.price) + ' \u2022 ' + (m.p * 100).toFixed(0) + '%')),
+      note('Mostly market favourites, not predictions. Uncalibrated.'), secondary('Open multis', '#multis'));
+  } catch (e) { return null; }
+}
+
 // A tapped lock: the server fetches this one market again, then locks at that price.
 async function lockBox(c) {
   if (c.price_taken || !ahead(c) || c.gates_failed !== '' || c.veto_reason || !(marketOnly(c) || c.selection_source === 'FUSION')) return null;
@@ -559,6 +574,13 @@ function boardRow(r, n, commission) {
     legs.forEach(l => held ? slip.delete(l.market_id) : slip.set(l.market_id, {...l, shop: !multi && Number(shop.value) > 1 ? Number(shop.value) : null}));
     render(true);
   };
+  const kept = el('p', 'muted small', '');
+  const bank = multi && !r.stale ? el('button', 'primary-button small-button', 'Paper bank ' + dollars(MULTI_STAKE)) : null;
+  if (bank) bank.onclick = () => {
+    const why = bankMulti(r, commission);
+    kept.textContent = why || 'Saved to the paper bank. No real bet was placed.';
+    bank.disabled = !why;
+  };
   return el('section', 'card board-row',
     el('div', 'head', el('span', 'mark', String(n)), el('span', 'price side', dollars(price))),
     ...legs.map(l => el('div', 'leg', el('strong', '', l.runner),
@@ -568,7 +590,7 @@ function boardRow(r, n, commission) {
     r.shop ? shopBlock(r.shop, multi) : note('Win comparison unavailable.'),
     shopBlock(r.shop_place, false, true),
     el('div', 'tabs marks', r.stale ? badge('STALE', null, 'loss') : null, r.market_only ? badge('MARKET-ONLY', null, 'off') : null, legs.some(l => l.source === 'book') ? badge('BOOKMAKER PRICE', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing),
-    shop, one ? watchButton(one) : null, one && one.ticket_id ? secondary('Pick detail', '#pick/' + encodeURIComponent(one.ticket_id)) : null, r.actionable || held ? add : el('span', 'muted small', legs.some(l => l.source === 'book') ? 'No exchange price yet, so it cannot go on the slip.' : 'Can be acted on in the last 30 minutes.'), ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
+    bank, bank ? kept : null, shop, one ? watchButton(one) : null, one && one.ticket_id ? secondary('Pick detail', '#pick/' + encodeURIComponent(one.ticket_id)) : null, r.actionable || held ? add : el('span', 'muted small', legs.some(l => l.source === 'book') ? 'No exchange price yet, so it cannot go on the slip.' : 'The slip opens in the last 30 minutes.'), ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
 }
 function slipBox(d) {
   const legs = [...slip.values()];
@@ -667,6 +689,7 @@ async function boardsScreen() {
     return [first, title('Boards'), jediMenu('boards'), tabs, ...rest];
   }
   const d = await api('/boards?horizon=' + view_.horizon);
+  const early = view_.board === 'multis' ? await soonerMultis(d) : null;
   const rows = d[view_.board].filter(r => !view_.sport || (r.sports || [r.sport]).includes(view_.sport));
   const why = {singles: 'No open market in this window yet.', multis: 'No multi yet. It needs two priced races or matches in this window.',
     best: 'No open market in this window yet.'}[view_.board];
@@ -682,6 +705,7 @@ async function boardsScreen() {
     })),
     toggles(view_.board, [['singles', 'Singles'], ['multis', 'Multis'], ['best', 'Best 20']], v => { view_.board = v; }),
     view_.sport ? note(SPORT_BASIS[view_.sport] || '') : null,
+    early,
     ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(empty(why))]),
     creditLine(d.shop_credit), bookBox(), slipBox(d), await trackBox(), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
 }
@@ -724,7 +748,7 @@ const boardTime = rows => {
   const latest = rows.map(r => r.priced_utc).filter(Boolean).sort().pop();
   return 'BOARD AS AT ' + (latest ? new Date(latest).toLocaleTimeString('en-AU', {timeZone: 'Australia/Perth', hourCycle: 'h23', hour: '2-digit', minute: '2-digit'}) : dash);
 };
-const HORIZONS_SHOWN = [['today', 'TODAY'], ['48h', '48 HOURS'], ['week', 'WEEK']];
+const HORIZONS_SHOWN = [['today', 'NEXT 24H'], ['48h', '24\u201348H'], ['week', '2\u20137 DAYS']];
 // What each sport's picks rest on today.
 const SPORT_BASIS = {TB: 'Price plus a simple form rule when a racecard arrives. Not yet proven.', HRN: 'Price plus a simple form rule when a racecard arrives. Not yet proven.',
   GRY: 'No greyhound form source. Picks follow the market favourite.', AFL: 'Exact team and time matches use frozen AFL ratings. Other fixtures follow prices.', NRL: 'Price only. No team data is loaded.',
@@ -756,14 +780,24 @@ const repeatedLegs = multis => {
   const again = [...seen_].filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1]);
   return again.length ? box(head('Repeated legs'), ...again.map(([name, n]) => row(name, 'in ' + n + ' of ' + multis.length))) : null;
 };
+// A later window can be empty while today's is full: show today's and say so.
+async function soonerMultis(d) {
+  if (d.multis.length || view_.horizon === 'today') return null;
+  const now = await api('/boards?horizon=today');
+  if (!now.multis.length) return null;
+  d.multis = now.multis;
+  d.shop_credit = now.shop_credit;
+  return box(note('No multi in this window yet. These are from the next 24 hours.'));
+}
 async function multisScreen() {
   if (view_.horizon === 'futures') view_.horizon = 'today';
   const d = await api('/boards?horizon=' + view_.horizon);
+  const early = await soonerMultis(d);
   return [brand(), title('Multis'), jediMenu('multis'), el('h2', '', boardTime(d.multis.flatMap(m => m.legs))),
     note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
     toggles(view_.horizon, HORIZONS_SHOWN, v => { view_.horizon = v; }), windowNote(view_.horizon),
     note('A multi\u2019s chance assumes its legs are independent. That has not been proven.'),
-    repeatedLegs(d.multis),
+    early, repeatedLegs(d.multis),
     ...(d.multis.length ? d.multis.map((r, i) => boardRow(r, i + 1, d.commission))
       : [box(empty('No multi yet. It needs two priced races or matches in this window.'))]), creditLine(d.shop_credit), bookBox(), slipBox(d)];
 }
@@ -1476,8 +1510,17 @@ function bankAdd(text, stake, odds, legs) {
 }
 // The next multis go into the paper bank at $5 each: once by itself, and again when tapped.
 const MULTI_STAKE = 5, MULTI_HOURS = 20, MULTI_BANK = 1000;
-async function bankNextMultis() {
-  const engine = (await api('/agents/data')).engine;
+const multiText = m => m.legs.map(l => l.runner).join(' + ');
+// One multi into the paper bank. '' when saved, else why not.
+function bankMulti(m, commission) {
+  if (!readStore('bank', null) && !writeStore('bank', {start: MULTI_BANK, bets: []})) return 'This phone would not save it.';
+  if (readStore('bank', null).bets.some(x => x.status === 'open' && x.text === multiText(m))) return 'Already in the paper bank.';
+  return bankAdd(multiText(m), MULTI_STAKE, netPrice(m.price, m.legs.every(l => l.source === 'book') ? 0 : commission),
+    m.legs.map(l => ({runner: l.runner, market_id: l.market_id})));
+}
+// A tap always works: it is paper and yours. Only the automatic first fill waits for the engine.
+async function bankNextMultis(tapped) {
+  const engine = tapped ? null : (await api('/agents/data')).engine;
   if (engine?.paused) return {added: 0, said: engine.why};
   const d = await api('/boards?horizon=today&hours=' + MULTI_HOURS);
   if (!d.multis.length) return {added: 0, said: 'No priced multi in the next ' + MULTI_HOURS + ' hours yet.'};
@@ -1564,7 +1607,7 @@ async function bankScreen() {
   const told = el('p', 'muted small', '');
   more.onclick = async () => {
     more.disabled = true; told.textContent = 'Adding\u2026';
-    try { const made = await bankNextMultis(); if (made.added) render(true); else told.textContent = made.said; }
+    try { const made = await bankNextMultis(true); if (made.added) render(true); else told.textContent = made.said; }
     catch (e) { told.textContent = e.message; }
     more.disabled = false;
   };
@@ -1661,7 +1704,8 @@ const screens = {
   async today() {
     if (!navigator.onLine) return offlineScreen();
     const found = await api('/tracks').catch(() => ({unmatched: [], owner: false}));
-    return [...await todayScreen(await api('/cards'), found.owner ? found.unmatched.length : 0), toolsBox()];
+    const [first, ...rest] = await todayScreen(await api('/cards'), found.owner ? found.unmatched.length : 0);
+    return [first, await dashboardBox(), ...rest, toolsBox()];
   },
   async locked(id) {
     if (!id) return screens.today();
