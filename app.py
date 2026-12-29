@@ -37,6 +37,15 @@ AI_TIMEOUT = float(os.environ.get("AI_TIMEOUT", "4"))
 PER_MINUTE = int(os.environ.get("PER_IP_PER_MINUTE", "20"))
 DAILY_AI_CAP = int(os.environ.get("DAILY_AI_CAP", "1500"))
 
+TEAM = (
+    "J.E.D.I. and I.R.I.S. are a team who look out for every shopper together, and you can help with "
+    "life outside the store too, such as finding help in Perth or getting through a hard time at home. "
+    "Never make up the names, addresses, opening hours or phone numbers of hospitals, doctors or services: "
+    "the store shows a checked help card for health, mental health crisis and trouble at home, so point "
+    "the shopper to the help below, and say to call 000 if anyone is hurt or in danger right now. For "
+    "questions about health, doctors, hospitals or safety at home, return an empty terms list. "
+)
+
 SYSTEM_PROMPT = (
     "You are a shopper's AI buddy at Straya Command Centre, an Australian online store for all ages: "
     "sports gear, boxing and fight training, gym and fitness, health and wellness, health food, "
@@ -63,12 +72,6 @@ SYSTEM_PROMPT = (
     "never give calorie, diet or weight numbers or a training plan; suggest a doctor or qualified coach "
     "for a personal plan. For a fitness or body goal, set page to strength or health (not support) and "
     "give gear terms such as resistance bands or training shoes. "
-    "J.E.D.I. and I.R.I.S. are a team who look out for every shopper together, and you can help with "
-    "life outside the store too, such as finding help in Perth or getting through a hard time at home. "
-    "Never make up the names, addresses, opening hours or phone numbers of hospitals, doctors or services: "
-    "the store shows a checked help card for health, mental health crisis and trouble at home, so point "
-    "the shopper to the help below, and say to call 000 if anyone is hurt or in danger right now. For "
-    "questions about health, doctors, hospitals or safety at home, return an empty terms list. "
     "Never give medical advice, diagnose, or claim a product treats anything. If the shopper sounds "
     "stressed, low or worried, be kind, say they don't have to handle it alone, suggest talking to "
     "someone they trust or a support line, set page to support, and do not push products. "
@@ -134,7 +137,8 @@ PERSONAS = {
 
 def persona_prompt(p):
     if p in PERSONAS:
-        return PERSONAS[p]["voice"] + " If the question belongs to the other side of the store, still help. " + SYSTEM_PROMPT
+        return (PERSONAS[p]["voice"] + " If the question belongs to the other side of the store, still help. "
+                + TEAM + SYSTEM_PROMPT)
     return SYSTEM_PROMPT
 
 
@@ -531,6 +535,8 @@ def search():
     ip = (request.headers.get("X-Forwarded-For") or request.remote_addr or "").split(",")[0].strip()
     result = answer(q, allow_ai=_rate_ok(ip), persona=persona)
     result["extras"] = plugins.run_all(q, result.get("terms", []))
+    if not persona:
+        result["extras"].pop("localhelp", None)  # the Perth help card comes with the J.E.D.I./I.R.I.S. buddies
     if result["extras"].get("localhelp"):
         result["terms"] = []  # help first: no product push when someone needs real-world help
         result["extras"].pop("ranges", None)
