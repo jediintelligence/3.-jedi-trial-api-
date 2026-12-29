@@ -33,7 +33,7 @@ ALLOWED_ORIGINS = {
     if o.strip()
 }
 MAX_Q = 160
-AI_TIMEOUT = float(os.environ.get("AI_TIMEOUT", "6"))
+AI_TIMEOUT = float(os.environ.get("AI_TIMEOUT", "4"))
 PER_MINUTE = int(os.environ.get("PER_IP_PER_MINUTE", "20"))
 DAILY_AI_CAP = int(os.environ.get("DAILY_AI_CAP", "1500"))
 
@@ -173,6 +173,7 @@ def _ask_gemini(key, model, q):
                 "temperature": 0.2,
                 "maxOutputTokens": 200,
                 "responseMimeType": "application/json",
+                "thinkingConfig": {"thinkingBudget": 0},
             },
         },
         {"x-goog-api-key": key},
@@ -252,6 +253,13 @@ def answer(q, allow_ai=True):
                 reply, terms = parse_ai(fn(q))
                 if terms or reply:
                     return {"mode": "ai", "provider": name, "reply": reply, "terms": terms}
+            except urllib.error.HTTPError as e:
+                detail = ""
+                try:
+                    detail = re.sub(r"[^\w .,:'-]", "", e.read(400).decode("utf-8", "ignore"))[:160]
+                except Exception:
+                    pass
+                app.logger.warning("provider %s failed: HTTP %s %s", name, e.code, detail)
             except (urllib.error.URLError, TimeoutError, ValueError, KeyError,
                     IndexError, TypeError, json.JSONDecodeError, OSError) as e:
                 app.logger.warning("provider %s failed: %s", name, type(e).__name__)
