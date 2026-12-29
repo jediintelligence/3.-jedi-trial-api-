@@ -43,13 +43,14 @@ def test_no_key_means_no_calls(monkeypatch):
     assert shop.attach({"singles": [leg()], "multis": [], "best": []}, "today") is None
 
 
-def test_single_marks_highest_and_drops_old_quotes(feed):
+def test_single_shows_all_but_excludes_old_from_highest(feed):
     feed[0]["/v1/racing/next-to-go"] = [card(8, book("sportsbet", 3.2), book("bet365", 3.4),
                                              book("unibet", 3.6), book("tab", 9.0, stale=True),
                                              book("neds", 9.0, age_seconds=5000))]
     row = leg()
     assert shop.attach({"singles": [row], "multis": [], "best": []}, "today")["text"] == "Prices by PuntersEdge"
-    assert row["shop"]["books"] == [["Sportsbet", 3.2], ["bet365", 3.4]]
+    assert row["shop"]["books"] == [["Sportsbet", 3.2, 30, False], ["bet365", 3.4, 30, False],
+        ["TAB", 9.0, 30, True], ["Neds", 9.0, 5000, True], ["Unibet", 3.6, 30, False]]
     assert row["shop"]["top"] == ["Unibet", 3.6]
 
 
@@ -65,7 +66,7 @@ def test_multi_is_priced_at_one_book(feed):
                                         card(9, book("tab", 2.5))]
     row = {"legs": [leg(), leg(event="Gosford R9")]}
     shop.attach({"singles": [], "multis": [row], "best": []}, "today")
-    assert row["shop"]["books"] == [["TAB", 5.0]]
+    assert row["shop"]["books"] == [["TAB", 5.0, 30, False]]
 
 
 def test_match_odds_and_cache(feed):
@@ -99,7 +100,7 @@ def test_48_hours_uses_best_price(feed):
                                                                           "age_seconds": 6, "stale": False}}]}]
     row = leg()
     shop.attach({"singles": [row], "multis": [], "best": []}, "48h")
-    assert row["shop"] == {"books": [], "top": ["BetRight", 6.5], "age_min": 0}
+    assert row["shop"] == {"books": [["BetRight", 6.5, 6, False]], "top": ["BetRight", 6.5]}
 
 
 def test_unpriced_race_takes_bookmaker_prices(feed):
@@ -123,3 +124,12 @@ def test_unlabelled_australian_races_are_asked_for(feed):
     replies["/v1/racing/next-to-go"] = []
     shop.attach({"singles": [leg()], "multis": [], "best": []}, "today")
     assert any("include_unresolved=true" in url and "country=AU" in url for url in calls)
+
+
+def test_place_market_never_competes_with_win(feed):
+    feed[0]["/v1/racing/next-to-go"] = [card(8, book("tab", 3.0, place_price=1.4),
+                                            book("other", None, place_price=1.8, age_seconds=None))]
+    row = leg()
+    shop.attach({"singles": [row], "multis": [], "best": []}, "today")
+    assert row["shop_place"]["books"] == [["TAB", 1.4, 30, False], ["other", 1.8, None, False]]
+    assert row["shop"]["top"] == ["TAB", 3.0]

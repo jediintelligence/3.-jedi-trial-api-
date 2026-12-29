@@ -4,6 +4,7 @@ Display only: nothing here reaches the engine, a ticket or a result. Off until
 PUNTERSEDGE_API_KEY is set. The key goes in one request header and is never
 logged. A failed call leaves the boards as they were."""
 import json
+import math
 import os
 import re
 import threading
@@ -19,7 +20,7 @@ TTL = 600            # one refresh every ten minutes at most, and only while a b
 CATALOGUE_TTL = 86400
 OLD_SECONDS = 900    # an older quote is not shown
 RESERVE = 500        # credits left unspent
-# Shown in this order. Any other book only counts towards the highest price.
+# Shown in this order. Additional providers follow alphabetically.
 SHOWN = ("Sportsbet", "bet365", "TAB", "TABtouch", "Ladbrokes", "Neds")
 NAMES = {"sportsbet": "Sportsbet", "bet365": "bet365", "bet365_au": "bet365", "tab": "TAB",
          "tabtouch": "TABtouch", "ladbrokes": "Ladbrokes", "ladbrokes_au": "Ladbrokes", "neds": "Neds",
@@ -50,6 +51,9 @@ def _cached(path, ttl=TTL, **params):
     with _lock:
         held = _cache.get(url)
         if held and time.monotonic() - held[0] < ttl:
+            if isinstance(held[1], list):
+                elapsed = int(time.monotonic() - held[0])
+                return [dict(item, _elapsed=elapsed) for item in held[1]]
             return held[1]
         try:
             data = _get(url)
@@ -94,13 +98,27 @@ def _near(a, b, minutes):
     return bool(a and b) and abs(a - b) <= timedelta(minutes=minutes)
 
 
-def _quote(book, price, age, books):
-    if isinstance(price, (int, float)) and price > 1 and not (age or 0) > OLD_SECONDS:
-        name = NAMES.get(book, book)
-        books[name] = (float(price), int(age or 0))
+def _quote(book, price, entry, parent, books):
+    if not book or not isinstance(price, (int, float)) or not math.isfinite(price) or price <= 1:
+        return
+    age = entry.get("age_seconds")
+    updated = _when(entry.get("last_update"))
+    if isinstance(age, (int, float)) and math.isfinite(age) and age >= 0:
+        age = int(age) + parent.get("_elapsed", 0)
+    elif updated:
+        age = max(0, int((datetime.now(timezone.utc) - updated).total_seconds()))
+    else:
+        age = None
+    name = NAMES.get(book, book)
+    old = bool(entry.get("stale") or (age is not None and age > OLD_SECONDS))
+    books[name] = (float(price), age, old)
 
 
-def _race_quotes(leg, cards):
+def _usable(quotes):
+    return [price for price, age, old in quotes.values() if not old and age is not None]
+
+
+def _race_quotes(leg, cards, place=False):
     """{book: (price, age)} for a racing leg, from whichever cards hold its race."""
     found = re.match(r"^(.*?) R(\d+)$", leg["event"] or "")
     if not found:
@@ -116,11 +134,10 @@ def _race_quotes(leg, cards):
                 if _words(horse.get("name")) != runner:
                     continue
                 for entry in horse.get("bookmakers") or []:
-                    if not entry.get("stale"):
-                        _quote(entry.get("key"), entry.get("win_price"), entry.get("age_seconds"), books)
-                best = horse.get("best_win") or {}
-                if best and not best.get("stale"):
-                    _quote(best.get("bookmaker"), best.get("price"), best.get("age_seconds"), books)
+                    _quote(entry.get("key"), entry.get("place_price" if place else "win_price"), entry, race, books)
+                best = horse.get("best_place" if place else "best_win") or {}
+                if best and NAMES.get(best.get("bookmaker"), best.get("bookmaker")) not in books:
+                    _quote(best.get("bookmaker"), best.get("price"), best, race, books)
     return books
 
 
@@ -136,14 +153,12 @@ def _match_quotes(leg, events):
         if not all(t and t in _words(leg["event"]) for t in teams):
             continue
         for entry in event.get("bookmakers") or []:
-            if entry.get("stale"):
-                continue
             for market in entry.get("markets") or []:
                 if market.get("key") != "h2h":
                     continue
                 for outcome in market.get("outcomes") or []:
                     if _words(outcome.get("name")) == runner:
-                        _quote(entry.get("key"), outcome.get("price"), entry.get("age_seconds"), books)
+                        _quote(entry.get("key"), outcome.get("price"), entry, event, books)
     return books
 
 
@@ -171,10 +186,11 @@ def _fetch(horizon, legs):
 
 
 def _show(quotes):
-    top = max(quotes, key=lambda name: quotes[name][0])
-    return {"books": [[name, quotes[name][0]] for name in SHOWN if name in quotes],
-            "top": [top, quotes[top][0]],
-            "age_min": round(max(age for _, age in quotes.values()) / 60)}
+    order = [b for b in SHOWN if b in quotes] + sorted(set(quotes) - set(SHOWN))
+    valid = [b for b in order if not quotes[b][2] and quotes[b][1] is not None]
+    top = max(valid, key=lambda b: quotes[b][0], default=None)
+    return {"books": [[b, *quotes[b]] for b in order],
+            "top": [top, quotes[top][0]] if top else None}
 
 
 BOOK_RANGE = (0.90, 1.60)   # sum of 1/best price: outside this the book is not whole
@@ -190,8 +206,8 @@ def _match_runners(row, events):
         for name in [*teams, "Draw"]:
             quotes = _match_quotes({"market": "Match Odds", "market_type": "MATCH", "runner": name,
                                     "event": row["event"], "start_utc": row["start_utc"]}, [event])
-            if quotes:
-                best[name] = max(price for price, _ in quotes.values())
+            if prices := _usable(quotes):
+                best[name] = max(prices)
     return best
 
 
@@ -213,8 +229,8 @@ def _race_runners(row, cards):
     best = {}
     for name in names.values():
         quotes = _race_quotes({**row, "runner": name}, cards)
-        if quotes:
-            best[name] = max(price for price, _ in quotes.values())
+        if prices := _usable(quotes):
+            best[name] = max(prices)
     return best
 
 
@@ -251,6 +267,11 @@ def attach(built, horizon):
             continue
         each = [_race_quotes(leg, cards) if leg["sport"] in CATEGORY.values()
                 else _match_quotes(leg, events.get(leg["sport"], [])) for leg in parts]
+        if len(parts) == 1 and parts[0]["sport"] in CATEGORY.values():
+            places = _race_quotes(parts[0], cards, place=True)
+            if places:
+                row["shop_place"] = _show(places)
+                shown = True
         both = set(each[0]).intersection(*each[1:])  # a multi is one book's ticket
         if not both:
             continue
@@ -259,7 +280,9 @@ def attach(built, horizon):
             price = 1.0
             for leg in each:
                 price *= leg[name][0]
-            quotes[name] = (round(price, 2), max(leg[name][1] for leg in each))
+            ages = [leg[name][1] for leg in each]
+            quotes[name] = (round(price, 2), None if None in ages else max(ages),
+                            any(leg[name][2] for leg in each))
         row["shop"] = _show(quotes)
         shown = True
     return dict(CREDIT) if shown else None

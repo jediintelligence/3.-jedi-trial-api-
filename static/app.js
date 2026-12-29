@@ -499,15 +499,18 @@ function bookLink(name, cls, text) {
 }
 const bookBox = () => box(head('Betting apps'), el('div', 'tabs', ...Object.keys(BOOK_SITES).map(n => bookLink(n, 'secondary-button small-button'))),
   note('Opens their own site. 18+. No bet is placed in this app. Gambling Help 1800 858 858.'));
-function shopBlock(s, multi) {
+function shopBlock(s, multi, place = false) {
   if (!s) return null;
-  const [best, high] = s.top;
-  const list = s.books.some(([name]) => name === best) ? s.books : [...s.books, s.top];
+  const best = s.top?.[0];
   return el('div', 'shop',
-    el('div', 'row', el('strong', '', 'Highest: ', bookLink(best, 'book')), el('strong', 'num', dollars(high))),
-    ...list.filter(([name]) => name !== best).map(([name, price]) => el('div', 'row', bookLink(name, 'book'), el('span', 'num', dollars(price)))),
-    el('span', 'muted small', (multi ? 'Each leg\u2019s price multiplied. The bookmaker\u2019s multi price can differ. ' : '') +
-      'Seen about ' + Math.max(1, s.age_min) + ' min ago. Check the price before you bet.'));
+    micro(place ? 'Place • separate market' : multi ? 'Multi • same bookmaker' : 'Win • bookmaker prices'),
+    ...s.books.map(([name, price, age, stale]) => {
+      const when = age == null ? 'Age unknown' : age < 60 ? age + 's' : Math.floor(age / 60) + ' min';
+      return el('div', 'row', el('span', '', name === best ? 'Highest fresh · ' : '', name),
+        el('span', 'num', dollars(price), ' · ', stale ? 'Old · ' : '', when));
+    }),
+    note((multi ? 'Multiplied prices, oldest leg shown. ' : '') + 'Feed age at refresh. Old or undated prices excluded from comparison.'),
+    creditLine({text: 'Prices by PuntersEdge', url: 'https://puntersedge.online'}));
 }
 function creditLine(c) {
   if (!c) return null;
@@ -551,7 +554,8 @@ function boardRow(r, n, commission) {
     ...legs.map(l => el('div', 'leg', el('strong', '', l.runner),
       el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, kindWords(l), startAt(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
     el('div', 'head', value), evidenceBars(p, price, (p * 100).toFixed(1) + '% chance \u2022 see why'),
-    shopBlock(r.shop, multi),
+    r.shop ? shopBlock(r.shop, multi) : note('Win comparison unavailable.'),
+    shopBlock(r.shop_place, false, true),
     el('div', 'tabs marks', r.stale ? badge('STALE', null, 'loss') : null, r.market_only ? badge('MARKET-ONLY', null, 'off') : null, legs.some(l => l.source === 'book') ? badge('BOOKMAKER PRICE', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing),
     shop, one ? watchButton(one) : null, one && one.ticket_id ? secondary('Pick detail', '#pick/' + encodeURIComponent(one.ticket_id)) : null, r.actionable || held ? add : el('span', 'muted small', legs.some(l => l.source === 'book') ? 'No exchange price yet, so it cannot go on the slip.' : 'Can be acted on in the last 30 minutes.'), ...legs.filter(l => l.ticket_id).map(l => secondary(multi ? 'Open ' + l.runner : 'Open card', '#card/' + encodeURIComponent(l.ticket_id))));
 }
