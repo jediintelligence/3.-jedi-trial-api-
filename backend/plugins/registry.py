@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 import engine
 import weather
 
-from backend import store
+from backend import store, research
 
 TTL, TIMEOUT, TRIPS, COOL = 60, 5, 3, 300
 _cache, _fails = {}, {}
@@ -108,6 +108,7 @@ def _entry(function, description):
 
 
 PLUGINS = {
+    "get_web_research": _entry(research.read, "Sourced public fixtures, finals or track forecast"),
     "get_live_odds": _entry(_odds, "Latest stored price per runner"),
     "get_weather_track": _entry(_weather, "Estimated track and wind at the start"),
     "get_runner_profile": _entry(_profile, "Racecard rows"),

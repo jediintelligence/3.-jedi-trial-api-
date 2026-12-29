@@ -8,7 +8,7 @@ from flask import Blueprint, Response, g, jsonify, request
 
 import engine
 
-from backend import ondemand, reports
+from backend import ondemand, reports, research
 from backend import afl, coach, dispatch, evidence, privacy, providers, sheets, store, telemetry, upgrade
 
 agents = Blueprint("agents", __name__)
@@ -79,7 +79,7 @@ def overview():
                          "missing": providers.missing(key) if owner else [], **used.get(key, {}),
                          "stale": bool(limit and not providers.fresh(limit, now)),
                          "privacy": privacy.NOTICES[key]})
-        return {"agents": listed, "providers": rows, "switched_off": list(providers.PAID.values()),
+        return {"research": research.sources(conn), "agents": listed, "providers": rows, "switched_off": list(providers.PAID.values()),
                 "used_today": dispatch.used_today(conn, now), "cap": dispatch.CAP,
                 "health": telemetry.engine_health(conn), "sharing": dispatch.may_send(),
                 "near_cap": dispatch.used_today(conn, now) >= 0.8 * dispatch.CAP,

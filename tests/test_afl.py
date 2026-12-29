@@ -62,3 +62,11 @@ def test_freeze_once_and_score_draw(monkeypatch):
         c.execute("UPDATE afl_game SET away='Other' WHERE game_id=3")
         assert afl.live(c, at+2)["n"] == 0
     store.run(check)
+
+
+def test_research_links_are_public_and_timestamped(monkeypatch):
+    from backend import research
+    fetch_all(monkeypatch, [])
+    items = store.run(research.sources)
+    assert items[0]["received"] == NOW.timestamp()
+    assert items[0]["url"] == afl.URL + "q=games&year=2027"

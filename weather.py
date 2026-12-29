@@ -21,6 +21,7 @@ VENUES = {"ascot": (-31.92, 115.93), "belmont": (-31.95, 115.91), "pinjarra": (-
 SOFT_MM, HEAVY_MM = 2.0, 10.0  # UNFITTED: rain in the 24 hours before the start
 WINDY_KMH = 25.0               # UNFITTED
 BACKOFF_FIRST, BACKOFF_MAX = 30 * 60, 6 * 3600  # seconds, doubling after each 429
+_received = {}
 _cache = {}    # (venue, meeting date in Perth) -> hourly forecast: one call a meeting
 _backoff = {"until": 0.0, "wait": 0}
 
@@ -31,6 +32,7 @@ class Backoff(Exception):
 
 def reset():
     _cache.clear()
+    _received.clear()
     _backoff.update(until=0.0, wait=0)
 
 
@@ -49,6 +51,7 @@ def _forecast(venue, day, http):
             "past_days": 1, "forecast_days": 3, "timezone": "UTC", "wind_speed_unit": "kmh"})
         try:
             _cache[(venue, day)] = http(f"{URL}?{query}")["hourly"]
+            _received[(venue, day)] = (int(time.time()), f"{URL}?{query}")
         except urllib.error.HTTPError as exc:
             if exc.code == 429:  # the limit is on our address, so it covers every venue
                 _backoff["wait"] = min(BACKOFF_MAX, _backoff["wait"] * 2 or BACKOFF_FIRST)
@@ -85,3 +88,8 @@ def conditions(venue, start, http=None):
     track = "HEAVY" if rain > HEAVY_MM else "SOFT" if rain >= SOFT_MM else "GOOD"
     return {"rain_mm": round(rain, 1), "wind_kmh": wind, "track": track,
             "wet": rain >= SOFT_MM, "windy": wind >= WINDY_KMH}
+
+
+def sources():
+    return [{"venue": v, "day": str(day), "received": t, "url": url}
+            for (v, day), (t, url) in _received.copy().items()]

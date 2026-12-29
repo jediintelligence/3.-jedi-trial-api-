@@ -867,6 +867,7 @@ const STAFF = [['Master J.E.D.I.', 'MJ', 'Head coach', 'Reviews settled results,
     'Closes the loop. Depends on settled results and shadow reads; a clearly better change to a method or plug-in goes live by itself.']];
 const who = (name, initials) => el('div', 'who', el('span', 'initials', initials), el('strong', '', name));
 const PLUGINS = {get_live_odds: ['Odds', 'The latest stored price for each runner.'],
+  get_web_research: ['Web research', 'Squiggle AFL finals or Open-Meteo track forecasts. Local, read-only.'],
   get_runner_profile: ['Runner', 'Racecard rows: draw, weight, rider and form figures.'],
   get_similar_past_runs: ['Past runs', 'The recent form record for each runner.'],
   get_scratchings: ['Scratchings', 'Runners gone since the last fetch.'],
@@ -975,6 +976,10 @@ async function pluginsScreen() {
   const holders = tool => [...d.agents.filter(a => a.plugins.includes(tool)).map(a => roleOf(a.name)).filter(Boolean).map(r => r.name),
     ...Object.keys(IN_CODE).filter(k => IN_CODE[k].includes(tool)).map(k => roleOf(k).name)];
   return [brand(), title('Plugins'), jediMenu('plugins'), note('Every tool an agent can carry, and who holds it now.'),
+    box(head('Web research'), note('Last successful fetch • local time • private trial'), ...(d.research?.length ? d.research.map(s => {
+      const link = el('a', 'small', s.title); link.href = s.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      return el('div', 'note-row', link, note(new Date(s.received * 1000).toLocaleString()));
+    }) : [note('No sources fetched yet.')] )),
     ...Object.entries(PLUGINS).map(([tool, [name, text]]) => box(el('strong', '', name), el('p', 'small', text),
       note(holders(tool).join(', ') || 'Nobody holds it.'))),
     secondary('All agents', '#agents')];
