@@ -47,6 +47,11 @@ def shadow(active, names, incumbent, runners, market_id, cycle):
         if not found or store.run(lambda c: dispatch.used_today(c, dispatch._clock())) >= dispatch.CAP // 2:
             continue
         proposal = found[0]
+        # One read per race is kept (the table holds one row per race), so a race
+        # already read is not asked again: a repeat call spends the free daily cap for nothing.
+        if store.run(lambda c: c.execute("SELECT 1 FROM shadow_read WHERE proposal_id = ? AND market_id = ?",
+                                         (proposal["proposal_id"], market_id)).fetchone()):
+            continue
         changed = {**active[name], proposal["field"]: json.loads(proposal["value"])}
         answer, _, _ = dispatch.ask(f"{name}~shadow", changed["model_role"], dispatch.chain_for(changed),
                                  dispatch.system_prompt([changed]),

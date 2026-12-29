@@ -299,3 +299,23 @@ def test_afl_plugin_boundary():
     for tool in dispatch.PRICED:
         with pytest.raises(ValueError):
             store.run(lambda c: upgrade.propose(c, "AFL_FORM", "plugins", [tool], "test"))
+
+
+def test_shadow_does_not_ask_again_for_a_race_already_read(tmp_path, monkeypatch):
+    """A challenger is read once per race; later fetch cycles must not spend calls on it."""
+    import json
+    import db
+    from backend import dispatch, store, upgrade
+    monkeypatch.setenv("JEDI_PHASE4_DB", str(tmp_path / "shadow.sqlite"))
+    db.init_db()
+    store.run(lambda c: c.execute(
+        "INSERT INTO agent_proposal (proposal_id, agent, field, value, reason, status, made_at_utc) "
+        "VALUES ('P','TB_FORM','plugins','[]','test','SHADOW','2026-12-29T00:00:00Z')"))
+    store.run(lambda c: c.execute(
+        "INSERT INTO shadow_read (proposal_id, market_id, incumbent, challenger, read_at_utc) "
+        "VALUES ('P','M','{}','{}','2026-12-29T00:00:00Z')"))
+    asked = []
+    monkeypatch.setattr(dispatch, "ask", lambda *a, **k: asked.append(a) or (None, None, None))
+    monkeypatch.setattr(dispatch, "used_today", lambda c, now: 0)
+    upgrade.shadow({"TB_FORM": {}}, ["TB_FORM"], {"TB_FORM": {}}, ["x"], "M", "c1")
+    assert asked == []
