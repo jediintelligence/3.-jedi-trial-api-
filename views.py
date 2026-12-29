@@ -152,6 +152,40 @@ def status():
     return jsonify(fetching=scheduler.fetching(), **_read(query))
 
 
+def _attach(conn, found, now):
+    """Price lines, pull notices and history picks for many cards in a fixed number of queries.
+    One query per card costs a round trip each to the database."""
+    lines = {}
+    for market_id, runner, price in conn.execute(
+            "SELECT h.market_id, h.runner, h.price FROM quote_history h JOIN market m ON m.market_id = h.market_id "
+            "WHERE m.event_start_utc > ? ORDER BY h.fetched_at_utc", (now,)).fetchall():
+        lines.setdefault((market_id, runner), []).append(price)
+    picks = {r[0]: (r[1], r[2]) for r in conn.execute(
+        "SELECT market_id, runner, chance FROM history_pick").fetchall()}
+    scratched = {}
+    for market_id, runner, at in conn.execute(
+            "SELECT market_id, runner, detected_at_utc FROM scratching").fetchall():
+        scratched.setdefault((market_id, runner), []).append(at)
+    vetoes = {}
+    for market_id, runner, at, reason in conn.execute(
+            "SELECT market_id, runner, at_utc, reason FROM agent_veto").fetchall():
+        vetoes.setdefault((market_id, runner), []).append((at, reason))
+    for row in found:  # price lines only for races still to run
+        ahead = (row["event_start_utc"] or "") > now
+        row["points"] = lines.get((row["market_id"], row["selection"]), []) if ahead else []
+        _gate_line(row)
+        row["pulled"] = None  # the same rule as last_call.pulled
+        since, start, key = row.get("lock_time_utc"), row.get("event_start_utc"), (row["market_id"], row["selection"])
+        if since and start:
+            if any(since < at < start for at in scratched.get(key, [])):
+                row["pulled"] = "Scratched after it locked."
+            else:
+                row["pulled"] = next((why for at, why in vetoes.get(key, []) if since < at < start), None)
+        pick = picks.get(row["market_id"])
+        row["history_pick"] = pick and {"runner": pick[0], "chance": pick[1],
+                                        "scratched": (row["market_id"], pick[0]) in scratched}
+
+
 @views.get("/cards")
 def cards():
     def query(conn):
@@ -161,14 +195,7 @@ def cards():
         found = _rows(conn, CARD_SQL + OPEN + " AND t.market_type <> 'FUTURES' AND (t.chain_seq IS NOT NULL OR ("
                       "(m.sport IN ('TB','HRN','GRY')) AND (m.event_start_utc IS NULL OR m.event_start_utc > ?)))"
                       " ORDER BY COALESCE(t.event_start_utc, m.event_start_utc)", (engine.now_utc(),))
-        now = engine.now_utc()
-        for row in found:  # price lines only for races still to run
-            ahead = (row["event_start_utc"] or "") > now
-            row["points"] = price_lines(conn, row["market_id"]).get(row["selection"], []) if ahead else []
-        for row in found:
-            _gate_line(row)
-            row["pulled"] = last_call.pulled(conn, row)
-            row["history_pick"] = form_model.saved(conn, row["market_id"])
+        _attach(conn, found, engine.now_utc())
         return {"cards": found,
                 "next_meeting_utc": upcoming}
     return jsonify(_read(query))
