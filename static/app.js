@@ -773,6 +773,7 @@ async function pickScreen(id) {
       box(cell('Market', share(now ? 1 / now : 0), 'Implied by price')),
       box(cell('Engine', marketOnly(c) ? dash : share(c.confidence), marketOnly(c) ? 'Market only' : 'Uncalibrated'))),
     c.pulled ? box(head('Pulled', badge('Do not take', null, 'loss')), note(c.pulled)) : null,
+    historyPickBox(c),
     historyBox(c.history),
     box(head('Voices'), vote('The Book', 'PRICE'),
       ...(team ? [vote(team[2][0] + ' \u2022 Form AI', sport + '_FORM'), vote(team[3][0] + ' \u2022 Structure AI', sport + '_STRUCTURE')] : []),
@@ -783,6 +784,16 @@ async function pickScreen(id) {
       note(c.price_taken ? 'Locked on paper at ' + dollars(c.price_taken) + ', ' + clock(c.lock_time_utc) + '. It cannot be edited.' : 'Not locked.')),
     shopBox(c, now), operatorBox(ops, now),
     secondary('Full card', '#card/' + encodeURIComponent(id))];
+}
+
+// The History pick: past results only, no price.
+function historyPickBox(c) {
+  const h = c.history_pick;
+  if (!h) return null;
+  return box(head('History says'), row(h.runner, Math.round(h.chance * 100) + '%'),
+    note(c.sport === 'GRY' ? 'Past results only. Tested on 2026 dog races it won 27%; the price favourite won 44%.'
+      : 'Past results only. Tested on 2026 thoroughbred races it won 17%; the price favourite won 35%.'),
+    note('Past results to 30 November 2026.'));
 }
 
 // Only what our own records held before the start. No price is used.
@@ -1538,6 +1549,7 @@ const screens = {
       box(head(c.selection), note(raceName(c) + ' \u2022 ' + about(c)),
         note(c.closing_price ? 'Closing price ' + dollars(c.closing_price) : asAt(c)), spark(c.points)),
       c.pulled ? box(head('Pulled', badge('Do not take', null, 'loss')), note(c.pulled)) : null,
+      historyPickBox(c),
       c.veto_reason ? box(head('Blocked', badge('Vetoed', null, 'loss')), note(c.veto_reason)) : null,
       more,
       box(head('AI agents on this pick'), ...(contributors(c).length

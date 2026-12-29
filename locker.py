@@ -128,6 +128,11 @@ def run(conn, now=None):
     except Exception as exc:
         print(f"[evidence] FAILED ({type(exc).__name__})", flush=True)
     try:
+        from backend import form_model
+        form_model.run(conn, now or datetime.now(timezone.utc))
+    except Exception as exc:
+        print(f"[history] FAILED ({type(exc).__name__})", flush=True)
+    try:
         from backend import last_call
         last_call.run(conn, now)
     except Exception as exc:

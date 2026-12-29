@@ -14,7 +14,7 @@ import hard_gates
 import locker
 import probe
 import scheduler
-from backend import history, market_only, racing_authorities
+from backend import form_model, history, market_only, racing_authorities
 from backend import last_call
 
 STATIC = Path(__file__).parent / "static"
@@ -168,6 +168,7 @@ def cards():
         for row in found:
             _gate_line(row)
             row["pulled"] = last_call.pulled(conn, row)
+            row["history_pick"] = form_model.saved(conn, row["market_id"])
         return {"cards": found,
                 "next_meeting_utc": upcoming}
     return jsonify(_read(query))
@@ -183,6 +184,7 @@ def card(ticket_id):
         rows[0]["points"] = lines.get(rows[0]["selection"], [])
         _gate_line(rows[0])
         rows[0]["pulled"] = last_call.pulled(conn, rows[0])
+        rows[0]["history_pick"] = form_model.saved(conn, rows[0]["market_id"])
         rows[0]["history"] = history.features(conn, rows[0]["market_id"]).get(rows[0]["selection"])
         rows[0]["notes"] = [r[0] for r in conn.execute(
             "SELECT note FROM card_note WHERE market_id = ? ORDER BY at_utc", (rows[0]["market_id"],)).fetchall()]
