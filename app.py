@@ -125,7 +125,7 @@ def _post_json(url, payload, headers):
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", **headers},
+        headers={"Content-Type": "application/json", "User-Agent": "straya-ai-search/1.0", **headers},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=AI_TIMEOUT) as r:
