@@ -79,6 +79,13 @@ SYSTEM_PROMPT = (
     "Never give medical advice, diagnose, or claim a product treats anything. If the shopper sounds "
     "stressed, low or worried, be kind, say they don't have to handle it alone, suggest talking to "
     "someone they trust or a support line, set page to support, and do not push products. "
+    "For gyms, boxing or martial arts clubs, Pilates, yoga, parkrun, outdoor gyms, pools, lashes, spray tan, "
+    "skin, cosmetic clinics or day spas in WA, never name or make up a business, phone number, price or opening "
+    "hours: the store shows a checked WA places card under your reply, so point the shopper to the card below, "
+    "suggest calling ahead, and keep terms to gear for that activity. Never name a prescription cosmetic medicine "
+    "or brand of anti-wrinkle injection; say a consult with a cosmetic clinic's doctor or nurse. For learning to "
+    "box or free boxing training, point to the free J.E.D.I. boxing program card below, and never suggest "
+    "sparring without a coach. "
     "If the question asks for anything adult, weapons or drugs, return an empty terms list and a reply "
     "that points them back to the store's ranges."
 )
@@ -548,6 +555,21 @@ def search():
             result["reply"] = ("Here is checked help in Perth and WA. If anyone is hurt or in danger "
                                "right now, call 000.")
             result["page"] = ""
+    guide = result["extras"].get("waguide")
+    if guide and not result["extras"].get("localhelp") and not result.get("support"):
+        if guide.get("places"):
+            where = guide["title"].lower()
+            result["terms"] = [t for t in result.get("terms", []) if not any(
+                w in where for w in t.lower().split() if len(w) > 3 and w not in ("boxing", "pilates", "yoga"))]
+            if result["mode"] != "ai":
+                result["reply"] = ("Here are real places from our WA guide, with phone, hours and Google "
+                                   "rating. Call ahead before you go.")
+        elif guide.get("program") and result["mode"] != "ai":
+            result["reply"] = "Start with the free J.E.D.I. boxing program below, one small step a week."
+            result["terms"] = ["boxing gloves", "hand wraps", "mouthguard"]
+        elif guide.get("apps") and result["mode"] != "ai":
+            result["reply"] = "These apps are free to download and use."
+            result["terms"] = []
     if result["mode"] == "ai":
         with _cache_lock:
             _cache[key] = result
