@@ -707,7 +707,7 @@ async function futuresScreen() {
     ...(offered.length ? offered : [box(note('None loaded yet.'))]), secondary('Back to Ledger', '#ledger')];
 }
 // The engine screens, in the order of the design preview. Names and wording come from it.
-const jediMenu = here => el('div', 'rail', ...[['playroom', 'AI All Stars'], ['boards', 'Boards'], ['multis', 'Multis'], ['watch', 'Watch List'], ['bank', 'Paper Bank'], ['calc', 'Calculators'], ['jedi', 'Master J.E.D.I.'], ['staff', 'Coaching Staff'],
+const jediMenu = here => el('div', 'rail', ...[['playroom', 'AI All Stars'], ['boards', 'Boards'], ['multis', 'Multis'], ['watch', 'Watch List'], ['bank', 'Paper Bank'], ['calc', 'Calculators'], ['jedi', 'Master J.E.D.I.'], ['engine', 'Engine Build'], ['staff', 'Coaching Staff'],
   ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['ledger', 'Ledger'], ['foundations', 'Foundations'], ['reports', 'Reports'], ['help', 'Help']]
   .map(([id, text]) => link((id === here ? 'primary-button' : 'secondary-button') + ' small-button', '#' + id, text)));
 const standby = () => badge('STANDBY \u2022 awaiting activation', null, 'off');
@@ -851,7 +851,7 @@ const STEPS = [['Price check', 'Only fair, complete markets get through.'], ['Th
 const stepRow = ([name, text], i) => el('div', 'gate-row', el('span', 'mark', String(i + 1)), el('div', 'grow', el('strong', '', name), el('span', 'muted small', text)));
 async function jediScreen() {
   const d = await api('/agents/data');
-  return [brand(), title('Master J.E.D.I.'), jediMenu('jedi'), pipelineBox(d),
+  return [brand(), title('Master J.E.D.I.'), jediMenu('jedi'), pausedBanner(d), secondary('Engine Build: coaches and plugins', '#engine'), pipelineBox(d),
     el('div', 'hero', image('/hero-ledger.webp', 'Two gold boxers'), el('div', 'shade', micro('Head coach of the engine'))),
     agentState(d.agents, 'COACH'), secondary('Open Master J.E.D.I.\u2019s sheet', '#sheet/COACH'), box(head('From price to lesson'), ...STEPS.map(stepRow)),
     note('Working today: price check, rule gate, paper lock, ledger. An AI voice counts as STANDBY until it has made a recorded call.'),
@@ -930,6 +930,25 @@ async function staffScreen() {
   const d = await api('/agents/data');
   return [brand(), title('Coaching Staff'), jediMenu('staff'), note('The bench behind every sport. Tap a card to open its sheet.'),
     ...STAFF.map(s => roleOf(s[4])).map(r => opensSheet(r, d.agents, el('p', 'small', r.does)))];
+}
+
+const PLUG_STATE = {ready: 'CONNECTED', key: 'TO CONNECT', permission: 'NEEDS PERMISSION', none: 'NO SOURCE'};
+const plugRow = p => el('div', 'note-row', el('span', 'small', p.name + ' \u2022 ' + p.cost), badge(PLUG_STATE[p.status], null, p.status === 'ready' ? '' : 'off'));
+const pausedBanner = d => d.engine?.paused ? el('div', 'play-bar', el('strong', '', 'BETTING PAUSED'), el('span', '', 'engine being built')) : null;
+// The whole engine on one screen: coaches first, then each sport with what it still needs.
+async function engineScreen() {
+  const d = await api('/agents/data');
+  const e = d.engine;
+  if (!e) return [brand(), title('Engine Build'), jediMenu('engine'), empty('Sign in to see the engine.')];
+  return [brand(), title('Engine Build'), jediMenu('engine'), pausedBanner(d), pipelineBox(d),
+    el('div', 'play-sport', el('h3', '', 'COACHES')), note('They set the orders. The sport AIs carry them out.'),
+    ...e.coaches.map(c => box(head(c.title), el('p', 'small', c.job), c.order ? note('Order to the sport AIs: ' + c.order) : null, ...c.plugins.map(plugRow))),
+    el('div', 'play-sport', el('h3', '', 'SPORT AIs')),
+    ...e.sports.map(s => box(head(s.sport), note('Coaches: ' + s.coaches.join(', ') + '.'),
+      el('p', 'small', 'Form AI looks for: ' + s.form.join('; ') + '.'),
+      el('p', 'small', 'Set-up AI looks for: ' + s.setup.join('; ') + '.'),
+      ...s.plugins.map(plugRow),
+      secondary('Form AI', '#sheet/' + s.code + '_FORM'), secondary('Set-up AI', '#sheet/' + s.code + '_STRUCTURE')))];
 }
 
 async function teamsScreen() {
@@ -1167,7 +1186,7 @@ async function playroomScreen() {
     el('div', 'arena-title', el('span', '', 'GOLD COLOSSEUM \u00b7 SPARTAN HELMET'), el('strong', '', 'AI All Stars')));
   return [top, arena,
     d.throttled || !usable ? el('div', 'play-bar', el('strong', '', 'AGENTS THROTTLED'), el('span', '', 'rules only')) : null,
-    pipelineBox(d),
+    pausedBanner(d), secondary('Engine Build: coaches and plugins', '#engine'), pipelineBox(d),
     el('div', 'play-sport', el('h3', '', 'COACHING STAFF')), note('They direct and check the whole team. Tap one to open its sheet.'),
     ...STAFF.map(s => roleOf(s[4])).map(r => opensSheet(r, d.agents, el('p', 'small', d.charters?.[r.key]?.goal || r.does))),
     micro('Coach feed'), d.notes.length ? el('div', 'play-feed', ...d.notes.map(noteRow)) : empty('No notes yet. The coach reports after settlement.'),
@@ -1454,6 +1473,8 @@ function bankAdd(text, stake, odds, legs) {
 // The next multis go into the paper bank at $5 each: once by itself, and again when tapped.
 const MULTI_STAKE = 5, MULTI_HOURS = 20, MULTI_BANK = 1000;
 async function bankNextMultis() {
+  const engine = (await api('/agents/data')).engine;
+  if (engine?.paused) return {added: 0, said: engine.why};
   const d = await api('/boards?horizon=today&hours=' + MULTI_HOURS);
   if (!d.multis.length) return {added: 0, said: 'No priced multi in the next ' + MULTI_HOURS + ' hours yet.'};
   if (!readStore('bank', null) && !writeStore('bank', {start: MULTI_BANK, bets: []})) return {added: 0, said: 'This phone would not save it.'};
@@ -1953,6 +1974,7 @@ const screens = {
   async jedi() { return jediScreen(); },
   async staff() { return staffScreen(); },
   async teams() { return teamsScreen(); },
+  async engine() { return engineScreen(); },
   async sheet(id) { return sheetScreen(id); },
   async playroom() { return playroomScreen(); },
   async reports() { return reportsScreen(); },

@@ -14,7 +14,7 @@ import auth
 import db
 import engine
 import scheduler
-from backend import racing_authorities
+from backend import intel, racing_authorities
 from backend.api import agents
 from backend.product import product
 from views import PUBLIC_PATHS, views
@@ -277,6 +277,8 @@ def create_ticket(conn, data):
 
 @route("/lock")
 def lock(conn, data):
+    if intel.paused():
+        raise ValueError(intel.PAUSED_WHY)
     d = _fields(data, ("ticket_id", "price_taken"))
     _text(d, "ticket_id")
     vetoed = conn.execute(

@@ -51,3 +51,21 @@ def test_coach_learns_from_an_exchange_loss_once(monkeypatch, tmp_path):
     assert coach.from_exchange() == 1 and coach.from_exchange() == 0
     assert "not official" in store.run(coach.notes)[0]["note"]
     assert store.run(intel.pipeline)[4]["figure"] == 1
+
+
+def test_paused_by_default_and_nothing_locks(monkeypatch):
+    import locker
+    from backend import intel
+    monkeypatch.delenv("BETTING_PAUSED")
+    assert intel.paused()
+    assert locker.lock_due(None) == []
+
+
+def test_every_sport_and_coach_has_known_plugins():
+    from backend import intel
+    found = intel.engine_map()
+    assert {s["code"] for s in found["sports"]} == set(intel.SPORTS)
+    assert all(s["plugins"] and s["coaches"] for s in found["sports"])
+    assert "Coaches' orders" in intel.briefing("GRY_FORM")
+    assert any("first split" in o for o in intel.orders("GRY_FORM"))
+    assert not any("first split" in o for o in intel.orders("TB_FORM"))

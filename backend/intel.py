@@ -2,6 +2,7 @@
 research, and how it has really done. Nothing here changes a pick or a lock.
 
 A source marked False is wanted but not connected. No agent is said to read it."""
+import os
 import time
 
 import engine
@@ -100,7 +101,9 @@ def briefing(name):
     found = charter(name)
     if not found:
         return ""
-    return f"Goal: {found['goal']} Look for: {'; '.join(found['finds'])}."
+    said = f"Goal: {found['goal']} Look for: {'; '.join(found['finds'])}."
+    told = orders(name)
+    return f"{said} Coaches' orders: {' '.join(told)}" if told else said
 
 
 MILESTONES = (("First race scored", lambda n, ahead: n >= 1), ("30 races scored", lambda n, ahead: n >= 30),
@@ -191,3 +194,110 @@ def pipeline(conn):
         {"step": "Changes on trial", "figure": one("SELECT COUNT(*) FROM agent_proposal WHERE status = 'SHADOW'"),
          "unit": "running in shadow"},
     ]
+
+
+PAUSED_WHY = "Betting is paused while the AI engine is built. No new picks are locked."
+
+
+def paused():
+    """On unless switched off, so publishing this is what stops the betting."""
+    return os.getenv("BETTING_PAUSED", "1") != "0"
+
+
+# The coaches set the orders; the sport AIs carry them out. "applies" is the sports
+# each one directs, empty meaning all of them.
+COACHES = (
+    {"code": "COACH", "title": "Head coach", "applies": (),
+     "job": "Reads every miss, writes the lesson, and proposes changes to the other AIs.",
+     "order": "Say which fact you relied on most, and what would have changed your pick.",
+     "plugins": ["Results feed", "Own pick history"]},
+    {"code": "WEATHER", "title": "Weather coach", "applies": ("TB", "HRN", "GRY", "AFL", "NRL", "CRICKET", "TENNIS"),
+     "job": "Tells each outdoor sport when rain, heat or wind changes the contest.",
+     "order": "Check the weather coach first; say if wet or windy conditions change your pick.",
+     "plugins": ["MET Norway forecast", "Official track rating"]},
+    {"code": "SCRATCHINGS", "title": "Injury and team news coach", "applies": (),
+     "job": "Watches scratchings, injuries, suspensions and late changes for every sport.",
+     "order": "Never pick anyone listed as out; lower your view when a key name is in doubt.",
+     "plugins": ["Official scratchings", "Team lists", "Injury reports"]},
+    {"code": "PRICE", "title": "Market coach (Betfair and bookmakers)", "applies": (),
+     "job": "The only one that reads prices. Works from plain rules so prices stay out of outside AI.",
+     "order": "Do not look at prices; judge the contest only.",
+     "plugins": ["Betfair exchange prices", "PuntersEdge bookmaker prices"]},
+    {"code": "FUTURES", "title": "Greyhound and futures coach", "applies": ("GRY",),
+     "job": "Box statistics and early speed for the dogs, and season-long markets for all sports.",
+     "order": "Start with first split and box draw; say when there is no form to judge.",
+     "plugins": ["Greyhound form", "Box statistics", "Season ladders and fixtures"]},
+    {"code": "SKEPTIC", "title": "Sceptic", "applies": (),
+     "job": "Argues the pick loses, without seeing a price.",
+     "order": "Name the one fact most likely to make you wrong.",
+     "plugins": ["Racecard or team sheet"]},
+    {"code": "FENCE", "title": "Gatekeeper (rules)", "applies": (),
+     "job": "Nothing locks unless it passes every gate.",
+     "order": "Give no view when the data is missing or old.",
+     "plugins": ["Stored prices and gates"]},
+    {"code": "FORGE", "title": "Test lab (rules)", "applies": (),
+     "job": "Trials every change in the shadows before it counts.",
+     "order": "",
+     "plugins": ["Shadow reads", "Results feed"]},
+)
+
+# name: (status, cost). Status is ready, key (free or paid sign-up needed),
+# permission (the owner must say yes first) or none (nothing suitable found).
+PLUGINS = {
+    "Racecard": ("ready", "Included with current price plan"),
+    "Betfair exchange prices": ("ready", "Already connected; commercial licence needed to sell"),
+    "PuntersEdge bookmaker prices": ("ready", "Current plan; AI use needs their yes"),
+    "Stored prices and gates": ("ready", "Built in"),
+    "Shadow reads": ("ready", "Built in"),
+    "Own pick history": ("ready", "Built in"),
+    "Racecard or team sheet": ("ready", "Racing only today"),
+    "Squiggle (AFL)": ("ready", "Free"),
+    "Results feed": ("ready", "Exchange results only; not official"),
+    "MET Norway forecast": ("key", "Free, commercial use allowed with credit; not connected yet"),
+    "Official track rating": ("permission", "Racing authorities"),
+    "Official scratchings": ("permission", "Racing authorities; today read from price fetches"),
+    "Team lists": ("permission", "Leagues; no free permitted feed found"),
+    "Injury reports": ("permission", "Leagues; basketball via BallDontLie, tier to be checked"),
+    "Krok Odds racing form": ("key", "Free 50 credits a month, then A$79.99 a month"),
+    "Stewards' reports": ("permission", "Racing authorities; personal use only today"),
+    "Sectional times": ("key", "Krok Odds lists them; coverage to be checked"),
+    "Greyhound form": ("key", "Krok Odds, or ask Greyhound Racing Victoria (FastTrack)"),
+    "Box statistics": ("permission", "Greyhound Racing Victoria or WA"),
+    "Season ladders and fixtures": ("key", "Squiggle for AFL; BallDontLie for basketball"),
+    "BallDontLie": ("key", "Free plan 5 requests a minute, 1 league; paid from US$9.99 a month"),
+    "Cricsheet (past matches)": ("key", "Free, commercial use allowed with credit; not connected yet"),
+    "Cricket fixtures and team news": ("none", "No free permitted feed found"),
+    "NRL results and teams": ("none", "No free permitted feed; write to the NRL"),
+    "Tennis results": ("key", "Paid feed; BallDontLie covers ATP and WTA"),
+    "Fight records": ("key", "BallDontLie has MMA; no boxing source found"),
+}
+
+NEEDS = {
+    "TB": ["Racecard", "Krok Odds racing form", "Sectional times", "Stewards' reports", "Official track rating"],
+    "HRN": ["Racecard", "Krok Odds racing form", "Sectional times", "Stewards' reports"],
+    "GRY": ["Greyhound form", "Box statistics", "Sectional times"],
+    "AFL": ["Squiggle (AFL)", "Team lists", "Injury reports", "MET Norway forecast"],
+    "NRL": ["NRL results and teams", "Injury reports", "MET Norway forecast"],
+    "NBA": ["BallDontLie", "Injury reports"],
+    "TENNIS": ["Tennis results", "MET Norway forecast"],
+    "CRICKET": ["Cricsheet (past matches)", "Cricket fixtures and team news", "MET Norway forecast"],
+    "COMBAT": ["Fight records"],
+}
+
+
+def engine_map():
+    plug = lambda n: {"name": n, "status": PLUGINS[n][0], "cost": PLUGINS[n][1]}
+    return {"paused": paused(), "why": PAUSED_WHY,
+            "coaches": [{"code": c["code"], "title": c["title"], "job": c["job"], "order": c["order"],
+                         "plugins": [plug(n) for n in c["plugins"]]} for c in COACHES],
+            "sports": [{"code": k, "sport": v[0], "form": v[1], "setup": v[2],
+                        "coaches": [c["title"] for c in COACHES if not c["applies"] or k in c["applies"]],
+                        "plugins": [plug(n) for n in NEEDS[k]]} for k, v in SPORTS.items()]}
+
+
+def orders(name):
+    """What the coaches tell this AI. The market coach's line goes to everyone."""
+    sport, _, kind = name.partition("_")
+    if kind not in ("FORM", "STRUCTURE"):
+        return []
+    return [c["order"] for c in COACHES if c["order"] and (not c["applies"] or sport in c["applies"])]

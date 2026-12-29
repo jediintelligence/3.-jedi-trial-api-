@@ -16,6 +16,12 @@ def ai_data_permitted(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def betting_on(monkeypatch):
+    """Locking is tested as switched on; the app itself starts paused."""
+    monkeypatch.setenv("BETTING_PAUSED", "0")
+
+
+@pytest.fixture(autouse=True)
 def no_live_weather(monkeypatch):
     """Tests never call the weather service."""
     import weather

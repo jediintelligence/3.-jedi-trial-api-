@@ -82,7 +82,7 @@ def overview():
                          "missing": providers.missing(key) if owner else [], **used.get(key, {}),
                          "stale": bool(limit and not providers.fresh(limit, now)),
                          "privacy": privacy.NOTICES[key]})
-        return {"research": research.sources(conn), "pipeline": intel.pipeline(conn), "scores": scores,
+        return {"engine": intel.engine_map(), "research": research.sources(conn), "pipeline": intel.pipeline(conn), "scores": scores,
                 "charters": {n: {**intel.charter(n), "achievements": intel.achievements(scores.get(n))}
                              for n in intel.names()}, "agents": listed, "providers": rows, "switched_off": list(providers.PAID.values()),
                 "used_today": dispatch.used_today(conn, now), "cap": dispatch.CAP,

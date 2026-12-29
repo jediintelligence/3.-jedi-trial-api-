@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import engine
 
-from backend import racing_authorities
+from backend import intel, racing_authorities
 
 # Cycles are at least 30 minutes apart, so a window longer than that leaves room
 # for one more quote between the lock and the jump.
@@ -59,6 +59,8 @@ def log_fetch(conn, kind, now=None):
 def lock_due(conn, now=None):
     """Lock every ticket that passed its gates and jumps within the lead. Return their ids."""
     now = now or datetime.now(timezone.utc)
+    if intel.paused():
+        return []
     due = conn.execute(
         "SELECT t.ticket_id, q.fused_price, q.fetched_at_utc, m.event_start_utc "
         "FROM trial_ticket t JOIN market m ON m.market_id = t.market_id "

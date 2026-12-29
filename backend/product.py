@@ -86,6 +86,8 @@ def competitions():
 def tick():
     if not (g.member and g.member.get("owner")):
         return jsonify(error="only the owner can do this"), 403
+    if intel.paused():
+        return jsonify(error=intel.PAUSED_WHY), 409
     data = request.get_json(silent=True) or {}
     sport, name, allow = data.get("sport"), data.get("name"), data.get("allowed")
     if not isinstance(allow, bool):
@@ -117,6 +119,8 @@ def place_track():
 def tap_lock(ticket_id):
     if not (g.member and g.member.get("owner")):
         return jsonify(error="only the owner can do this"), 403
+    if intel.paused():
+        return jsonify(error=intel.PAUSED_WHY), 409
     conn = db.connect()
     try:
         return jsonify(ondemand.lock(conn, ticket_id))
