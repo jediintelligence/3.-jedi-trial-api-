@@ -15,7 +15,9 @@ import urllib.error
 import urllib.request
 from collections import OrderedDict, defaultdict, deque
 
-from flask import Flask, jsonify, request
+from flask import Flask, Response, jsonify, request
+
+import plugins
 
 app = Flask(__name__)
 
@@ -195,7 +197,28 @@ def providers():
             "https://openrouter.ai/api/v1/chat/completions", k,
             os.environ.get("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free"), q,
             {"X-Title": "Straya AI search"})))
+    k = _env("CLOUDFLARE_API_KEY", "PROVIDER_CLOUDFLARE_KEY")
+    acct = _env("CLOUDFLARE_ACCOUNT_ID", "PROVIDER_CLOUDFLARE_ACCOUNT")
+    if k and acct:
+        out.append(("cloudflare", lambda q, k=k, a=acct: _ask_cloudflare(
+            k, a, os.environ.get("CLOUDFLARE_MODEL", "@cf/meta/llama-3.1-8b-instruct"), q)))
     return out
+
+
+def _ask_cloudflare(key, account, model, q):
+    data = _post_json(
+        "https://api.cloudflare.com/client/v4/accounts/" + account + "/ai/run/" + model,
+        {
+            "max_tokens": 200,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": q},
+            ],
+        },
+        {"Authorization": "Bearer " + key},
+    )
+    res = data["result"]["response"]
+    return res if isinstance(res, str) else json.dumps(res)
 
 
 def parse_ai(text):
@@ -230,7 +253,7 @@ def answer(q, allow_ai=True):
                 if terms or reply:
                     return {"mode": "ai", "provider": name, "reply": reply, "terms": terms}
             except (urllib.error.URLError, TimeoutError, ValueError, KeyError,
-                    IndexError, json.JSONDecodeError, OSError) as e:
+                    IndexError, TypeError, json.JSONDecodeError, OSError) as e:
                 app.logger.warning("provider %s failed: %s", name, type(e).__name__)
     terms = keyword_terms(q)
     reply = "Here's what matches your search." if terms else "Try a sport, a fitness goal or a costume idea."
@@ -264,7 +287,13 @@ def cors(resp):
 
 @app.get("/health")
 def health():
-    return jsonify(ok=True, ai=[n for n, _ in providers()])
+    return jsonify(ok=True, ai=[n for n, _ in providers()],
+                   plugins=[p["name"] for p in plugins.listing() if p["on"]])
+
+
+@app.get("/plugins")
+def plugin_list():
+    return jsonify(plugins.listing())
 
 
 @app.get("/search")
@@ -279,6 +308,7 @@ def search():
             return jsonify(_cache[key])
     ip = (request.headers.get("X-Forwarded-For") or request.remote_addr or "").split(",")[0].strip()
     result = answer(q, allow_ai=_rate_ok(ip))
+    result["extras"] = plugins.run_all(q, result.get("terms", []))
     if result["mode"] == "ai":
         with _cache_lock:
             _cache[key] = result
@@ -287,9 +317,37 @@ def search():
     return jsonify(result)
 
 
+NAMES = {"groq": "Groq", "gemini": "Google Gemini", "openrouter": "OpenRouter (free models)",
+         "cloudflare": "Cloudflare Workers AI"}
+
+
+def _esc(t):
+    return (str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;"))
+
+
 @app.get("/")
 def root():
-    return jsonify(service="Straya AI search", use="/search?q=your+question")
+    on = [n for n, _ in providers()]
+    rows = "".join(
+        '<li><span>' + _esc(NAMES[n]) + '</span><b class="' + ("on" if n in on else "off") + '">'
+        + ("Connected" if n in on else "No key") + "</b></li>" for n in NAMES)
+    plug = "".join(
+        '<li><span><strong>' + _esc(p["title"]) + "</strong><br><small>" + _esc(p["description"])
+        + '</small></span><b class="' + ("on" if p["on"] else "off") + '">' + ("On" if p["on"] else "Off")
+        + "</b></li>" for p in plugins.listing())
+    html = """<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Ask Straya engine</title>
+<style>body{margin:0;background:#FAF6EC;color:#211A12;font:16px/1.5 system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:28px 18px}h1{font:700 28px/1.15 Georgia,serif;margin:0 0 6px}
+p{margin:0 0 18px;color:#4A3F31}h2{font:600 12px/1 system-ui;letter-spacing:.2em;text-transform:uppercase;color:#A3124B;margin:26px 0 10px}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}li{display:flex;justify-content:space-between;align-items:center;gap:12px;
+background:#fff;border:1px solid rgba(184,134,11,.45);border-radius:14px;padding:12px 14px}small{color:#6B5F4D}
+b{font-size:12px;letter-spacing:.12em;text-transform:uppercase;padding:5px 10px;border-radius:999px;white-space:nowrap}
+b.on{background:#F6E3A1;color:#6E520C}b.off{background:#EEE8DC;color:#6B5F4D}</style>
+<main><h1>Ask Straya engine</h1><p>The free AI behind the search box on Straya Command Centre.
+It tries each connected AI in turn and falls back to keyword search, so shoppers always get an answer.</p>
+<h2>Free AI</h2><ul>""" + rows + """</ul><h2>Plug-ins</h2><ul>""" + plug + """</ul></main></html>"""
+    return Response(html, mimetype="text/html")
 
 
 if __name__ == "__main__":

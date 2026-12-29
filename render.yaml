@@ -1,0 +1,25 @@
+# Ask Straya engine (branch straya-ai-search only). The AI keys are copied by
+# Render from the jedi-trial-api service on each Blueprint sync; no key is in this file.
+services:
+  - type: web
+    name: straya-ai-search
+    runtime: python
+    repo: https://github.com/jediintelligence/3.-jedi-trial-api-
+    branch: straya-ai-search
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --workers 1 --threads 4 --bind 0.0.0.0:$PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PROVIDER_GROQ_KEY
+        fromService: {name: jedi-trial-api, type: web, envVarKey: PROVIDER_GROQ_KEY}
+      - key: PROVIDER_GEMINI_KEY
+        fromService: {name: jedi-trial-api, type: web, envVarKey: PROVIDER_GEMINI_KEY}
+      - key: PROVIDER_OPENROUTER_KEY
+        fromService: {name: jedi-trial-api, type: web, envVarKey: PROVIDER_OPENROUTER_KEY}
+      - key: PROVIDER_CLOUDFLARE_KEY
+        fromService: {name: jedi-trial-api, type: web, envVarKey: PROVIDER_CLOUDFLARE_KEY}
+      - key: PROVIDER_CLOUDFLARE_ACCOUNT
+        fromService: {name: jedi-trial-api, type: web, envVarKey: PROVIDER_CLOUDFLARE_ACCOUNT}
