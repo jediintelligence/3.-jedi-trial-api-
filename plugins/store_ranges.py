@@ -30,10 +30,18 @@ def _words(text):
     return {w for w in re.findall(r"[a-z]+", text.lower()) if len(w) > 2}
 
 
+GENDERED = {"women", "womens", "men", "mens", "man", "woman", "ladies", "lady", "girls", "girl", "boys", "boy",
+            "guys", "guy", "female", "male", "her", "his"}
+
+
 def run(question, terms):
+    asked = _words(question)
     want = _words(question + " " + " ".join(terms))
     scored = []
     for c in _collections():
+        gendered = _words(c["title"] + " " + c["handle"].replace("-", " ")) & GENDERED
+        if gendered and not (gendered & asked):
+            continue  # the store is unisex: only show a gendered range when the shopper asked for it
         hit = len(want & _words(c["title"] + " " + c["handle"].replace("-", " ")))
         if hit:
             scored.append((hit, c))
