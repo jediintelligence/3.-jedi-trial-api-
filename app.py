@@ -181,28 +181,84 @@ def _ask_gemini(key, model, q):
     return data["candidates"][0]["content"]["parts"][0]["text"]
 
 
+_models = {}
+_models_lock = threading.Lock()
+PREFER = {
+    "groq": ["llama-3.3-70b-versatile", "llama-4-scout", "llama-4-maverick", "gpt-oss-20b", "gpt-oss-120b",
+             "qwen3-32b", "llama3-70b", "llama-3.1-8b-instant", "llama"],
+    "openrouter": ["llama-3.3-70b", "gemma-3-27b", "mistral-small", "qwen", "llama", "gemma", "deepseek"],
+    "gemini": ["flash-lite-latest", "flash-latest", "flash-lite", "flash"],
+}
+SKIP = ("whisper", "guard", "tts", "embed", "vision", "image", "audio", "compound", "orpheus", "prompt")
+
+
+def _get_json(url, headers):
+    req = urllib.request.Request(url, headers={"User-Agent": "straya-ai-search/1.0", **headers})
+    with urllib.request.urlopen(req, timeout=AI_TIMEOUT) as r:
+        return json.loads(r.read(3_000_000).decode())
+
+
+def _pick(name, ids):
+    ids = [i for i in ids if not any(x in i.lower() for x in SKIP)]
+    for want in PREFER[name]:
+        for i in ids:
+            if want in i:
+                return i
+    return ids[0] if ids else None
+
+
+def model_for(name, key):
+    """Free models come and go, so ask each provider which ones it has now (kept 12 hours)."""
+    env = {"groq": "GROQ_MODEL", "openrouter": "OPENROUTER_MODEL", "gemini": "GEMINI_MODEL"}[name]
+    if os.environ.get(env):
+        return os.environ[env]
+    with _models_lock:
+        hit = _models.get(name)
+        if hit and time.time() - hit[1] < 43200:
+            return hit[0]
+    if name == "groq":
+        ids = [m["id"] for m in _get_json("https://api.groq.com/openai/v1/models",
+                                          {"Authorization": "Bearer " + key}).get("data", [])]
+    elif name == "openrouter":
+        ids = [m["id"] for m in _get_json("https://openrouter.ai/api/v1/models", {}).get("data", [])
+               if str(m.get("id", "")).endswith(":free")]
+    else:
+        data = _get_json("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
+                         {"x-goog-api-key": key})
+        ids = [m["name"].split("/", 1)[-1] for m in data.get("models", [])
+               if "generateContent" in m.get("supportedGenerationMethods", []) and "gemini" in m.get("name", "")]
+    model = _pick(name, sorted(ids))
+    if not model:
+        raise ValueError("no free model")
+    with _models_lock:
+        _models[name] = (model, time.time())
+    return model
+
+
+def forget_model(name):
+    with _models_lock:
+        _models.pop(name, None)
+
+
 def providers():
     out = []
     k = _env("GROQ_API_KEY", "PROVIDER_GROQ_KEY")
     if k:
         out.append(("groq", lambda q, k=k: _ask_openai_style(
-            "https://api.groq.com/openai/v1/chat/completions", k,
-            os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant"), q)))
-    k = _env("GEMINI_API_KEY", "PROVIDER_GEMINI_KEY")
-    if k:
-        out.append(("gemini", lambda q, k=k: _ask_gemini(
-            k, os.environ.get("GEMINI_MODEL", "gemini-flash-latest"), q)))
-    k = _env("OPENROUTER_API_KEY", "PROVIDER_OPENROUTER_KEY")
-    if k:
-        out.append(("openrouter", lambda q, k=k: _ask_openai_style(
-            "https://openrouter.ai/api/v1/chat/completions", k,
-            os.environ.get("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free"), q,
-            {"X-Title": "Straya AI search"})))
+            "https://api.groq.com/openai/v1/chat/completions", k, model_for("groq", k), q)))
     k = _env("CLOUDFLARE_API_KEY", "PROVIDER_CLOUDFLARE_KEY")
     acct = _env("CLOUDFLARE_ACCOUNT_ID", "PROVIDER_CLOUDFLARE_ACCOUNT")
     if k and acct:
         out.append(("cloudflare", lambda q, k=k, a=acct: _ask_cloudflare(
             k, a, os.environ.get("CLOUDFLARE_MODEL", "@cf/meta/llama-3.1-8b-instruct"), q)))
+    k = _env("GEMINI_API_KEY", "PROVIDER_GEMINI_KEY")
+    if k:
+        out.append(("gemini", lambda q, k=k: _ask_gemini(k, model_for("gemini", k), q)))
+    k = _env("OPENROUTER_API_KEY", "PROVIDER_OPENROUTER_KEY")
+    if k:
+        out.append(("openrouter", lambda q, k=k: _ask_openai_style(
+            "https://openrouter.ai/api/v1/chat/completions", k, model_for("openrouter", k), q,
+            {"X-Title": "Straya AI search"})))
     return out
 
 
@@ -263,6 +319,8 @@ def answer(q, allow_ai=True):
                 except Exception:
                     pass
                 app.logger.warning("provider %s failed: HTTP %s %s", name, e.code, detail)
+                if e.code in (400, 404):
+                    forget_model(name)
             except (urllib.error.URLError, TimeoutError, ValueError, KeyError,
                     IndexError, TypeError, json.JSONDecodeError, OSError) as e:
                 app.logger.warning("provider %s failed: %s", name, type(e).__name__)
