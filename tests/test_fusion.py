@@ -74,6 +74,13 @@ def test_devig_takes_any_overround_once_half_the_field_is_priced():
     assert fusion.devig({1: 2.0, 2: None, 3: None}) == (None, 0.0)
 
 
+def test_a_half_priced_field_does_not_take_the_unpriced_runners_share():
+    q, _ = fusion.devig({1: 2.0, 2: 4.0, 3: None, 4: None})
+    assert q == pytest.approx({1: 0.5, 2: 0.25})            # not 0.667 and 0.333
+    q, _ = fusion.devig({1: 1.5, 2: 2.0, 3: None})           # already past 1: scaled down
+    assert sum(q.values()) == pytest.approx(1.0)
+
+
 def test_pool_shrinks_toward_market():
     reads = {"a": {1: 0.8, 2: 0.2}}
     assert fusion.pool(reads, None, 0.0)[1] == pytest.approx(0.8)
