@@ -50,3 +50,33 @@ def run(conn, now=None):
         conn.commit()
         out.append(ticket_id)
     return out
+
+
+def outcomes(conn):
+    """Recompute from pre-start notices and current results without editing the ledger."""
+    rows = store.rows(conn, """
+        SELECT t.ticket_id,t.market_id,t.selection,t.lock_time_utc,m.event_start_utc,
+               r.status,o.outcome,
+               (SELECT count(*) FROM race_result w WHERE w.market_id=t.market_id AND w.status='WINNER') winners,
+               (SELECT min(detected_at_utc) FROM scratching s WHERE s.market_id=t.market_id
+                 AND s.runner=t.selection AND s.detected_at_utc>t.lock_time_utc
+                 AND s.detected_at_utc<m.event_start_utc) scratched,
+               (SELECT min(at_utc) FROM agent_veto v WHERE v.market_id=t.market_id AND v.runner=t.selection
+                 AND v.at_utc>t.lock_time_utc AND v.at_utc<m.event_start_utc) veto
+        FROM trial_ticket t JOIN market m ON m.market_id=t.market_id
+        LEFT JOIN race_result r ON r.market_id=t.market_id AND r.runner=t.selection
+        LEFT JOIN trial_result o ON o.ticket_id=t.ticket_id AND o.superseded_by IS NULL AND o.confirm_status='CONFIRMED'
+        WHERE t.chain_seq IS NOT NULL ORDER BY m.event_start_utc DESC""")
+    out = []
+    for row in rows:
+        if not (row["scratched"] or row["veto"]):
+            continue
+        result = row["outcome"]
+        if row["scratched"] or row["status"] == "REMOVED":
+            result = "VOID"
+        elif result not in ("WIN", "LOSS", "VOID"):
+            result = {"WINNER": "DEAD HEAT" if row["winners"] > 1 else "WIN",
+                      "LOSER": "LOSS"}.get(row["status"], "WAITING")
+        out.append({"selection": row["selection"], "at": row["event_start_utc"], "result": result,
+                    "reason": "Scratched" if row["scratched"] else "Veto"})
+    return out

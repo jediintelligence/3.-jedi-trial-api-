@@ -1042,6 +1042,7 @@ async function reportsScreen() {
   return [brand(), title('Reports'), jediMenu('reports'), note('What the stored records show. None of this changes a pick.'),
     recordBox(scores.record),
     aflBox(d.afl),
+    part('Pulled picks • what happened', 'No pulls recorded.', (d.pulled || []).map(p => line(p.selection + ' • ' + startAt(p.at), p.reason + ' • ' + p.result)), 'Confirmed result or exchange fallback. Original paper locks stay in the record.'),
     part('Why picks were stopped', 'Nothing checked in the last two days.',
       [...(s.checked ? [line(s.passed + ' of ' + s.checked + ' passed', 'last two days')] : []), ...s.counts.map(([k, n]) => row(k, String(n))),
         ...s.latest.map(x => line(x.race + ' \u2022 ' + x.runner, x.why))]),
