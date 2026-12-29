@@ -38,21 +38,57 @@ PER_MINUTE = int(os.environ.get("PER_IP_PER_MINUTE", "20"))
 DAILY_AI_CAP = int(os.environ.get("DAILY_AI_CAP", "1500"))
 
 SYSTEM_PROMPT = (
-    "You help shoppers at Straya Command Centre, an Australian online store for all ages "
-    "selling sports gear, boxing and fight training, gym and fitness, health and wellness "
-    "products, and cosplay. Turn the shopper's question into product search terms. "
-    "Reply with JSON only, exactly: "
-    '{"reply": "one friendly sentence, under 20 words, Australian English", '
+    "You are a shopper's AI buddy at Straya Command Centre, an Australian online store for all ages: "
+    "sports gear, boxing and fight training, gym and fitness, health and wellness, health food, "
+    "mental strength, and cosplay gear, outfits and makeup. It ships within Australia. "
+    "Help with anything on the website: finding products, sizes, joining the crew, contacting the store, "
+    "and where to find things. Reply with JSON only, exactly: "
+    '{"reply": "one or two friendly sentences, under 35 words, Australian English", '
+    '"hint": "one short, different shopping or store tip in your own style, under 18 words", '
+    '"page": "", '
     '"terms": ["boxing gloves", "hand wraps"]} '
-    "Give up to 4 terms, most likely first, using plain product words that would appear in "
-    "product titles (for example: boxing gloves, hand wraps, skipping rope, yoga mat). "
+    "terms: up to 4 plain product words that would appear in product titles, most likely first, or [] "
+    "when the question is not about products. page: one of shop, cosplay, health, strength, community, "
+    "join, shop-your-size, support, contact, about, when one of those store pages would help, else empty. "
+    "Never invent prices, delivery times, discounts or store policies; point to the contact page instead. "
     "Everything here is unisex and for every walk of life: never assume or mention whether the shopper "
     "is a girl, guy, man or woman, speak to them as you, and never add gendered words to the search terms "
     "unless the shopper used them first. "
-    "Never give medical advice or health claims. If the question is not about shopping in "
-    "these areas, or asks for anything adult, weapons or drugs, return an empty terms list "
-    "and a reply that points them back to the store's ranges."
+    "Never give medical advice, diagnose, or claim a product treats anything. If the shopper sounds "
+    "stressed, low or worried, be kind, say they don't have to handle it alone, suggest talking to "
+    "someone they trust or a support line, set page to support, and do not push products. "
+    "If the question asks for anything adult, weapons or drugs, return an empty terms list and a reply "
+    "that points them back to the store's ranges."
 )
+
+PAGES = {"shop", "cosplay", "health", "strength", "community", "join", "shop-your-size", "support",
+         "contact", "about"}
+
+SUPPORT_LINES = [
+    {"name": "Emergency", "number": "000", "note": "If you or someone else is in danger right now"},
+    {"name": "Lifeline", "number": "13 11 14", "note": "Talk to someone any time, 24/7"},
+    {"name": "Beyond Blue", "number": "1300 22 4636", "note": "Anxiety, stress or feeling low, 24/7"},
+    {"name": "Kids Helpline", "number": "1800 55 1800", "note": "Ages 5 to 25, 24/7"},
+    {"name": "QLife", "number": "1800 184 527", "note": "LGBTIQ+ peer support, 3pm to 9pm"},
+    {"name": "13YARN", "number": "13 92 76", "note": "Aboriginal and Torres Strait Islander crisis support, 24/7"},
+]
+CRISIS = re.compile(
+    r"suicid|kill (my ?self|me)|end (it all|my life)|take my (own )?life|self[- ]?harm|hurt(ing)? my ?self|"
+    r"cut(ting)? my ?self|don'?t want to (live|be alive|be here)|want to die|no reason to live|better off dead",
+    re.I)
+LOW = re.compile(
+    r"depress|anxi|panic|lonely|alone|hopeless|worthless|can'?t cope|overwhelm|stress|struggl|sad\b|"
+    r"mental health|grief|griev|bullied|burn(ed|t)? out|not ok|not okay|feeling (down|low|bad)",
+    re.I)
+
+
+def support_level(q):
+    if CRISIS.search(q):
+        return "crisis"
+    if LOW.search(q):
+        return "low"
+    return ""
+
 
 PERSONAS = {
     "jedi": {
@@ -62,7 +98,8 @@ PERSONAS = {
         "voice": (
             "You are J.E.D.I., the store's sports coach, the gold glove. Your side of the store is sports, "
             "boxing and fight training, gym and fitness gear and team sports. Speak like a direct, "
-            "encouraging Aussie coach. Lean your search terms toward training gear when the question allows."
+            "encouraging Aussie coach. Lean your search terms toward training gear when the question allows. Your hints are "
+            "short, punchy coach-style tips about gear, sizing or getting started."
         ),
     },
     "iris": {
@@ -73,7 +110,8 @@ PERSONAS = {
             "You are I.R.I.S., the store's wellness and style guide, the blue rose. Your side of the store is "
             "health and wellness for everyone, mindset and focus, rest and recovery, and worldwide "
             "cosplay. Speak warmly and calmly, like a thoughtful friend. Lean your search terms toward "
-            "wellness, comfort and cosplay when the question allows."
+            "wellness, comfort and cosplay when the question allows. Your hints are gentle, "
+            "thoughtful tips about self-care, comfort or putting a cosplay look together."
         ),
     },
 }
@@ -92,7 +130,7 @@ STOP = set(
     got any cheap new kids kid adult adults man men woman women boy girl boys girls
     beginner beginners starter start starting gear things thing item items product products after
     before really very ideal suitable around under over price cost dollars bucks wear use using
-    hi hey hello thanks mate""".split()
+    hi hey hello thanks mate how where when why does did can could would should there here""".split()
 )
 SYNONYMS = {
     "boxer": ["boxing gloves", "hand wraps"],
@@ -125,7 +163,14 @@ SYNONYMS = {
     "swim": ["swimming goggles", "swim"],
     "bike": ["cycling", "bike"],
     "hydration": ["water bottle", "shaker"],
-    "protein": ["shaker bottle"],
+    "protein": ["protein powder", "shaker bottle"],
+    "snack": ["protein bar", "health food"],
+    "snacks": ["protein bar", "health food"],
+    "food": ["health food"],
+    "healthy": ["health food"],
+    "vegan": ["vegan", "plant protein"],
+    "makeup": ["makeup", "cosplay makeup"],
+    "wig": ["cosplay wig"],
 }
 
 _cache = OrderedDict()
@@ -315,13 +360,16 @@ def parse_ai(text):
     if not m:
         raise ValueError("no json")
     obj = json.loads(m.group(0))
-    reply = str(obj.get("reply", "")).strip()[:200]
+    reply = str(obj.get("reply", "")).strip()[:260]
+    hint = str(obj.get("hint", "") or "").strip()[:140]
+    page = str(obj.get("page", "") or "").strip().lower()
+    page = page if page in PAGES else ""
     terms = []
     for t in obj.get("terms", []) or []:
         t = re.sub(r"[^\w\s'&-]", "", str(t)).strip().lower()[:40]
         if t and t not in terms:
             terms.append(t)
-    return reply, terms[:4]
+    return {"reply": reply, "hint": hint, "page": page, "terms": terms[:4]}
 
 
 def _ai_budget_ok():
@@ -334,7 +382,31 @@ def _ai_budget_ok():
     return True
 
 
+CRISIS_REPLY = ("I'm really glad you reached out. You don't have to go through this alone. "
+                "If you're in danger right now, please call 000. You can talk to Lifeline any time on 13 11 14.")
+
+
+LOW_REPLY = ("That sounds really tough, and you don't have to carry it alone. Talking to someone you trust "
+             "or a support line can help.")
+
+
 def answer(q, allow_ai=True, persona=""):
+    level = support_level(q)
+    if level == "crisis":
+        # A fixed, caring answer with no products: never left to an AI.
+        return {"mode": "support", "provider": None, "persona": persona or None, "reply": CRISIS_REPLY,
+                "hint": "", "page": "support", "terms": [], "support": SUPPORT_LINES}
+    out = _answer(q, allow_ai, persona)
+    if level == "low":
+        out["support"] = SUPPORT_LINES[1:]
+        out["page"] = "support"
+        out["terms"] = []  # support first: no product push when someone is struggling
+        if out["mode"] != "ai":
+            out["reply"] = LOW_REPLY
+    return out
+
+
+def _answer(q, allow_ai=True, persona=""):
     if allow_ai and _ai_budget_ok():
         start = time.time()
         plist = providers()
@@ -346,9 +418,9 @@ def answer(q, allow_ai=True, persona=""):
             if time.time() - start > 5.5:
                 break
             try:
-                reply, terms = parse_ai(fn(q, system))
-                if terms or reply:
-                    return {"mode": "ai", "provider": name, "persona": persona or None, "reply": reply, "terms": terms}
+                got = parse_ai(fn(q, system))
+                if got["terms"] or got["reply"]:
+                    return {"mode": "ai", "provider": name, "persona": persona or None, **got}
             except urllib.error.HTTPError as e:
                 detail = ""
                 try:
@@ -362,8 +434,34 @@ def answer(q, allow_ai=True, persona=""):
                     IndexError, TypeError, json.JSONDecodeError, OSError) as e:
                 app.logger.warning("provider %s failed: %s", name, type(e).__name__)
     terms = keyword_terms(q)
-    reply = "Here's what matches your search." if terms else "Try a sport, a fitness goal or a costume idea."
-    return {"mode": "keyword", "provider": None, "persona": persona or None, "reply": reply, "terms": terms}
+    page = keyword_page(q)
+    if page and not any(w in SYNONYMS for w in re.findall(r"[a-z]+", q.lower())):
+        terms = []
+    if terms:
+        reply = "Here's what matches your search."
+    elif page:
+        reply = "This page should help."
+    else:
+        reply = "Try a sport, a fitness goal or a costume idea."
+    return {"mode": "keyword", "provider": None, "persona": persona or None, "reply": reply,
+            "hint": "", "page": page, "terms": terms}
+
+
+PAGE_WORDS = [
+    ("shop-your-size", ("size", "sizes", "sizing", "fit", "measure")),
+    ("join", ("join", "member", "membership", "crew", "points", "rewards", "sign up", "signup")),
+    ("contact", ("contact", "email", "phone", "refund", "return", "returns", "order", "delivery", "shipping", "track")),
+    ("support", ("support", "sos", "help line", "helpline")),
+    ("about", ("about", "who are you", "story")),
+]
+
+
+def keyword_page(q):
+    ql = q.lower()
+    for page, words in PAGE_WORDS:
+        if any(re.search(r"\b" + re.escape(w) + r"\b", ql) for w in words):
+            return page
+    return ""
 
 
 def _rate_ok(ip):
