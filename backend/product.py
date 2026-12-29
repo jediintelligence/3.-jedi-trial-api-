@@ -29,9 +29,10 @@ def bad_input(exc):
 def board():
     now = datetime.now(timezone.utc)
     horizon = request.args.get("horizon", "today")
+    hours = request.args.get("hours", type=int)
 
     def query(conn):
-        return {**boards.build(conn, horizon, now, COMMISSION), "rail": boards.counts(conn, now),
+        return {**boards.build(conn, horizon, now, COMMISSION, hours=hours), "rail": boards.counts(conn, now),
                 "unmatched": sum(not c["allowed"] for c in sports.competitions(conn)),
                 "price_limit": {"pulls": markets.PRICE_PULLS_A_DAY, "cap": markets.PRICE_PULL_CAP,
                                 "used": ondemand.pulls_used(conn, now.astimezone(boards.PERTH).strftime("%Y-%m-%d")),
@@ -47,7 +48,7 @@ def board():
             conn, horizon, now, {r["market_id"] for r in boards.entries(conn, horizon, now, COMMISSION)}))
         book = shop_prices.favourites(waiting, horizon)
         if book:
-            found.update(store.run(lambda conn: boards.build(conn, horizon, now, COMMISSION, book)))
+            found.update(store.run(lambda conn: boards.build(conn, horizon, now, COMMISSION, book, hours)))
     except Exception as exc:
         print(f"[shop] unpriced rows left as they are ({type(exc).__name__})", flush=True)
     try:

@@ -1429,6 +1429,29 @@ function bankAdd(text, stake, odds) {
   state.b.bets.push({id: Date.now() + '-' + state.b.bets.length, text, stake: cents(stake), odds: cents(odds), status: 'open'});
   return writeStore('bank', state.b) ? '' : 'This phone would not save it.';
 }
+// The next multis go into the paper bank at $5 each: once by itself, and again when tapped.
+const MULTI_STAKE = 5, MULTI_HOURS = 20, MULTI_BANK = 1000;
+async function bankNextMultis() {
+  const d = await api('/boards?horizon=today&hours=' + MULTI_HOURS);
+  if (!d.multis.length) return {added: 0, said: 'No priced multi in the next ' + MULTI_HOURS + ' hours yet.'};
+  if (!readStore('bank', null) && !writeStore('bank', {start: MULTI_BANK, bets: []})) return {added: 0, said: 'This phone would not save it.'};
+  let added = 0, why = '';
+  for (const m of d.multis) {
+    const text = m.legs.map(l => l.runner).join(' + ');
+    if (readStore('bank', null).bets.some(x => x.text === text)) continue;
+    why = bankAdd(text, MULTI_STAKE, netPrice(m.price, m.legs.every(l => l.source === 'book') ? 0 : d.commission));
+    if (why) break;
+    added++;
+  }
+  return {added, said: why || (added ? 'Added ' + added + ' multis at ' + dollars(MULTI_STAKE) + ' each.' : 'Those multis are already in the bank.')};
+}
+async function firstMultis() {
+  if (stored('autoMultis') || !token()) return;
+  try {
+    const made = await bankNextMultis();
+    if (made.added) { keep('autoMultis', '1'); if (location.hash === '#bank') render(true); }
+  } catch (e) { /* tried again the next time the app opens */ }
+}
 function bankCsv() {
   const state = bankState();
   const quote = t => '"' + String(t).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
@@ -1466,11 +1489,20 @@ async function bankScreen() {
     writeStore('bank', {start: cents(Number(start.value)), bets: []});
     render(true);
   };
-  if (!state) return [...top, box(head('Set up'), start, begin, said), note('Then add picks with \u201cSave to paper bank\u201d on the slip.')];
+  const more = el('button', 'primary-button', 'Add next ' + MULTI_HOURS + ' hours of multis, ' + dollars(MULTI_STAKE) + ' each');
+  const told = el('p', 'muted small', '');
+  more.onclick = async () => {
+    more.disabled = true; told.textContent = 'Adding\u2026';
+    try { const made = await bankNextMultis(); if (made.added) render(true); else told.textContent = made.said; }
+    catch (e) { told.textContent = e.message; }
+    more.disabled = false;
+  };
+  const multiBox = box(head('Multis'), more, told, note('Up to 20 multis. Mostly market favourites, not predictions. Mark each Won or Lost when it has run.'));
+  if (!state) return [...top, multiBox, box(head('Set up'), start, begin, said), note('Then add picks with \u201cSave to paper bank\u201d on the slip.')];
   const mark = (x, status) => { const b = readStore('bank', null); const bet = b.bets.find(y => y.id === x.id);
     bet.status = status; bet.done = status === 'open' ? 0 : Date.now(); writeStore('bank', b); render(true); };
   const button = (text, x, status) => { const b = el('button', 'secondary-button small-button', text); b.onclick = () => mark(x, status); return b; };
-  return [...top,
+  return [...top, multiBox,
     state.locked ? box(head('Locked', badge('35% FALL', null, 'loss')), note('No new paper picks until you start a new bank.')) : null,
     box(head('Bank'), row('Playing bank', dollars(state.active)), row('Set aside (half of wins)', dollars(state.vault)),
       row('In open picks', dollars(state.open)), row('Free to use', dollars(state.free)),
@@ -2035,5 +2067,6 @@ setInterval(watchAlerts, 30000);
 join().finally(() => {
   render();
   poll();
+  setTimeout(firstMultis, 1500);
 });
 if (token()) setTimeout(() => ['/cards', '/ledger', '/self-test', '/me', '/version'].forEach(p => api(p).catch(() => {})), 800);

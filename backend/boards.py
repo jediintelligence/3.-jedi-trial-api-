@@ -193,7 +193,7 @@ def _best(pool):
     return [row for row in ranked if row in out]
 
 
-def build(conn, horizon, now, commission, book=None):
+def build(conn, horizon, now, commission, book=None, hours=None):
     if horizon not in HORIZONS:
         raise ValueError("horizon must be today, 48h or week")
     every = entries(conn, horizon, now, commission)
@@ -202,6 +202,10 @@ def build(conn, horizon, now, commission, book=None):
     waiting = unpriced(conn, horizon, now, {r["market_id"] for r in every})
     every = every + from_bookmakers(waiting, book or {}, now)
     held = {r["market_id"] for r in every}
+    if hours:  # only events starting inside this many hours
+        until = (now + timedelta(hours=hours)).strftime(FORMAT)
+        every = [r for r in every if r["start_utc"] <= until]
+        waiting = [r for r in waiting if r["start_utc"] <= until]
     listed = every + [r for r in waiting if r["market_id"] not in held]
     singles = _capped(sorted(listed, key=lambda r: (not r["soon"], r["p"] is None, -(r["p"] or 0),
                                                    r["start_utc"] if r["p"] is None else "", r["market_id"])))
