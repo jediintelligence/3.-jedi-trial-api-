@@ -971,11 +971,44 @@ async function sheetScreen(key) {
     block('CONTROL', ...control), reads, secondary('Coaching Staff', '#staff'), secondary('Sport AI Teams', '#teams')];
 }
 
+function pluginChooser(d) {
+  const agent = el('select', ''), tool = el('select', ''), tip = note('');
+  const add = el('button', 'primary-button', 'Propose free plugin');
+  agent.setAttribute('aria-label', 'Agent');
+  tool.setAttribute('aria-label', 'Free plugin');
+  d.agents.forEach(a => agent.add(new Option(roleOf(a.name)?.name || a.name, a.name)));
+  const selected = () => d.agents.find(a => a.name === agent.value);
+  const refresh = () => {
+    const a = selected();
+    if (!a) return;
+    const racing = ['TB', 'HRN', 'GRY'].includes(a.sport);
+    const choices = racing ? ['get_web_research', 'get_scratchings', 'get_weather_track', 'get_runner_profile', 'get_similar_past_runs']
+      : a.sport === 'AFL' ? ['get_web_research'] : a.sport === 'SHARED' ? ['get_web_research', 'get_scratchings', 'get_weather_track'] : [];
+    tool.replaceChildren();
+    choices.filter(k => !a.plugins.includes(k)).forEach(k => tool.add(new Option(PLUGINS[k][0], k)));
+    tip.textContent = tool.value ? 'Recommended • ' + PLUGINS[tool.value][0] : 'No further supported plugins for this agent.';
+    add.disabled = !tool.value;
+  };
+  agent.onchange = refresh;
+  refresh();
+  add.onclick = async () => {
+    const a = selected();
+    add.disabled = agent.disabled = tool.disabled = true;
+    try {
+      const r = await send('/agents/data/' + a.name, {action: 'propose', field: 'plugins', value: [...a.plugins, tool.value]});
+      tip.textContent = 'Submitted • ' + r.status;
+    } catch (e) { tip.textContent = e.message; add.disabled = false; }
+    finally { agent.disabled = tool.disabled = false; }
+  };
+  return box(head('Add a free plugin'), note('Built-in tools only. Changes enter review.'), agent, tip, tool, add);
+}
+
 async function pluginsScreen() {
   const d = await api('/agents/data');
   const holders = tool => [...d.agents.filter(a => a.plugins.includes(tool)).map(a => roleOf(a.name)).filter(Boolean).map(r => r.name),
     ...Object.keys(IN_CODE).filter(k => IN_CODE[k].includes(tool)).map(k => roleOf(k).name)];
   return [brand(), title('Plugins'), jediMenu('plugins'), note('Every tool an agent can carry, and who holds it now.'),
+    d.owner ? pluginChooser(d) : note('Only the owner can propose plugins.'),
     box(head('Web research'), note('Last successful fetch • local time • private trial'), ...(d.research?.length ? d.research.map(s => {
       const link = el('a', 'small', s.title); link.href = s.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
       return el('div', 'note-row', link, note(new Date(s.received * 1000).toLocaleString()));

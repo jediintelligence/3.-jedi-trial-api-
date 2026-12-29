@@ -22,9 +22,9 @@ def propose(conn, agent, field, value, reason, status=None):
     if agent not in sheets.BASE:
         raise ValueError("no such agent")
     value = sheets.check_change(field, value)
-    if (field == "plugins" and sheets.BASE[agent]["scope"] in ("TB", "HRN", "GRY")
-            and "get_live_odds" in value):
-        raise ValueError("a racing sport agent may not see prices")
+    if (field == "plugins" and sheets.BASE[agent]["scope"] != "SHARED"
+            and set(value).intersection({"get_live_odds", "get_ledger_row", "run_price_blockers", "get_gate_results"})):
+        raise ValueError("a sport agent may not see prices")
     status = status or (MANUAL if agent in UNSCORABLE or field == "weight" else "SHADOW")
     stored = json.dumps(value)
     if conn.execute("SELECT 1 FROM agent_proposal WHERE agent = ? AND field = ? AND value = ? "
@@ -52,7 +52,7 @@ def shadow(active, names, incumbent, runners, market_id, cycle):
                                  dispatch.system_prompt([changed]),
                                  # its own plugin set, so a plugin change is really tried
                                  json.dumps({"runners": sorted(runners),
-                                             "data": dispatch.gather([changed], market_id)}, default=str)[:12000],
+                                             "data": dispatch.blind(dispatch.gather([changed], market_id))}, default=str)[:12000],
                                  dispatch.reads_parser([name], runners), market_id, cycle)
         if answer:
             store.run(lambda c: c.execute(

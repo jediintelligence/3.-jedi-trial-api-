@@ -33,9 +33,11 @@ def current(conn, name):
     """The sheet in force, as a fresh dict."""
     row = conn.execute("SELECT version, sheet FROM agent_version WHERE agent = ? AND current = 1",
                        (name,)).fetchone()
-    if not row:
-        return dict(BASE[name])
-    return {**json.loads(row[1]), "version": row[0]}
+    sheet = {**json.loads(row[1]), "version": row[0]} if row else dict(BASE[name])
+    if sheet["scope"] != "SHARED":
+        from backend.dispatch import PRICED
+        sheet["plugins"] = [p for p in sheet["plugins"] if p not in PRICED]
+    return sheet
 
 
 def check_change(field, value):

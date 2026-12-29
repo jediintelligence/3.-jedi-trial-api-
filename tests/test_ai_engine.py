@@ -293,3 +293,9 @@ def test_a_model_that_changes_is_reported(monkeypatch):
     dispatch.self_test("groq")
     changed = store.run(telemetry.engine_health)["changed"]
     assert changed[0]["answered_as"] == ["model-a", "model-b"]
+
+
+def test_afl_plugin_boundary():
+    for tool in dispatch.PRICED:
+        with pytest.raises(ValueError):
+            store.run(lambda c: upgrade.propose(c, "AFL_FORM", "plugins", [tool], "test"))

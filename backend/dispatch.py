@@ -244,7 +244,7 @@ def system_prompt(agent_sheets):
     return "\n".join(parts)
 
 
-PRICED = ("get_live_odds", "run_price_blockers", "get_ledger_row")
+PRICED = ("get_gate_results", "get_live_odds", "run_price_blockers", "get_ledger_row")
 
 
 def blind(data):
