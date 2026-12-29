@@ -234,6 +234,30 @@ def _race_runners(row, cards):
     return best
 
 
+def _miss_reason(row, cards, prices):
+    """Aggregate diagnostics only. Never broaden a match or log the field."""
+    if len(prices) >= 2:
+        return "book_range"
+    if prices:
+        return "one_usable_runner"
+    match = re.match(r"^(.+) R(\d+)$", row["event"] or "")
+    if not match or row["market_type"] == "LINE":
+        return "missing_race_identity_or_line"
+    if not any(cards):
+        return "empty_feed"
+    venue, number = _words(match[1]), int(match[2])
+    candidates = [r for card in cards for r in (card or []) if CATEGORY.get(r.get("category")) == row["sport"]
+                  and venue in (_words(r.get("venue")), _words(r.get("venue_canonical")))]
+    if not candidates:
+        return "venue_or_code_absent"
+    same = [r for r in candidates if r.get("race_number") == number]
+    if not same:
+        return "race_number_absent"
+    if not any(_near(r.get("start_time"), row["start_utc"], 20) for r in same):
+        return "start_mismatch"
+    return "no_usable_quotes"
+
+
 def favourites(open_rows, horizon):
     """{market_id: {runner: highest bookmaker price}} for rows with no exchange price.
     Display only: never stored, never an input to the engine, a ticket or a result."""
@@ -241,11 +265,17 @@ def favourites(open_rows, horizon):
         return {}
     cards, events = _fetch(horizon, open_rows)
     out = {}
+    misses = {}
     for row in open_rows:
         prices = (_race_runners(row, cards) if row["sport"] in CATEGORY.values()
                   else _match_runners(row, events.get(row["sport"], [])))
         if len(prices) >= 2 and BOOK_RANGE[0] <= sum(1 / v for v in prices.values()) <= BOOK_RANGE[1]:
             out[row["market_id"]] = prices
+        elif row["sport"] in CATEGORY.values():
+            reason = _miss_reason(row, cards, prices)
+            misses[reason] = misses.get(reason, 0) + 1
+    if misses:
+        print(f"[shop] unmatched races {horizon}: {misses}", flush=True)
     print(f"[shop] bookmaker prices found for {len(out)} of {len(open_rows)} unpriced markets", flush=True)
     return out
 

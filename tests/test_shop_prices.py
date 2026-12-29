@@ -133,3 +133,13 @@ def test_place_market_never_competes_with_win(feed):
     shop.attach({"singles": [row], "multis": [], "best": []}, "today")
     assert row["shop_place"]["books"] == [["TAB", 1.4, 30, False], ["other", 1.8, None, False]]
     assert row["shop"]["top"] == ["TAB", 3.0]
+
+
+def test_misses_do_not_log_race_details(feed, capsys):
+    feed[0]["/v1/racing/next-to-go"] = [card(8, book("tab", 3, stale=True))]
+    rows = [dict(leg(event=event, market_type="MATCH"), market_id=str(i))
+            for i, event in enumerate(("Gosford R8", "Gosford R7", "Other R5"))]
+    assert shop.favourites(rows, "today") == {}
+    log = capsys.readouterr().out
+    assert all(k in log for k in ("no_usable_quotes", "race_number_absent", "venue_or_code_absent"))
+    assert "Gosford" not in log
