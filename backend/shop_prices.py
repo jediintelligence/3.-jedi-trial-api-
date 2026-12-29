@@ -152,9 +152,11 @@ def _fetch(horizon, legs):
     sports = {leg["sport"] for leg in legs}
     if sports & set(CATEGORY.values()):
         if horizon == "today":
-            cards.append(_cached("/v1/racing/next-to-go", num_races=200, country="AU"))
+            cards.append(_cached("/v1/racing/next-to-go", num_races=200, country="AU",
+                                 include_unresolved="true"))
         else:  # next-to-go stops at 24 hours; this one reaches 48 with the highest price only
-            cards.append(_cached("/v1/racing/best-odds", hours_ahead=48, num_races=150, country="AU"))
+            cards.append(_cached("/v1/racing/best-odds", hours_ahead=48, num_races=150, country="AU",
+                                 include_unresolved="true"))
     wanted = sports & set(TITLES)
     if wanted:
         listed = _cached("/v1/sports", CATALOGUE_TTL) or []

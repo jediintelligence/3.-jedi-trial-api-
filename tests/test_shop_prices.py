@@ -116,3 +116,10 @@ def test_half_a_field_is_not_a_book(feed):
     waiting = {"market_id": "m1", "sport": "TB", "event": "Gosford R8", "market": "R8 1000m",
                "market_type": "WIN", "start_utc": START}
     assert shop.favourites([waiting], "today") == {}
+
+
+def test_unlabelled_australian_races_are_asked_for(feed):
+    replies, calls = feed
+    replies["/v1/racing/next-to-go"] = []
+    shop.attach({"singles": [leg()], "multis": [], "best": []}, "today")
+    assert any("include_unresolved=true" in url and "country=AU" in url for url in calls)
