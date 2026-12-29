@@ -248,9 +248,27 @@ def system_prompt(agent_sheets):
 PRICED = ("get_gate_results", "get_live_odds", "run_price_blockers", "get_ledger_row")
 
 
+# Field names that carry money, wherever they sit inside what a plugin returns.
+PRICE_KEYS = frozenset(("price", "prices", "previous_price", "price_taken", "closing_price", "floor_price",
+                        "odds", "sp", "bsp", "back", "lay", "fav", "favourite", "bookmaker"))
+
+
+def _no_prices(value):
+    if isinstance(value, dict):
+        return {k: _no_prices(v) for k, v in value.items() if str(k).lower() not in PRICE_KEYS}
+    if isinstance(value, list):
+        return [_no_prices(v) for v in value]
+    if isinstance(value, str) and value[:1] in ("{", "["):  # records stored as JSON text
+        try:
+            return json.dumps(_no_prices(json.loads(value)))
+        except ValueError:
+            return value
+    return value
+
+
 def blind(data):
     """What may go to a model: nothing that carries a price, whatever a sheet lists."""
-    return {k: v for k, v in data.items() if k not in PRICED}
+    return _no_prices({k: v for k, v in data.items() if k not in PRICED})
 
 
 def gather(agent_sheets, market_id):

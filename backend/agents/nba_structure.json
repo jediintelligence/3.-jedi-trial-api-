@@ -5,7 +5,6 @@
   "exact_role": "Judge how the set-up of a NBA event favours each contender.",
   "guiding_method": "Weigh venue, schedule, rest and line-up. Give no read where the data is missing.",
   "plugins": [
-    "get_live_odds",
     "get_runner_profile",
     "get_similar_past_runs",
     "get_weather_track"

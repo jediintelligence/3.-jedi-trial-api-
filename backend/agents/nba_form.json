@@ -5,7 +5,6 @@
   "exact_role": "Judge recent form in NBA.",
   "guiding_method": "Use recent results only. Never infer a result that is not in the data.",
   "plugins": [
-    "get_live_odds",
     "get_runner_profile",
     "get_similar_past_runs"
   ],

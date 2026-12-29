@@ -9,7 +9,7 @@ import engine
 
 from backend import evidence, store
 
-WEATHER_FEED = ("Open-Meteo: track and wind at the start", True)
+WEATHER_FEED = ("MET Norway: track and wind at the start", True)
 RACECARD = ("Racecard: draw, weight, rider or driver, recent finishes", True)
 
 # sport: (name, form looks for, set-up looks for, research wanted)
@@ -253,7 +253,7 @@ PLUGINS = {
     "Racecard or team sheet": ("ready", "Racing only today"),
     "Squiggle (AFL)": ("ready", "Free"),
     "Results feed": ("ready", "Exchange results only; not official"),
-    "MET Norway forecast": ("key", "Free, commercial use allowed with credit; not connected yet"),
+    "MET Norway forecast": ("ready", "Free, commercial use allowed with credit"),
     "Official track rating": ("permission", "Racing authorities"),
     "Official scratchings": ("permission", "Racing authorities; today read from price fetches"),
     "Team lists": ("permission", "Leagues; no free permitted feed found"),

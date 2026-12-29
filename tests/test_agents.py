@@ -16,9 +16,12 @@ PRICES = {1: 2.2, 2: 3.0, 3: 4.0}
 RUNNERS = [(1, "a", 2.2), (2, "b", 3.0), (3, "c", 4.0)]
 
 
-def hourly(rain, wind):
-    times = [(START - timedelta(hours=30) + timedelta(hours=h)).strftime("%Y-%m-%dT%H:00") for h in range(40)]
-    return lambda url: {"hourly": {"time": times, "precipitation": [rain] * 40, "wind_speed_10m": [wind] * 40}}
+def hourly(rain, wind, past=30):
+    """A MET Norway reply; wind is given in km/h and sent in metres a second."""
+    steps = [{"time": (START + timedelta(hours=h)).strftime("%Y-%m-%dT%H:00:00Z"),
+              "data": {"instant": {"details": {"wind_speed": wind / 3.6}},
+                       "next_1_hours": {"details": {"precipitation_amount": rain}}}} for h in range(-past, 10)]
+    return lambda url: {"properties": {"timeseries": steps}}
 
 
 def conditions(rain, wind):
@@ -80,6 +83,12 @@ def test_unmeasured_slope_and_psi_pass_until_calibration_exists(monkeypatch):
     assert {"mode", "slope", "psi"} <= set(later["failed"])
 
 
+def test_a_dry_total_short_of_a_day_is_unknown():
+    weather.reset()
+    short = weather.conditions("Bunbury", START, hourly(0, 10, past=3))
+    assert short["track"] == "UNKNOWN" and not short["wet"]
+
+
 def test_429_backs_off_and_one_call_covers_a_meeting():
     calls = []
 
@@ -98,3 +107,11 @@ def test_429_backs_off_and_one_call_covers_a_meeting():
     assert weather.conditions("Ascot", START, busy) is None
     assert weather.conditions("York", START, busy) is None  # not asked again
     assert len(calls) == 2
+
+
+def test_no_price_reaches_a_model_even_inside_a_record():
+    from backend import dispatch
+    data = {"get_runner_profile": {"runners": [{"name": "A", "form_record": '{"wins": 2, "sp": 3.1}'}]},
+            "other": [{"odds": 2.0, "Bookmaker": "x", "barrier": 4}], "get_live_odds": {"runners": {}}}
+    said = str(dispatch.blind(data))
+    assert "3.1" not in said and "odds" not in said and "Bookmaker" not in said and "barrier" in said

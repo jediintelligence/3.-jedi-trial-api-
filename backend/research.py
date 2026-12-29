@@ -11,7 +11,7 @@ def sources(conn):
                              "ORDER BY start_epoch DESC LIMIT 1", (year, at)).fetchone()
         items.append({"title": f"Squiggle AFL {year}", "received": at, "url": f"{afl.URL}q=games&year={year}",
                       "summary": "{} {} – {} {}".format(*final) if final else "No final scores yet."})
-    return items + [{**s, "title": f"Open-Meteo • {s['venue']} • {s['day']}"} for s in weather.sources()]
+    return items + [{**s, "title": f"MET Norway • {s['venue']} • {s['day']}"} for s in weather.sources()]
 
 
 def read(conn, market_id):

@@ -736,7 +736,7 @@ const HELP = [['What this app is', 'A paper journal for sports picks. It never p
   ['Stale', 'The price is too old to act on.'],
   ['18+', 'For adults. Gambling Help: 1800 858 858.']];
 const CREDITS = [['Prices and results', 'Betfair Exchange, delayed prices.'], ['Bookmaker prices', 'PuntersEdge, when connected.'],
-  ['Weather', 'Open-Meteo.com, CC BY 4.0.'], ['AFL fixtures and scores', 'Squiggle.']];
+  ['Weather', 'MET Norway, CC BY 4.0.'], ['AFL fixtures and scores', 'Squiggle.']];
 async function helpScreen() {
   return [brand(), title('Help'), jediMenu('help'), ...HELP.map(([name, text]) => box(head(name), note(text))),
     box(head('What each sport rests on'), ...Object.entries(SPORT_BASIS).map(([id, text]) => el('div', 'note-row', el('strong', 'small', SPORTS[id] || id), el('span', 'muted small', text)))),
@@ -875,7 +875,7 @@ const STAFF = [['Master J.E.D.I.', 'MJ', 'Head coach', 'Reviews settled results,
     'Closes the loop. Depends on settled results and shadow reads; a clearly better change to a method or plug-in goes live by itself.']];
 const who = (name, initials) => el('div', 'who', el('span', 'initials', initials), el('strong', '', name));
 const PLUGINS = {get_live_odds: ['Odds', 'The latest stored price for each runner.'],
-  get_web_research: ['Web research', 'Squiggle AFL finals or Open-Meteo track forecasts. Local, read-only.'],
+  get_web_research: ['Web research', 'Squiggle AFL finals or MET Norway track forecasts. Local, read-only.'],
   get_runner_profile: ['Runner', 'Racecard rows: draw, weight, rider and form figures.'],
   get_similar_past_runs: ['Past runs', 'The recent form record for each runner.'],
   get_scratchings: ['Scratchings', 'Runners gone since the last fetch.'],
@@ -1786,7 +1786,7 @@ const screens = {
       box(head('Liquidity'), row('Market liquidity', 'Not available'), note('No volume in the feed. Not one of the nine.')),
       note((d.calibration_exists ? 'Calibration is enforced.' : 'Uncalibrated: rules not yet tested against results. Calibration is enforced once it exists.') +
         ' Coverage is from racecard fields only.'),
-      note('Weather data by Open-Meteo.com (CC BY 4.0).'),
+      note('Weather data from MET Norway (CC BY 4.0).'),
       box(head('Constitution'), d.constitution ? el('pre', '', d.constitution) : note('Not loaded on this server.'),
         row('Playbook hash', d.playbook_hash || 'Not loaded')),
       id && c ? primary('Back to Card Detail', '#card/' + encodeURIComponent(id)) : null];

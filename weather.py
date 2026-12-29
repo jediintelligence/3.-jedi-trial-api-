@@ -1,8 +1,11 @@
-"""Forecast rain and wind for a WA venue, from Open-Meteo (no key).
+"""Forecast rain and wind for a WA venue, from MET Norway (no key).
 
-The free service is for non-commercial use only (CC BY 4.0). The track condition
-here is an ESTIMATE from rainfall, not the official track rating. A failed
-request means no weather read; nothing else depends on it.
+Locationforecast 2.0, CC BY 4.0, commercial use allowed with credit. They ask for
+a User-Agent that says who is calling. It gives forecasts only, so rain that has
+already fallen is known only from hours kept from earlier calls: with less than a
+full day of them, a dry total means "unknown", not "good". The track condition is
+an ESTIMATE from rainfall, not the official track rating. A failed request means
+no weather read; nothing else depends on it.
 """
 import json
 import time
@@ -11,7 +14,8 @@ import urllib.parse
 import urllib.request
 from datetime import timedelta
 
-URL = "https://api.open-meteo.com/v1/forecast"
+URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
+AGENT = "JEDISports/1.0 github.com/jediintelligence/3.-jedi-trial-api-"
 # Approximate latitude and longitude of each track or its town.
 VENUES = {"ascot": (-31.92, 115.93), "belmont": (-31.95, 115.91), "pinjarra": (-32.63, 115.87),
           "bunbury": (-33.35, 115.66), "northam": (-31.66, 116.67), "york": (-31.89, 116.77),
@@ -20,14 +24,17 @@ VENUES = {"ascot": (-31.92, 115.93), "belmont": (-31.95, 115.91), "pinjarra": (-
           "cannington": (-32.02, 115.94), "mandurah": (-32.54, 115.75)}
 SOFT_MM, HEAVY_MM = 2.0, 10.0  # UNFITTED: rain in the 24 hours before the start
 WINDY_KMH = 25.0               # UNFITTED
-BACKOFF_FIRST, BACKOFF_MAX = 30 * 60, 6 * 3600  # seconds, doubling after each 429
+REFRESH = 3 * 3600             # they ask callers outside the Nordics not to repeat sooner
+KEEP = 48                      # hours of earlier forecast kept per venue
+BACKOFF_FIRST, BACKOFF_MAX = 30 * 60, 6 * 3600  # seconds, doubling after each refusal
+STAMP = "%Y-%m-%dT%H:00:00Z"
 _received = {}
-_cache = {}    # (venue, meeting date in Perth) -> hourly forecast: one call a meeting
+_cache = {}    # venue -> (fetched at, {hour: (rain mm or None, wind km/h or None)})
 _backoff = {"until": 0.0, "wait": 0}
 
 
 class Backoff(Exception):
-    """Refused with 429 earlier; not calling again yet."""
+    """Refused earlier; not calling again yet."""
 
 
 def reset():
@@ -37,59 +44,74 @@ def reset():
 
 
 def _get(url):
-    with urllib.request.urlopen(url, timeout=10) as reply:
+    request = urllib.request.Request(url, headers={"User-Agent": AGENT})
+    with urllib.request.urlopen(request, timeout=10) as reply:
         return json.loads(reply.read())
 
 
-def _forecast(venue, day, http):
-    if (venue, day) not in _cache:
-        if time.time() < _backoff["until"]:
-            raise Backoff()
-        lat, lon = VENUES[venue]
-        query = urllib.parse.urlencode({
-            "latitude": lat, "longitude": lon, "hourly": "precipitation,wind_speed_10m",
-            "past_days": 1, "forecast_days": 3, "timezone": "UTC", "wind_speed_unit": "kmh"})
-        try:
-            _cache[(venue, day)] = http(f"{URL}?{query}")["hourly"]
-            _received[(venue, day)] = (int(time.time()), f"{URL}?{query}")
-        except urllib.error.HTTPError as exc:
-            if exc.code == 429:  # the limit is on our address, so it covers every venue
-                _backoff["wait"] = min(BACKOFF_MAX, _backoff["wait"] * 2 or BACKOFF_FIRST)
-                _backoff["until"] = time.time() + _backoff["wait"]
-            raise
-        _backoff["wait"] = 0
-    return _cache[(venue, day)]
+def _hours(reply):
+    out = {}
+    for step in reply["properties"]["timeseries"]:
+        data = step["data"]
+        rain = data.get("next_1_hours", {}).get("details", {}).get("precipitation_amount")
+        wind = data.get("instant", {}).get("details", {}).get("wind_speed")  # metres a second
+        out[step["time"]] = (rain, None if wind is None else round(wind * 3.6, 1))
+    return out
+
+
+def _forecast(venue, http):
+    at, hours = _cache.get(venue, (0.0, {}))
+    if time.time() - at < REFRESH:
+        return hours
+    if time.time() < _backoff["until"]:
+        raise Backoff()
+    lat, lon = VENUES[venue]
+    url = f"{URL}?{urllib.parse.urlencode({'lat': lat, 'lon': lon})}"
+    try:
+        fresh = _hours(http(url))
+    except urllib.error.HTTPError as exc:
+        if exc.code in (403, 429):  # the refusal is on us, so it covers every venue
+            _backoff["wait"] = min(BACKOFF_MAX, _backoff["wait"] * 2 or BACKOFF_FIRST)
+            _backoff["until"] = time.time() + _backoff["wait"]
+        raise
+    _backoff["wait"] = 0
+    if fresh:
+        first = min(fresh)
+        earlier = sorted(h for h in hours if h < first)[-KEEP:]
+        hours = {**{h: hours[h] for h in earlier}, **fresh}
+        _cache[venue] = (time.time(), hours)
+        _received[venue] = (int(time.time()), url)
+    return hours
 
 
 def conditions(venue, start, http=None):
     """{"rain_mm", "wind_kmh", "track", "wet", "windy"} at the start, or None.
-    A refused (429) call is None, and nothing is asked again until the backoff ends."""
+    A refused call is None, and nothing is asked again until the backoff ends."""
     venue = str(venue or "").lower()
     if venue not in VENUES:
         return None
-    day = (start + timedelta(hours=8)).date()  # Perth
     try:
-        hourly = _forecast(venue, day, http or _get)
+        hours = _forecast(venue, http or _get)
     except Backoff:
         return None  # still refused: a neutral no-read, not a failure
     except urllib.error.HTTPError as exc:
-        if exc.code != 429:
+        if exc.code not in (403, 429):
             raise
         print(f"[weather] no read venue={venue}: refused, next call in "
               f"{_backoff['wait'] // 60} min or later", flush=True)
         return None
-    stamp = "%Y-%m-%dT%H:00"
-    at = hourly["time"].index(start.strftime(stamp))
-    first = hourly["time"].index((start - timedelta(hours=23)).strftime(stamp))
-    rain = sum(v or 0 for v in hourly["precipitation"][first:at + 1])
-    wind = hourly["wind_speed_10m"][at]
+    wind = hours.get(start.strftime(STAMP), (None, None))[1]
     if wind is None:
         return None
-    track = "HEAVY" if rain > HEAVY_MM else "SOFT" if rain >= SOFT_MM else "GOOD"
+    before = [hours.get((start - timedelta(hours=h)).strftime(STAMP), (None, None))[0] for h in range(24)]
+    known = [v for v in before if v is not None]
+    rain = sum(known)
+    track = ("HEAVY" if rain > HEAVY_MM else "SOFT" if rain >= SOFT_MM else
+             "GOOD" if len(known) == 24 else "UNKNOWN")
     return {"rain_mm": round(rain, 1), "wind_kmh": wind, "track": track,
             "wet": rain >= SOFT_MM, "windy": wind >= WINDY_KMH}
 
 
 def sources():
-    return [{"venue": v, "day": str(day), "received": t, "url": url}
-            for (v, day), (t, url) in _received.copy().items()]
+    day = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 8 * 3600))  # Perth
+    return [{"venue": v, "day": day, "received": t, "url": url} for v, (t, url) in _received.copy().items()]

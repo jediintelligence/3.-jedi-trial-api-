@@ -4,8 +4,7 @@
   "model_role": "sport",
   "exact_role": "Judge how the set-up of a AFL event favours each contender.",
   "guiding_method": "Weigh venue, schedule, rest and line-up. Give no read where the data is missing.",
-  "plugins": ["get_web_research", 
-    "get_live_odds",
+  "plugins": ["get_web_research",
     "get_runner_profile",
     "get_similar_past_runs",
     "get_weather_track"
