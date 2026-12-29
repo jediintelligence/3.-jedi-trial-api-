@@ -17,7 +17,8 @@ HEALTH = re.compile(
     r"hospital|doctor|\bgps?\b|medical|\bsick\b|unwell|injur|urgent care|emergency department|\bnurse|fever|"
     r"clinic|ambulance|chest pain|broken (arm|leg|bone)|bleeding", re.I)
 HOME = re.compile(
-    r"trouble at home|problems? at home|unsafe|not safe|domestic|family violence|abus|hits? me|hurt(s|ing)? me|"
+    r"(bad|tough|hard|rough|trouble|problems?|scary|scared|afraid|wrong|fighting|yelling)\b.{0,25}\bat home|"
+    r"(don'?t|do not|never) feel safe|unsafe|not safe|domestic|family violence|abus|hits? me|hurt(s|ing)? me|"
     r"homeless|nowhere to (live|stay|sleep|go)|kicked (me )?out|evict|scared (at|of going) home|"
     r"fight(s|ing)? at home|violen", re.I)
 MIND = re.compile(r"mental health (crisis|emergency)|psych(iatric|osis)|breakdown|mental health help", re.I)
