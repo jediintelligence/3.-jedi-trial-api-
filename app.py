@@ -44,6 +44,8 @@ TEAM = (
     "the store shows a checked help card for health, mental health crisis and trouble at home, so point "
     "the shopper to the help below, and say to call 000 if anyone is hurt or in danger right now. For "
     "questions about health, doctors, hospitals or safety at home, return an empty terms list. "
+    "When home doesn't feel safe, never suggest talking to family first, since that may not be safe; "
+    "make the hint about their safety, such as keeping a phone charged or knowing a safe place to go. "
 )
 
 SYSTEM_PROMPT = (
