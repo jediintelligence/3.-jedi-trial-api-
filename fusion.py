@@ -20,11 +20,15 @@ PAPER_STAKE = 1.0  # the flat paper stake
 
 def devig(prices):
     """(q, beta). prices: {selection_id: fair price or None} for every active runner,
-    where 1/price is the average of the back and lay probabilities. Once enough
-    runners are priced they are normalised to 1, whatever they summed to."""
+    where 1/price is the average of the back and lay probabilities. A full book is
+    normalised to 1, whatever it summed to. With some runners unpriced, the priced
+    ones keep their own chances (scaled down only if they already pass 1): the
+    unpriced runners still have a chance, so the priced ones must not take it."""
     priced = {s: p for s, p in prices.items() if p}
     if priced and len(priced) >= MIN_PRICED * len(prices):
         book = sum(1 / p for p in priced.values())
+        if len(priced) < len(prices):
+            book = max(book, 1.0)
         return {s: (1 / p) / book for s, p in priced.items()}, BETA
     return None, 0.0
 
