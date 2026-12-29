@@ -255,7 +255,7 @@ function spark(points) {
   const low = Math.min(...values), high = Math.max(...values);
   const y = v => high === low ? 30 : 4 + (high - v) / (high - low) * 52;
   const x = i => values.length === 1 ? 150 : 2 + i * 296 / (values.length - 1);
-  const parts = [svg('path', {class: 'axis', d: 'M0 59H300M1 0V59'})];
+  const parts = [svg('path', {class: 'grid-line', d: 'M0 15H300M0 30H300M0 45H300M75 0V59M150 0V59M225 0V59'}), svg('path', {class: 'axis', d: 'M0 59H300M1 0V59'})];
   if (values.length) {
     const d = values.map((v, i) => (i ? 'L' : 'M') + x(i) + ' ' + y(v)).join('');
     if (values.length > 1) parts.push(svg('path', {class: 'area', d: d + 'V59H' + x(0) + 'Z'}));
@@ -277,8 +277,12 @@ function clvBar(clv) {
   return svg('svg', {class: 'clv', viewBox: '0 0 100 8', 'aria-hidden': 'true'}, ...parts);
 }
 function ring(share) {
-  const parts = [svg('circle', {class: 'track', cx: 40, cy: 40, r: 34})];
-  if (share) parts.push(svg('circle', {class: 'fill', cx: 40, cy: 40, r: 34, pathLength: 100,
+  const ticks = Array.from({length: 60}, (_, i) => {
+    const a = i * Math.PI / 30, long = i % 5 === 0, r1 = long ? 36.6 : 37.6, r2 = 39.4;
+    return svg('line', {class: long ? 'tick-5' : 'tick-1', x1: 40 + r1 * Math.sin(a), y1: 40 - r1 * Math.cos(a), x2: 40 + r2 * Math.sin(a), y2: 40 - r2 * Math.cos(a)});
+  });
+  const parts = [svg('g', {class: 'bezel'}, ...ticks), svg('circle', {class: 'track', cx: 40, cy: 40, r: 32})];
+  if (share) parts.push(svg('circle', {class: 'fill', cx: 40, cy: 40, r: 32, pathLength: 100,
     'stroke-dasharray': share * 100 + ' 100', transform: 'rotate(-90 40 40)'}));
   return el('div', 'ring', svg('svg', {viewBox: '0 0 80 80', 'aria-hidden': 'true'}, ...parts),
     el('span', 'price', share ? (share * 100).toFixed(1) + '%' : dash));
@@ -2099,6 +2103,15 @@ async function render(quiet) {
   if (mine === latest && !typing && said(next) !== words) show(next, false);
 }
 
+// The terminal strip: Perth time, the last fetch, and what the app is. Rewritten each minute, never animated.
+function paintTicker() {
+  const bar = document.getElementById('ticker');
+  if (!bar) return;
+  const hm = d => d.toLocaleTimeString('en-AU', {timeZone: 'Australia/Perth', hour: '2-digit', minute: '2-digit', hour12: false});
+  const fetched = status && status.last_fetch_utc ? hm(new Date(status.last_fetch_utc)) : '\u2014';
+  bar.replaceChildren(el('span', 'tk', el('b', '', 'AWST'), ' ' + hm(new Date())), el('span', 'tk', el('b', '', 'FEED'), ' ' + fetched),
+    el('span', 'tk', el('b', '', 'MODE'), ' PAPER'), el('span', 'tk end', '18+'));
+}
 // The header light, and a quiet redraw when a fetch has written new prices.
 async function poll() {
   if (document.hidden || !token() || !navigator.onLine) return;
@@ -2108,6 +2121,7 @@ async function poll() {
     const before = status && status.last_fetch_utc;
     status = await res.json();
     document.querySelectorAll('.live').forEach(paintLive);
+    paintTicker();
     const screen = (location.hash.slice(1) || 'today').split('/')[0];
     if (before && before !== status.last_fetch_utc && ['today', 'card', 'analytics', 'gates', 'ledger'].includes(screen) && !view.querySelector('details[open], .sheet.open')) render(true);  // never under an open form
   } catch (e) { /* the light keeps its last reading */ }
@@ -2131,6 +2145,8 @@ addEventListener('online', () => render());
 addEventListener('offline', () => render());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
 setInterval(poll, 15000);
+setInterval(paintTicker, 60000);
+paintTicker();
 setInterval(watchAlerts, 30000);
 join().finally(() => {
   render();

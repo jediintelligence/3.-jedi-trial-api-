@@ -485,7 +485,68 @@ button.closing::before{animation:close .4s ease-out both}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}}
 
-/* ---------- 13. Large phone text ---------- */
+/* ---------- 13. The finish: watchmaking and terminal detail. All of it still. ---------- */
+/* Terminal strip: Perth time, feed time, mode. */
+.ticker{flex:none;width:100%;max-width:430px;margin:0 auto;display:flex;gap:14px;align-items:center;padding:5px 16px;background:var(--brush),linear-gradient(180deg,var(--gm-1),var(--gm-0));border-bottom:1px solid;border-image:var(--hair) 1;font:600 11px/1.3 var(--data);letter-spacing:.12em;color:var(--value);white-space:nowrap;overflow:hidden}
+.ticker:empty{display:none}
+.ticker b{font-weight:600;color:var(--g)}
+.ticker .end{margin-left:auto;color:var(--label)}
+/* First paint, before the screen arrives. */
+.splash{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:60vh}
+.splash img{width:132px;-webkit-mask-image:radial-gradient(closest-side,#000 72%,transparent);mask-image:radial-gradient(closest-side,#000 72%,transparent)}
+.splash .micro{letter-spacing:.26em}
+/* A second, engraved line inside every gold rim: the double bezel. */
+.card::before,.glass::before,.hero::before,.panel::before{content:"";position:absolute;inset:5px;border:1px solid rgba(230,199,127,.13);border-radius:10px;pointer-events:none;z-index:1}
+.hero::before,.panel::before{inset:6px;border-color:rgba(251,240,207,.22);border-radius:9px}
+/* Four machined screws at the corners of each panel. */
+.card{background:radial-gradient(circle,#D7DCE1 0 .8px,#7A818A 1.3px,#30353C 2.4px,transparent 2.9px) 7px 7px/7px 7px no-repeat padding-box,
+radial-gradient(circle,#D7DCE1 0 .8px,#7A818A 1.3px,#30353C 2.4px,transparent 2.9px) calc(100% - 7px) 7px/7px 7px no-repeat padding-box,
+radial-gradient(circle,#B8BEC5 0 .8px,#6A717A 1.3px,#2A2F35 2.4px,transparent 2.9px) 7px calc(100% - 7px)/7px 7px no-repeat padding-box,
+radial-gradient(circle,#B8BEC5 0 .8px,#6A717A 1.3px,#2A2F35 2.4px,transparent 2.9px) calc(100% - 7px) calc(100% - 7px)/7px 7px no-repeat padding-box,
+var(--sheen) padding-box,var(--brush) padding-box,var(--plate) padding-box,var(--rim) border-box}
+.card.best{background:radial-gradient(circle,#D7DCE1 0 .8px,#7A818A 1.3px,#30353C 2.4px,transparent 2.9px) calc(100% - 7px) 7px/7px 7px no-repeat padding-box,var(--sheen) padding-box,var(--brush) padding-box,var(--plate-2) padding-box,var(--rim) border-box}
+/* Panel titles sit on an engraved rule, like a terminal pane. */
+.card>.head:first-child{padding-bottom:9px;border-bottom:1px solid;border-image:var(--hair) 1}
+.card>.head:first-child h2::before,.card>h2:first-child::before{content:"";display:inline-block;width:3px;height:.8em;margin-right:9px;vertical-align:-.05em;background:linear-gradient(180deg,var(--g-hi),var(--g-lo))}
+/* Guilloche behind the glove: the dial of a watch. */
+.mast,.today-head{position:relative;isolation:isolate}
+.mast::before,.today-head::before{content:"";position:absolute;left:50%;top:-6px;width:250px;height:250px;transform:translateX(-50%);z-index:-1;pointer-events:none;border-radius:50%;
+background:repeating-conic-gradient(from 0deg,rgba(230,199,127,.06) 0 2deg,transparent 2deg 6deg),repeating-radial-gradient(circle,rgba(230,199,127,.05) 0 1px,transparent 1px 7px);
+-webkit-mask-image:radial-gradient(closest-side,#000 30%,transparent);mask-image:radial-gradient(closest-side,#000 30%,transparent)}
+/* Watch bezel around the confidence figure. */
+.ring .bezel line{stroke-linecap:round}
+.ring .tick-1{stroke:rgba(154,162,171,.45);stroke-width:.6}
+.ring .tick-5{stroke:var(--g);stroke-width:1.3}
+.glass .ring{width:104px;height:104px}
+/* Terminal grid under each chart. */
+.spark .grid-line{stroke:rgba(154,162,171,.12);stroke-width:1;stroke-dasharray:2 3}
+/* Dotted leaders from each label to its figure. */
+.card .row>.muted:first-child{flex:1 1 auto;display:flex;align-items:baseline;gap:8px;min-width:0}
+.card .row>.muted:first-child::after{content:"";flex:1 1 12px;min-width:12px;border-bottom:1px dotted rgba(154,162,171,.35);transform:translateY(-3px)}
+/* Diamonds on the gold rules. */
+.divider>*{position:relative}
+.divider::before{-webkit-mask-image:linear-gradient(90deg,transparent,#000 40%);mask-image:linear-gradient(90deg,transparent,#000 40%)}
+.divider::after{-webkit-mask-image:linear-gradient(270deg,transparent,#000 40%);mask-image:linear-gradient(270deg,transparent,#000 40%)}
+.divider>*::before,.divider>*::after{content:"";position:absolute;top:50%;width:6px;height:6px;margin-top:-3px;transform:rotate(45deg);background:linear-gradient(135deg,var(--g-hi),var(--g-lo))}
+.divider>*::before{left:-14px}.divider>*::after{right:-14px}
+.divider>.micro{color:var(--g)}
+/* The middle tab is the medallion: the glove in a gold ring. */
+nav a[href="#playroom"]{position:relative}
+nav a[href="#playroom"] .glyph{visibility:hidden}
+nav a[href="#playroom"]::before{content:"";position:absolute;top:-16px;left:50%;width:46px;height:46px;transform:translateX(-50%);border-radius:50%;border:1px solid transparent;
+background:url(/glove.webp) center/120% no-repeat padding-box,var(--rim) border-box}
+nav a[href="#playroom"][aria-current]::before{outline:1px solid rgba(251,240,207,.5);outline-offset:2px}
+/* Player-card numbers in the AI All Stars. */
+.play-grid,.play-bench{counter-reset:player}
+.play-card{counter-increment:player}
+.play-card::before{content:counter(player,decimal-leading-zero);position:absolute;right:20px;bottom:30px;font:600 34px/1 var(--display);color:rgba(230,199,127,.10);pointer-events:none}
+.arena::after{content:"";position:absolute;inset:8px;border:1px solid rgba(251,240,207,.22);pointer-events:none}
+/* Figures: units ride small beside the price. */
+.price .tag,.cell .tag{font-size:8px}
+.grid.four>.card,.grid>.card{gap:6px}
+.stat .micro,.cell .micro{color:var(--label)}
+
+/* ---------- 14. Large phone text ---------- */
 @media (max-width:380px){
 .brand .micro,.mast .micro{letter-spacing:.14em}
 .mast .title{white-space:normal;font-size:clamp(14px,5vw,19px)}
