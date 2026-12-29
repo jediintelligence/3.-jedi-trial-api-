@@ -790,7 +790,7 @@ async function pickScreen(id) {
 function historyPickBox(c) {
   const h = c.history_pick;
   if (!h) return null;
-  return box(head('History says'), row(h.runner, Math.round(h.chance * 100) + '%'),
+  return box(head('History says'), row(h.runner, h.scratched ? 'Scratched' : Math.round(h.chance * 100) + '%'),
     note(c.sport === 'GRY' ? 'Past results only. Tested on 2026 dog races it won 27%; the price favourite won 44%.'
       : 'Past results only. Tested on 2026 thoroughbred races it won 17%; the price favourite won 35%.'),
     note('Past results to 30 November 2026.'));

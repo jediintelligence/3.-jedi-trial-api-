@@ -37,6 +37,7 @@ def test_saves_one_pick_for_an_upcoming_race(tmp_path):
         "CREATE TABLE market (market_id, sport, venue, market_name, event_start_utc);"
         "CREATE TABLE runner (market_id, selection_id, name, saddlecloth);"
         "CREATE TABLE race_result (market_id, runner, status);"
+        "CREATE TABLE scratching (market_id, runner);"
         "CREATE TABLE history_pick (market_id TEXT PRIMARY KEY, runner, chance, made_at_utc);"
         "INSERT INTO market VALUES ('1.1','GRY','Angle Park','R1 342m Heat','2026-12-29T05:00:00Z');")
     conn.executemany("INSERT INTO runner VALUES ('1.1',?,?,NULL)", [(i, f"{i}. Dog {i}") for i in range(1, 5)])
@@ -44,3 +45,15 @@ def test_saves_one_pick_for_an_upcoming_race(tmp_path):
     assert form_model.make_picks(conn, store, now) == 1
     assert form_model.make_picks(conn, store, now) == 0
     assert form_model.saved(conn, "1.1")["runner"] == "2. Dog 2"
+    conn.execute("INSERT INTO scratching VALUES ('1.1','2. Dog 2')")
+    assert form_model.saved(conn, "1.1")["scratched"]
+    conn.execute("DELETE FROM history_pick")
+    assert form_model.make_picks(conn, store, now) == 0 or form_model.saved(conn, "1.1")["runner"] != "2. Dog 2"
+
+
+def test_later_results_never_change_the_figures(tmp_path):
+    db = make(tmp_path)
+    day, field = form_model._day("2026-11-15"), [(i, i) for i in range(1, 5)]
+    before = form_model.features(db, "GRY", field, "Angle Park", 342, day)[0]
+    db.execute("UPDATE run SET won = 1 - won WHERE day >= ?", (day,))
+    assert form_model.features(db, "GRY", field, "Angle Park", 342, day)[0] == before

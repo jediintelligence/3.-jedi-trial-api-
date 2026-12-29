@@ -54,9 +54,7 @@ def _add(db, rows):
 
 def index(db):
     db.execute("CREATE INDEX run_id ON run (kind, selection)")
-    db.execute("CREATE TABLE box AS SELECT kind, track, metres, box, SUM(won) AS won, COUNT(*) AS starts "
-               "FROM run GROUP BY kind, track, metres, box")
-    db.execute("CREATE INDEX box_key ON box (kind, track, metres, box)")
+    db.execute("CREATE INDEX box_key ON run (kind, track, metres, box, day)")
 
 
 def new_store(path):
@@ -112,8 +110,10 @@ def features(db, sport, field, track, metres, day):
         k, last = len(h), h[-6:]
         known += bool(h)
         same = [x for x in h if x[4] == track and x[5] == metres]
-        stat = db.execute("SELECT won, starts FROM box WHERE kind = ? AND track = ? AND metres = ? AND box = ?",
-                          (kind, track, metres, box)).fetchone() or (0, 0)
+        won, starts = db.execute(  # only days before this race, and each run once
+            "SELECT COALESCE(SUM(won), 0), COUNT(*) FROM (SELECT DISTINCT selection, day, won FROM run "
+            "WHERE kind = ? AND track = ? AND metres = ? AND box = ? AND day < ?) AS d",
+            (kind, track, metres, box, day)).fetchone()
         out.append([
             (sum(x[1] for x in h) + 5 * base) / (k + 5),
             (sum(x[2] for x in h) + 2) / (k + 5),
@@ -121,7 +121,7 @@ def features(db, sport, field, track, metres, day):
             sum(x[3] for x in last) / len(last) if last else math.log(base),
             last[-1][3] if last else math.log(base),
             (sum(x[1] for x in same) + 3 * base) / (len(same) + 3),
-            (stat[0] + 30 * base) / (stat[1] + 30),
+            (won + 30 * base) / (starts + 30),
             math.log1p(min(day - h[-1][0], 200)) if h else 0,
             0 if h else 1,
             math.log1p(k),
@@ -159,8 +159,9 @@ def make_picks(conn, db, now):
                             "ORDER BY selection_id", (market_id,)).fetchall()
         if not metres or not rows:
             continue
-        gone = {r[0] for r in conn.execute("SELECT runner FROM race_result WHERE market_id = ? AND status = 'REMOVED'",
-                                           (market_id,)).fetchall()}
+        gone = {r[0] for r in conn.execute(
+            "SELECT runner FROM race_result WHERE market_id = ? AND status = 'REMOVED' "
+            "UNION SELECT runner FROM scratching WHERE market_id = ?", (market_id, market_id)).fetchall()}
         rows = [r for r in rows if r[1] not in gone]
         field = []
         for selection, runner, cloth in rows:
@@ -197,4 +198,8 @@ def run(conn, now):
 
 def saved(conn, market_id):
     row = conn.execute("SELECT runner, chance FROM history_pick WHERE market_id = ?", (market_id,)).fetchone()
-    return {"runner": row[0], "chance": row[1]} if row else None
+    if not row:
+        return None
+    out = conn.execute("SELECT 1 FROM scratching WHERE market_id = ? AND runner = ?",
+                       (market_id, row[0])).fetchone()
+    return {"runner": row[0], "chance": row[1], "scratched": bool(out)}
