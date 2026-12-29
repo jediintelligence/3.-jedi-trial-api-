@@ -7,8 +7,12 @@ from datetime import datetime, timezone
 from backend import providers, store
 
 
-def per_agent(conn, name):
-    found = store.rows(conn, "SELECT agent, status, tokens, latency_ms FROM agent_call")
+def calls(conn):
+    return store.rows(conn, "SELECT agent, status, tokens, latency_ms FROM agent_call")
+
+
+def per_agent(conn, name, found=None):
+    found = calls(conn) if found is None else found
     mine = [r for r in found if name in r["agent"].split("~")[0].split("+")]
     timed = [r["latency_ms"] for r in mine if r["latency_ms"] is not None]
     return {"calls": len(mine), "failures": sum(r["status"] != "OK" for r in mine),

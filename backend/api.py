@@ -8,6 +8,7 @@ from flask import Blueprint, Response, g, jsonify, request
 
 import engine
 
+from backend import intel
 from backend import archive, ondemand, reports, research, last_call
 from backend import afl, coach, dispatch, evidence, privacy, providers, sheets, store, telemetry, upgrade
 
@@ -66,11 +67,13 @@ def overview():
 
     def query(conn):
         listed = []
+        made = telemetry.calls(conn)  # once, not once per agent
+        scores = intel.cached_performance(conn)
         for name in sorted(sheets.BASE):
             sheet = sheets.current(conn, name)
             listed.append({"name": name, "sport": sheet["scope"], "version": sheet["version"],
                            "plugins": sheet["plugins"], "benched": bool(sheet.get("benched")),
-                           **telemetry.per_agent(conn, name)})
+                           **telemetry.per_agent(conn, name, made)})
         used = telemetry.per_provider(conn)
         rows = []
         for key, info in providers.FREE.items():
@@ -79,7 +82,9 @@ def overview():
                          "missing": providers.missing(key) if owner else [], **used.get(key, {}),
                          "stale": bool(limit and not providers.fresh(limit, now)),
                          "privacy": privacy.NOTICES[key]})
-        return {"research": research.sources(conn), "agents": listed, "providers": rows, "switched_off": list(providers.PAID.values()),
+        return {"research": research.sources(conn), "pipeline": intel.pipeline(conn), "scores": scores,
+                "charters": {n: {**intel.charter(n), "achievements": intel.achievements(scores.get(n))}
+                             for n in intel.names()}, "agents": listed, "providers": rows, "switched_off": list(providers.PAID.values()),
                 "used_today": dispatch.used_today(conn, now), "cap": dispatch.CAP,
                 "health": telemetry.engine_health(conn), "sharing": dispatch.may_send(),
                 "near_cap": dispatch.used_today(conn, now) >= 0.8 * dispatch.CAP,
@@ -103,7 +108,9 @@ def one(name):
         for p in proposals:
             p["sample"] = upgrade.results(conn, p["proposal_id"])[0]
         sport = None if sheet["scope"] == "SHARED" else sheet["scope"]
-        return {"sheet": sheet, "owner": _owner(), "stats": telemetry.per_agent(conn, name),
+        score = intel.cached_performance(conn).get(name)
+        return {"charter": intel.charter(name), "score": score, "achievements": intel.achievements(score),
+                "sheet": sheet, "owner": _owner(), "stats": telemetry.per_agent(conn, name),
                 "proposals": proposals, "needed": upgrade.MIN_SAMPLE,
                 "notes": coach.notes(conn, sport) if sport or name == "COACH" else [],
                 "cards": store.rows(conn, "SELECT t.ticket_id, t.selection, m.venue, m.race_no FROM trial_ticket t "

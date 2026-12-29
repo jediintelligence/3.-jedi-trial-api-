@@ -82,6 +82,33 @@ def daily():
     return len(found)
 
 
+def from_exchange():
+    """A lesson for each locked pick the exchange says lost, without waiting for the
+    official result to be typed in. It settles nothing, and every note says so."""
+    def work(conn):
+        found = store.rows(
+            conn, "SELECT t.ticket_id, t.selection, t.price_taken, t.stake, t.gates_flags, t.gates_failed, m.sport "
+                  "FROM trial_ticket t JOIN market m ON m.market_id = t.market_id WHERE t.chain_seq IS NOT NULL "
+                  "AND EXISTS (SELECT 1 FROM race_result w WHERE w.market_id = t.market_id AND w.status = 'WINNER') "
+                  "AND EXISTS (SELECT 1 FROM race_result r WHERE r.market_id = t.market_id AND r.runner = t.selection "
+                  "AND r.status = 'LOSER') "
+                  "AND NOT EXISTS (SELECT 1 FROM trial_result x WHERE x.ticket_id = t.ticket_id) "
+                  "AND NOT EXISTS (SELECT 1 FROM coach_note n WHERE n.ticket_id = t.ticket_id) "
+                  "ORDER BY t.ticket_id LIMIT 50")
+        for t in found:
+            gate = _gate(t["gates_flags"], t["gates_failed"])
+            why = ("No check was flagged at the lock." if gate == "none recorded"
+                   else f"It was locked with the {gate} check flagged.")
+            conn.execute("INSERT OR IGNORE INTO coach_note (ticket_id, sport, gate, note, structural, "
+                         "created_at_utc, price, stake, cost) VALUES (?,?,?,?,0,?,?,?,?)",
+                         (t["ticket_id"], t["sport"], gate,
+                          f"{t['selection']} lost (exchange result, not official). {why}", engine.now_utc(),
+                          t["price_taken"], t["stake"], miss_cost(t["stake"], t["price_taken"])))
+        return len(found)
+
+    return store.run(work)
+
+
 def weekly(now=None):
     """Up to three sheet changes, straight into shadow. Ranked by weighted miss cost:
     no Brier gain has been measured for a change that has not run yet."""

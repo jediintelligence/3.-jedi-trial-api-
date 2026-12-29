@@ -108,7 +108,7 @@ def require_token():
         return jsonify(error="unauthorised"), 401
     if _rate_limited(name, MEMBER_RATE_LIMIT if member else RATE_LIMIT):
         return jsonify(error="rate limit exceeded"), 429
-    if request.method == "POST" and not may_write:
+    if request.method == "POST" and not may_write and request.path != "/paper/results":  # reads only
         return jsonify(error="this member is not approved to record results"), 403
     g.token_name, g.member, g.may_write = name, member, may_write
 

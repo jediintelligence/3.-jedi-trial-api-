@@ -4,7 +4,7 @@
   "model_role": "sport",
   "exact_role": "Judge how the set-up of a Harness racing event favours each contender.",
   "guiding_method": "Weigh the draw, weight and conditions. Give no read where the data is missing.",
-  "plugins": [
+  "plugins": ["get_web_research", 
     "get_runner_profile",
     "get_similar_past_runs",
     "get_weather_track"

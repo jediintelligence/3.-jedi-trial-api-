@@ -851,7 +851,7 @@ const STEPS = [['Price check', 'Only fair, complete markets get through.'], ['Th
 const stepRow = ([name, text], i) => el('div', 'gate-row', el('span', 'mark', String(i + 1)), el('div', 'grow', el('strong', '', name), el('span', 'muted small', text)));
 async function jediScreen() {
   const d = await api('/agents/data');
-  return [brand(), title('Master J.E.D.I.'), jediMenu('jedi'),
+  return [brand(), title('Master J.E.D.I.'), jediMenu('jedi'), pipelineBox(d),
     el('div', 'hero', image('/hero-ledger.webp', 'Two gold boxers'), el('div', 'shade', micro('Head coach of the engine'))),
     agentState(d.agents, 'COACH'), secondary('Open Master J.E.D.I.\u2019s sheet', '#sheet/COACH'), box(head('From price to lesson'), ...STEPS.map(stepRow)),
     note('Working today: price check, rule gate, paper lock, ledger. An AI voice counts as STANDBY until it has made a recorded call.'),
@@ -945,6 +945,22 @@ async function teamsScreen() {
         return opensSheet(r, d.agents, el('p', 'muted small', r.does), el('p', 'small', r.support)); }))))];
 }
 
+// The engine as steps, with what is really in each one now.
+const pipelineBox = d => d.pipeline ? box(head('How the engine works'),
+  ...d.pipeline.map((s, i) => stepRow([s.step, s.figure + ' ' + s.unit], i)),
+  note(d.sharing ? 'AI reads are on.' : 'AI is not reading races yet: race data is blocked from outside AI until the data owners\u2019 terms allow it. Plain rules do the reading.')) : null;
+const scoreLine = s => s ? s.races + (s.races === 1 ? ' race' : ' races') + ' scored \u2022 top pick won ' + s.won + '% (favourite ' + s.favourite_won + '%)' : 'No races scored yet';
+// One agent's job: goal, what it looks for, research, achievements and score.
+function jobBoxes(c, score, achievements) {
+  if (!c) return [];
+  return [box(head('Goal'), el('p', 'small', c.goal)),
+    box(head('Looks for'), ...c.finds.map(f => note('\u2022 ' + f))),
+    box(head('Research'), ...c.research.map(([what, on]) => el('div', 'note-row', el('span', 'small', what), badge(on ? 'CONNECTED' : 'NOT CONNECTED', null, on ? '' : 'off'))),
+      c.wanted.length ? note('Plugins still needed: ' + c.wanted.join(', ') + '.') : null),
+    box(head('Score'), note(scoreLine(score)),
+      ...achievements.map(a => row(a.name, a.done ? '\u2713 Done' : 'Not yet')))];
+}
+
 // One sheet per agent: what it does, how it helps, what it may look at, what the owner controls.
 async function sheetScreen(key) {
   const role = roleOf(key || '');
@@ -972,6 +988,7 @@ async function sheetScreen(key) {
     el('p', 'small', 'Sport AIs (18): ' + TEAMS.map(t => t[2][0] + ', ' + t[3][0]).join(', ') + '.'),
     el('p', 'small', 'Staff (6): ' + STAFF.slice(1).map(s => s[0]).join(', ') + '.')) : null;
   return [brand(), title(role.name), jediMenu('sheet'), who(role.name, role.initials), micro(role.role), standLine(role, d.agents),
+    ...jobBoxes(d.charters?.[key], d.scores?.[key], d.charters?.[key]?.achievements),
     block('WHAT IT DOES', el('p', 'small', role.does)),
     block('HOW IT SUPPORTS THE TEAM', el('p', 'small', role.support), role.isolated ? badge('ISOLATED', null, 'loss') : null),
     block('PLUGINS', ...(tools.length ? tools.map(t => el('div', 'note-row', el('strong', 'small', (PLUGINS[t] || [t])[0]), el('span', 'muted small', (PLUGINS[t] || ['', ''])[1])))
@@ -1110,6 +1127,8 @@ function playCard(a, d, state) {
   const card = el('a', 'play-card ' + state,
     state === 'manual' ? el('span', 'flag', 'MANUAL') : null,
     el('div', 'play-top', el('strong', '', role.name), el('span', 'dot')),
+    d.charters?.[a.name] ? el('span', 'play-version', d.charters[a.name].finds.slice(0, 2).join(' \u2022 ')) : null,
+    d.scores?.[a.name] ? el('span', 'play-version', 'Top pick won ' + d.scores[a.name].won + '% of ' + d.scores[a.name].races) : null,
     el('span', 'play-version', 'v' + a.version + (state === 'promoted' ? ' \u2713' : '')),
     el('div', 'play-left', el('span', 'num big', String(a.left)), micro('calls left today')),
     el('div', 'chips', ...(tools.length ? tools.filter(t => PLUGINS[t]).map(t => el('span', 'chip-p', PLUGINS[t][0], d.owner ? remove(t) : null))
@@ -1148,8 +1167,9 @@ async function playroomScreen() {
     el('div', 'arena-title', el('span', '', 'GOLD COLOSSEUM \u00b7 SPARTAN HELMET'), el('strong', '', 'AI All Stars')));
   return [top, arena,
     d.throttled || !usable ? el('div', 'play-bar', el('strong', '', 'AGENTS THROTTLED'), el('span', '', 'rules only')) : null,
+    pipelineBox(d),
     el('div', 'play-sport', el('h3', '', 'COACHING STAFF')), note('They direct and check the whole team. Tap one to open its sheet.'),
-    ...STAFF.map(s => roleOf(s[4])).map(r => opensSheet(r, d.agents, el('p', 'small', r.does))),
+    ...STAFF.map(s => roleOf(s[4])).map(r => opensSheet(r, d.agents, el('p', 'small', d.charters?.[r.key]?.goal || r.does))),
     micro('Coach feed'), d.notes.length ? el('div', 'play-feed', ...d.notes.map(noteRow)) : empty('No notes yet. The coach reports after settlement.'),
     ...groups.flatMap(([id, sport, list]) => { const on = list.filter(a => !a.benched);
       return [headRow(id, sport), on.length ? el('div', 'play-grid board', ...on.map(a => drag(playCard(a, d, state(a)), a))) : el('div', 'play-empty', 'No agents on this sport.')]; }),
@@ -1326,9 +1346,10 @@ async function agentList() {
   };
   return [brand(), title('Agents'), note('Advice only. Agents never change a locked pick, and the app runs without them.'),
     d.throttled ? badge('AGENTS THROTTLED', null, 'loss') : null,
+    pipelineBox(d),
     box(row('AI calls today', d.used_today + ' of ' + d.cap)),
     ...[...groups].sort((a, b) => (a[0] === 'SHARED') - (b[0] === 'SHARED')).map(([sport, list]) => box(head(sportName(sport)),
-      ...list.map(a => item('self-test', agentName(a.name), 'Version ' + a.version + ' \u2022 ' + a.calls + ' calls', el('span', 'muted', '\u203a'), '#agents/' + a.name)))),
+      ...list.map(a => item('self-test', agentName(a.name), scoreLine(d.scores?.[a.name]), el('span', 'muted', '\u203a'), '#agents/' + a.name)))),
     coachNotes(d.notes),
     box(head('Changes waiting'), ...(d.proposals.length ? d.proposals.map(changeRow) : [note('None.')])),
     engineBox(d),
@@ -1348,6 +1369,7 @@ async function agentSheet(name) {
     return b;
   };
   const out = [brand(), title(agentName(name)), note('Version ' + s.version + ' \u2022 ' + sportName(s.scope)),
+    ...jobBoxes(d.charter, d.score, d.achievements),
     box(head('Job'), el('p', 'small', s.exact_role), micro('Method'), el('p', 'small', s.guiding_method),
       micro('Weight in the pick'), note(String(s.weight)),
       micro('May look at'), note(s.plugins.map(p => p.replace('get_', '').replace('run_', '').replace(/_/g, ' ')).join(', ')),
@@ -1419,14 +1441,14 @@ function bankState() {
   return {b, active: cents(active), vault: cents(vault), open: cents(open), free: cents(active - open),
     fall: peak ? (peak - active) / peak : 0, locked};
 }
-function bankAdd(text, stake, odds) {
+function bankAdd(text, stake, odds, legs) {
   const state = bankState();
   if (!state) return 'Set a starting paper bank first: open Paper Bank.';
   if (state.locked) return 'The paper bank is locked after a 35% fall. Start a new bank to carry on.';
   if (!(stake > 0)) return 'Enter a stake first.';
   if (!(odds > 1)) return 'The price must be above $1.';
   if (stake > state.free) return 'Only ' + dollars(state.free) + ' is free in the paper bank.';
-  state.b.bets.push({id: Date.now() + '-' + state.b.bets.length, text, stake: cents(stake), odds: cents(odds), status: 'open'});
+  state.b.bets.push({id: Date.now() + '-' + state.b.bets.length, text, stake: cents(stake), odds: cents(odds), status: 'open', ...(legs ? {legs} : {})});
   return writeStore('bank', state.b) ? '' : 'This phone would not save it.';
 }
 // The next multis go into the paper bank at $5 each: once by itself, and again when tapped.
@@ -1439,7 +1461,8 @@ async function bankNextMultis() {
   for (const m of d.multis) {
     const text = m.legs.map(l => l.runner).join(' + ');
     if (readStore('bank', null).bets.some(x => x.text === text)) continue;
-    why = bankAdd(text, MULTI_STAKE, netPrice(m.price, m.legs.every(l => l.source === 'book') ? 0 : d.commission));
+    why = bankAdd(text, MULTI_STAKE, netPrice(m.price, m.legs.every(l => l.source === 'book') ? 0 : d.commission),
+      m.legs.map(l => ({runner: l.runner, market_id: l.market_id})));
     if (why) break;
     added++;
   }
@@ -1451,6 +1474,28 @@ async function firstMultis() {
     const made = await bankNextMultis();
     if (made.added) { keep('autoMultis', '1'); if (location.hash === '#bank') render(true); }
   } catch (e) { /* tried again the next time the app opens */ }
+}
+// Marks open paper bets from the exchange's results. A bet with a scratched leg is left for you.
+async function settleBank() {
+  const b = readStore('bank', null);
+  if (!b || !token()) return 0;
+  const open = b.bets.filter(x => x.status === 'open').slice(0, 60);
+  const legsOf = x => x.legs || x.text.split(' + ').map(runner => ({runner}));
+  const sent = open.flatMap(x => legsOf(x).map(l => ({runner: l.runner, market_id: l.market_id || '',
+    after: new Date(Number(x.id.split('-')[0])).toISOString().slice(0, 19) + 'Z'}))).slice(0, 200);
+  if (!sent.length) return 0;
+  const got = (await send('/paper/results', {legs: sent})).results;
+  const now = readStore('bank', null);
+  let at = 0, done = 0;
+  for (const x of open) {
+    const legs = got.slice(at, at += legsOf(x).length);
+    if (legs.length < legsOf(x).length) break;
+    const status = legs.includes('lost') ? 'lost' : legs.every(r => r === 'won') ? 'won' : null;
+    const bet = now.bets.find(y => y.id === x.id);
+    if (status && bet && bet.status === 'open') { bet.status = status; bet.done = Date.now(); bet.auto = true; done++; }
+  }
+  if (done) writeStore('bank', now);
+  return done;
 }
 function bankCsv() {
   const state = bankState();
@@ -1478,6 +1523,7 @@ async function recordCsv() {
   return res.text();
 }
 async function bankScreen() {
+  try { await settleBank(); } catch (e) { /* marked next time */ }
   const state = bankState();
   const top = [brand(), title('Paper Bank'), jediMenu('bank'), note('Pretend money only. It shows how your picks would have gone. Kept on this phone.')];
   const start = field('Starting paper bank (AUD)', 'number');
@@ -1497,7 +1543,7 @@ async function bankScreen() {
     catch (e) { told.textContent = e.message; }
     more.disabled = false;
   };
-  const multiBox = box(head('Multis'), more, told, note('Up to 20 multis. Mostly market favourites, not predictions. Mark each Won or Lost when it has run.'));
+  const multiBox = box(head('Multis'), more, told, note('Up to 20 multis. Mostly market favourites, not predictions. They mark themselves Won or Lost when the exchange reports the result, which can take hours.'));
   if (!state) return [...top, multiBox, box(head('Set up'), start, begin, said), note('Then add picks with \u201cSave to paper bank\u201d on the slip.')];
   const mark = (x, status) => { const b = readStore('bank', null); const bet = b.bets.find(y => y.id === x.id);
     bet.status = status; bet.done = status === 'open' ? 0 : Date.now(); writeStore('bank', b); render(true); };

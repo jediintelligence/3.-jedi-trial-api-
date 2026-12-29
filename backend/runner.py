@@ -20,6 +20,7 @@ def work():
         return
     try:
         coach.daily()
+        coach.from_exchange()
         coach.weekly()
         upgrade.score()
     except Exception as exc:  # the message could echo a secret

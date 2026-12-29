@@ -8,7 +8,7 @@ import db
 import engine
 from operators import BUTTONS, OPERATORS
 
-from backend import boards, markets, ondemand, racing_authorities, shop_prices, sports, store
+from backend import boards, intel, markets, ondemand, racing_authorities, shop_prices, sports, store
 
 product = Blueprint("product", __name__)
 COMMISSION = next(o["commission"] for o in OPERATORS if o["name"] == "Betfair AU")
@@ -23,6 +23,18 @@ FRESH = timedelta(hours=24)
 @product.errorhandler(ValueError)
 def bad_input(exc):
     return jsonify(error=str(exc)), 400
+
+
+@product.post("/paper/results")
+def paper_results():
+    """Whether the legs of paper bets kept on the phone have won. Reads only."""
+    sent = request.get_json(silent=True) or {}
+    legs = sent.get("legs")
+    if not (isinstance(legs, list) and len(legs) <= 200 and all(
+            isinstance(x, dict) and isinstance(x.get("runner"), str) and isinstance(x.get("after"), str)
+            and isinstance(x.get("market_id", ""), str) for x in legs)):
+        return jsonify(error="bad legs"), 400
+    return jsonify(results=store.run(lambda conn: intel.leg_results(conn, legs)))
 
 
 @product.get("/boards")

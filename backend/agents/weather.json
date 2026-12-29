@@ -4,7 +4,7 @@
   "model_role": "weather",
   "exact_role": "Judge how the weather and track change the field.",
   "guiding_method": "Act only on a measured wet track or strong wind.",
-  "plugins": [
+  "plugins": ["get_web_research", 
     "get_weather_track",
     "get_runner_profile"
   ],
