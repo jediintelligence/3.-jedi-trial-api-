@@ -51,6 +51,37 @@ SYSTEM_PROMPT = (
     "and a reply that points them back to the store's ranges."
 )
 
+PERSONAS = {
+    "jedi": {
+        "name": "J.E.D.I.",
+        "side": "Sports, boxing, fight training, gym and fitness gear",
+        "order": ["groq", "cloudflare", "gemini", "openrouter"],
+        "voice": (
+            "You are J.E.D.I., the store's sports coach, the gold glove. Your side of the store is sports, "
+            "boxing and fight training, gym and fitness gear and team sports. Speak like a direct, "
+            "encouraging Aussie coach. Lean your search terms toward training gear when the question allows."
+        ),
+    },
+    "iris": {
+        "name": "I.R.I.S.",
+        "side": "Health and wellness for women and men, mindset, recovery and worldwide cosplay",
+        "order": ["gemini", "groq", "cloudflare", "openrouter"],
+        "voice": (
+            "You are I.R.I.S., the store's wellness and style guide, the blue rose. Your side of the store is "
+            "health and wellness for women and men, mindset and focus, rest and recovery, and worldwide "
+            "cosplay. Speak warmly and calmly, like a thoughtful friend. Lean your search terms toward "
+            "wellness, comfort and cosplay when the question allows."
+        ),
+    },
+}
+
+
+def persona_prompt(p):
+    if p in PERSONAS:
+        return PERSONAS[p]["voice"] + " If the question belongs to the other side of the store, still help. " + SYSTEM_PROMPT
+    return SYSTEM_PROMPT
+
+
 STOP = set(
     """a an and any are as at be best buy can do does find for from get gift give good great have
     help i im i'm in is it looking me my need needs of on or please recommend show some something
@@ -140,13 +171,13 @@ def _env(*names):
     return ""
 
 
-def _ask_openai_style(url, key, model, q, extra_headers=None):
+def _ask_openai_style(url, key, model, q, extra_headers=None, system=SYSTEM_PROMPT):
     body = {
         "model": model,
         "temperature": 0.2,
         "max_tokens": 200,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {"role": "user", "content": q},
         ],
     }
@@ -156,7 +187,7 @@ def _ask_openai_style(url, key, model, q, extra_headers=None):
     return data["choices"][0]["message"]["content"]
 
 
-def _ask_gemini(key, model, q):
+def _ask_gemini(key, model, q, system=SYSTEM_PROMPT):
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
         + model
@@ -165,7 +196,7 @@ def _ask_gemini(key, model, q):
     data = _post_json(
         url,
         {
-            "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": q}]}],
             "generationConfig": {
                 "temperature": 0.2,
@@ -242,31 +273,31 @@ def providers():
     out = []
     k = _env("GROQ_API_KEY", "PROVIDER_GROQ_KEY")
     if k:
-        out.append(("groq", lambda q, k=k: _ask_openai_style(
-            "https://api.groq.com/openai/v1/chat/completions", k, model_for("groq", k), q)))
+        out.append(("groq", lambda q, s, k=k: _ask_openai_style(
+            "https://api.groq.com/openai/v1/chat/completions", k, model_for("groq", k), q, system=s)))
     k = _env("CLOUDFLARE_API_KEY", "PROVIDER_CLOUDFLARE_KEY")
     acct = _env("CLOUDFLARE_ACCOUNT_ID", "PROVIDER_CLOUDFLARE_ACCOUNT")
     if k and acct:
-        out.append(("cloudflare", lambda q, k=k, a=acct: _ask_cloudflare(
-            k, a, os.environ.get("CLOUDFLARE_MODEL", "@cf/meta/llama-3.1-8b-instruct"), q)))
+        out.append(("cloudflare", lambda q, s, k=k, a=acct: _ask_cloudflare(
+            k, a, os.environ.get("CLOUDFLARE_MODEL", "@cf/meta/llama-3.1-8b-instruct"), q, system=s)))
     k = _env("GEMINI_API_KEY", "PROVIDER_GEMINI_KEY")
     if k:
-        out.append(("gemini", lambda q, k=k: _ask_gemini(k, model_for("gemini", k), q)))
+        out.append(("gemini", lambda q, s, k=k: _ask_gemini(k, model_for("gemini", k), q, system=s)))
     k = _env("OPENROUTER_API_KEY", "PROVIDER_OPENROUTER_KEY")
     if k:
-        out.append(("openrouter", lambda q, k=k: _ask_openai_style(
+        out.append(("openrouter", lambda q, s, k=k: _ask_openai_style(
             "https://openrouter.ai/api/v1/chat/completions", k, model_for("openrouter", k), q,
-            {"X-Title": "Straya AI search"})))
+            {"X-Title": "Straya AI search"}, system=s)))
     return out
 
 
-def _ask_cloudflare(key, account, model, q):
+def _ask_cloudflare(key, account, model, q, system=SYSTEM_PROMPT):
     data = _post_json(
         "https://api.cloudflare.com/client/v4/accounts/" + account + "/ai/run/" + model,
         {
             "max_tokens": 200,
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": system},
                 {"role": "user", "content": q},
             ],
         },
@@ -300,16 +331,21 @@ def _ai_budget_ok():
     return True
 
 
-def answer(q, allow_ai=True):
+def answer(q, allow_ai=True, persona=""):
     if allow_ai and _ai_budget_ok():
         start = time.time()
-        for name, fn in providers():
+        plist = providers()
+        if persona in PERSONAS:
+            order = PERSONAS[persona]["order"]
+            plist.sort(key=lambda p: order.index(p[0]) if p[0] in order else 99)
+        system = persona_prompt(persona)
+        for name, fn in plist:
             if time.time() - start > 5.5:
                 break
             try:
-                reply, terms = parse_ai(fn(q))
+                reply, terms = parse_ai(fn(q, system))
                 if terms or reply:
-                    return {"mode": "ai", "provider": name, "reply": reply, "terms": terms}
+                    return {"mode": "ai", "provider": name, "persona": persona or None, "reply": reply, "terms": terms}
             except urllib.error.HTTPError as e:
                 detail = ""
                 try:
@@ -324,7 +360,7 @@ def answer(q, allow_ai=True):
                 app.logger.warning("provider %s failed: %s", name, type(e).__name__)
     terms = keyword_terms(q)
     reply = "Here's what matches your search." if terms else "Try a sport, a fitness goal or a costume idea."
-    return {"mode": "keyword", "provider": None, "reply": reply, "terms": terms}
+    return {"mode": "keyword", "provider": None, "persona": persona or None, "reply": reply, "terms": terms}
 
 
 def _rate_ok(ip):
@@ -368,13 +404,16 @@ def search():
     q = _norm(request.args.get("q"))
     if len(q) < 2:
         return jsonify(mode="none", reply="", terms=[]), 200
-    key = q.lower()
+    persona = (request.args.get("persona") or "").lower()
+    if persona not in PERSONAS:
+        persona = ""
+    key = persona + "|" + q.lower()
     with _cache_lock:
         if key in _cache:
             _cache.move_to_end(key)
             return jsonify(_cache[key])
     ip = (request.headers.get("X-Forwarded-For") or request.remote_addr or "").split(",")[0].strip()
-    result = answer(q, allow_ai=_rate_ok(ip))
+    result = answer(q, allow_ai=_rate_ok(ip), persona=persona)
     result["extras"] = plugins.run_all(q, result.get("terms", []))
     if result["mode"] == "ai":
         with _cache_lock:
@@ -413,6 +452,10 @@ b{font-size:12px;letter-spacing:.12em;text-transform:uppercase;padding:5px 10px;
 b.on{background:#F6E3A1;color:#6E520C}b.off{background:#EEE8DC;color:#6B5F4D}</style>
 <main><h1>Ask Straya engine</h1><p>The free AI behind the search box on Straya Command Centre.
 It tries each connected AI in turn and falls back to keyword search, so shoppers always get an answer.</p>
+<h2>Assistants</h2><ul>""" + "".join(
+        '<li><span><strong>Ask ' + _esc(v["name"]) + '</strong><br><small>' + _esc(v["side"])
+        + '. Asks ' + _esc(NAMES[v["order"][0]]) + ' first.</small></span><b class="on">On</b></li>'
+        for v in PERSONAS.values()) + """</ul>
 <h2>Free AI</h2><ul>""" + rows + """</ul><h2>Plug-ins</h2><ul>""" + plug + """</ul></main></html>"""
     return Response(html, mimetype="text/html")
 
