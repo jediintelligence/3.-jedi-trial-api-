@@ -4,10 +4,14 @@ from backend import afl
 
 
 def sources(conn):
-    games = conn.execute("SELECT year,received_epoch FROM afl_source ORDER BY year DESC").fetchall()
-    return [{"title": f"Squiggle AFL {year}", "received": at, "url": f"{afl.URL}q=games&year={year}"}
-            for year, at in games] + [
-        {**s, "title": f"Open-Meteo • {s['venue']} • {s['day']}"} for s in weather.sources()]
+    items = []
+    for year, at in conn.execute("SELECT year,received_epoch FROM afl_source ORDER BY year DESC").fetchall():
+        final = conn.execute("SELECT home,home_score,away_score,away FROM afl_game WHERE year=? AND "
+                             "complete=100 AND start_epoch<? AND home_score IS NOT NULL AND away_score IS NOT NULL "
+                             "ORDER BY start_epoch DESC LIMIT 1", (year, at)).fetchone()
+        items.append({"title": f"Squiggle AFL {year}", "received": at, "url": f"{afl.URL}q=games&year={year}",
+                      "summary": "{} {} – {} {}".format(*final) if final else "No final scores yet."})
+    return items + [{**s, "title": f"Open-Meteo • {s['venue']} • {s['day']}"} for s in weather.sources()]
 
 
 def read(conn, market_id):

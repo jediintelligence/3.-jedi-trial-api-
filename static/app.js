@@ -146,7 +146,13 @@ const distance = c => (c.market_name || '').replace(/^R\d+\s+/, '');
 const about = c => [distance(c), startAt(c.event_start_utc)].filter(Boolean).join(' \u2022 ');
 const selection = c => premium() ? c.selection : 'PREMIUM only';
 const cardHash = c => (premium() ? '#card/' : '#locked/') + encodeURIComponent(c.ticket_id);
-const asAt = c => c.fetched_at_utc ? 'Price at ' + clock(c.fetched_at_utc) : 'No price recorded';
+function ageWarning(iso, limit = 30) {
+  const age = (Date.now() - Date.parse(iso)) / 60000;
+  if (!Number.isFinite(age)) return 'Time missing';
+  if (age < -1) return 'Check clock';
+  return age > limit ? 'Old • ' + Math.floor(age) + ' min' : '';
+}
+const asAt = c => c.fetched_at_utc ? [ageWarning(c.fetched_at_utc), 'Price at ' + clock(c.fetched_at_utc)].filter(Boolean).join(' • ') : 'Price time missing';
 
 // Per gate, from what the fetch stored for this race. An unmeasured or
 // uncalibrated gate passes, and says so on its row.
@@ -554,6 +560,7 @@ function boardRow(r, n, commission) {
     ...legs.map(l => el('div', 'leg', el('strong', '', l.runner),
       el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, l.afl_model ? 'AFL Elo • paper' : kindWords(l), startAt(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
     el('div', 'head', value), evidenceBars(p, price, (p * 100).toFixed(1) + '% chance \u2022 see why'),
+    ...legs.filter(l => l.source !== 'book' && ageWarning(l.priced_utc)).map(l => note(l.runner + ' • ' + ageWarning(l.priced_utc))),
     r.shop ? shopBlock(r.shop, multi) : note('Win comparison unavailable.'),
     shopBlock(r.shop_place, false, true),
     el('div', 'tabs marks', r.stale ? badge('STALE', null, 'loss') : null, r.market_only ? badge('MARKET-ONLY', null, 'off') : null, legs.some(l => l.source === 'book') ? badge('BOOKMAKER PRICE', null, 'off') : null, badge('UNCALIBRATED', null, 'off'), losing),
@@ -660,7 +667,7 @@ async function boardsScreen() {
   const why = {singles: 'No open market in this window yet.', multis: 'No multi yet. It needs two priced races or matches in this window.',
     best: 'No open market in this window yet.'}[view_.board];
   return [brand(), title('Boards'), jediMenu('boards'), el('h2', '', boardTime(d[view_.board].flatMap(r => r.legs || [r]))), note('Paper trial. Uncalibrated: nothing here has been proven against results.'),
-    note('Prices are refreshed every 15 minutes near the start and hourly further out. MARKET-ONLY rows are the market\u2019s favourites, not a prediction.'),
+    note('Prices may be delayed. Exchange quotes older than 30 minutes are stale. MARKET-ONLY rows are the market\u2019s favourites, not a prediction.'),
     d.taps ? box(row('Tapped locks today', d.taps.used + ' of ' + d.taps.limit), note('Each tap spends one fetch. The count resets at midnight Perth time.')) : null,
     tabs, windowNote(view_.horizon),
     el('div', 'rail', ...[{id: '', name: 'All', markets: null}, ...d.rail].map(x => {
@@ -777,6 +784,7 @@ async function pickScreen(id) {
       box(cell('Market', share(now ? 1 / now : 0), 'Implied by price')),
       box(cell('Engine', marketOnly(c) ? dash : share(c.confidence), marketOnly(c) ? 'Market only' : 'Uncalibrated'))),
     c.pulled ? box(head('Pulled', badge('Do not take', null, 'loss')), note(c.pulled)) : null,
+    ageWarning(c.fetched_at_utc) ? note(asAt(c)) : null,
     historyPickBox(c),
     historyBox(c.history),
     box(head('Voices'), vote('The Book', 'PRICE'),
@@ -1011,7 +1019,7 @@ async function pluginsScreen() {
     d.owner ? pluginChooser(d) : note('Only the owner can propose plugins.'),
     box(head('Web research'), note('Last successful fetch • local time • private trial'), ...(d.research?.length ? d.research.map(s => {
       const link = el('a', 'small', s.title); link.href = s.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
-      return el('div', 'note-row', link, note(new Date(s.received * 1000).toLocaleString()));
+      return el('div', 'note-row', link, s.summary ? note(s.summary) : null, note([new Date(s.received * 1000).toLocaleString(), ageWarning(new Date(s.received * 1000).toISOString(), s.venue ? 180 : 1500)].filter(Boolean).join(' • ')));
     }) : [note('No sources fetched yet.')] )),
     ...Object.entries(PLUGINS).map(([tool, [name, text]]) => box(el('strong', '', name), el('p', 'small', text),
       note(holders(tool).join(', ') || 'Nobody holds it.'))),
@@ -1595,7 +1603,8 @@ const screens = {
       box(head(c.selection), note(raceName(c) + ' \u2022 ' + about(c)),
         note(c.closing_price ? 'Closing price ' + dollars(c.closing_price) : asAt(c)), spark(c.points)),
       c.pulled ? box(head('Pulled', badge('Do not take', null, 'loss')), note(c.pulled)) : null,
-      historyPickBox(c),
+      ageWarning(c.fetched_at_utc) ? note(asAt(c)) : null,
+    historyPickBox(c),
       c.veto_reason ? box(head('Blocked', badge('Vetoed', null, 'loss')), note(c.veto_reason)) : null,
       more,
       box(head('AI agents on this pick'), ...(contributors(c).length
