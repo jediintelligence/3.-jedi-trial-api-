@@ -549,6 +549,21 @@ def test_board_two_never_pairs_one_race_and_prefers_two_sports(monkeypatch):
     assert [len(set(m["sports"])) for m in multis] == sorted((len(set(m["sports"])) for m in multis), reverse=True)
 
 
+def test_board_two_ranks_value_over_two_short_favourites(monkeypatch):
+    def leg(market_id, sport, p, price):
+        return {"market_id": market_id, "sport": sport, "sports": [sport], "event": market_id,
+                "start_utc": iso(1), "runner": market_id, "p": p, "price": price, "ev": p * price - 1,
+                "market_only": False, "stale": False, "soon": False, "actionable": False}
+    open_picks = [leg("fav1", "TB", 0.70, 1.40), leg("fav2", "HRN", 0.70, 1.45),
+                  leg("val1", "GRY", 0.40, 3.00), leg("val2", "AFL", 0.50, 2.40)]
+    monkeypatch.setattr(boards, "entries", lambda *a: [dict(x) for x in open_picks])
+    monkeypatch.setattr(boards, "unpriced", lambda *a: [])
+    multis = boards.build(None, "today", NOW, 0.0)["multis"]
+    first = {l["market_id"] for l in multis[0]["legs"]}
+    assert first == {"val1", "val2"}                      # not the two favourites
+    assert [m["ev"] * m["p"] for m in multis] == sorted((m["ev"] * m["p"] for m in multis), reverse=True)
+
+
 def test_no_leg_sits_in_more_than_three_multis():
     rows = [{"legs": [{"market_id": "a"}, {"market_id": str(n)}]} for n in range(9)]
     assert len(boards._rotated(rows)) == boards.LEG_REPEAT == 3

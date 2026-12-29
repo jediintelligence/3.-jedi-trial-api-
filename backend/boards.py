@@ -221,8 +221,11 @@ def build(conn, horizon, now, commission, book=None, hours=None):
         multis.append({"stale": any(leg["stale"] for leg in legs),
                        "actionable": all(leg["actionable"] for leg in legs), "legs": list(legs), "sports": [leg["sport"] for leg in legs], "price": price, "p": p,
                        "ev": p * net(price, commission) - 1, "market_only": any(leg["market_only"] for leg in legs)})
-    multis = sorted(multis, key=lambda r: (sum(leg["market_only"] for leg in r["legs"]), len(set(r["sports"])) < LEGS, -r["p"],  # different sports first
-                                           r["legs"][0]["market_id"], r["legs"][1]["market_id"]))
+    # Model legs first, then different sports, then value: the expected return
+    # weighed by the chance it lands (the same score as board three), so two short
+    # favourites no longer lead just because they are likely.
+    multis = sorted(multis, key=lambda r: (sum(leg["market_only"] for leg in r["legs"]), len(set(r["sports"])) < LEGS,
+                                           -(r["ev"] * r["p"]), -r["p"], r["legs"][0]["market_id"], r["legs"][1]["market_id"]))
     multis = _rotated(multis)
     pool = [{**e, "legs": [e]} for e in every] + [dict(m) for m in multis]  # not board one
     for row in pool:
