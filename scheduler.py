@@ -12,7 +12,7 @@ import db
 import fetcher
 import locker
 import monitor
-from backend import afl, clv, evidence, markets, runner
+from backend import archive, store, afl, clv, evidence, markets, runner
 
 TICK_SECONDS = 60
 _busy = threading.Lock()
@@ -52,6 +52,10 @@ class Scheduler:
             self._sample_clv()
             self._record_results()
             self._afl()
+            try:
+                store.run(archive.capture)
+            except Exception as exc:
+                log(f"ARCHIVE_FAILED {type(exc).__name__}")
             _busy.release()
         if message != self.last:
             log(message)

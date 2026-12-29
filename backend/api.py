@@ -8,7 +8,7 @@ from flask import Blueprint, Response, g, jsonify, request
 
 import engine
 
-from backend import ondemand, reports, research, last_call
+from backend import archive, ondemand, reports, research, last_call
 from backend import afl, coach, dispatch, evidence, privacy, providers, sheets, store, telemetry, upgrade
 
 agents = Blueprint("agents", __name__)
@@ -44,7 +44,7 @@ def scores():
 
 @agents.get("/reports")
 def report():
-    return jsonify(store.run(lambda c: {**reports.build(c, datetime.now(timezone.utc)), "pulled": last_call.outcomes(c), "afl": afl.report(c)}))
+    return jsonify(store.run(lambda c: {**reports.build(c, datetime.now(timezone.utc)), "archive": archive.counts(c), "pulled": last_call.outcomes(c), "afl": afl.report(c)}))
 
 
 @agents.get("/export.csv")

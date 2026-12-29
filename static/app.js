@@ -1049,6 +1049,7 @@ async function reportsScreen() {
   };
   return [brand(), title('Reports'), jediMenu('reports'), note('What the stored records show. None of this changes a pick.'),
     recordBox(scores.record),
+    d.archive ? box(head("Paper archive"), row("Exchange quotes", String(d.archive.prices)), row("Locked picks", String(d.archive.picks)), row("With results", String(d.archive.resulted)), row("History picks", String(d.archive.history)), row("Frozen AFL forecasts", String(d.archive.afl))) : null,
     aflBox(d.afl),
     part('Pulled picks • what happened', 'No pulls recorded.', (d.pulled || []).map(p => line(p.selection + ' • ' + startAt(p.at), p.reason + ' • ' + p.result)), 'Confirmed result or exchange fallback. Original paper locks stay in the record.'),
     part('Why picks were stopped', 'Nothing checked in the last two days.',
