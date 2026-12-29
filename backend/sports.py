@@ -1,4 +1,5 @@
 """Markets outside racing: prices only. No telemetry, so no tickets and no model."""
+import re
 from datetime import timedelta
 
 from backend import evidence, market_only, markets, pool, store as db_store
@@ -33,8 +34,17 @@ def _catalogue(client, ids, codes, window=None):
                              "RUNNER_DESCRIPTION"]})
 
 
+def _league(sport, name):
+    if sport == "NBA" and re.search(r"\bWNBL\b|\bWomen['’]?s National Basketball League\b", name or "", re.I):
+        return "WNBL"
+    return sport
+
+
 def competitions(conn):
-    return db_store.rows(conn, "SELECT sport, name, allowed, seen_at_utc FROM competition ORDER BY sport, name")
+    rows = db_store.rows(conn, "SELECT sport, name, allowed, seen_at_utc FROM competition ORDER BY sport, name")
+    for row in rows:
+        row["league"] = _league(row["sport"], row["name"])
+    return rows
 
 
 def collect(client, now):
@@ -185,6 +195,12 @@ def store(conn, catalogue, books, now, checks=None):
             ":scheduled_conclusion_utc, :venue, :market_name) ON CONFLICT(market_id) DO UPDATE SET "
             "event_start_utc = excluded.event_start_utc, venue = excluded.venue, "
             "market_name = excluded.market_name", listed)
+        stored = {row["market_id"] for row in listed}
+        leagues = [(m["marketId"], _league(m["sport"], m["competition"]["name"])) for m in catalogue
+                   if m["marketId"] in stored and m["sport"] == "NBA" and (m.get("competition") or {}).get("name")]
+        if leagues:
+            conn.executemany("INSERT INTO market_league (market_id,league) VALUES (?,?) "
+                             "ON CONFLICT(market_id) DO UPDATE SET league=excluded.league", leagues)
         market_only.write_all(conn, favourites, stamp)
         conn.executemany("UPDATE trial_ticket SET gates_failed = 'book' WHERE market_id = ? AND chain_seq IS NULL",
                          dropped)

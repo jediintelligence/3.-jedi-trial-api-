@@ -32,7 +32,7 @@ def latest_prices(conn, start, end):
     """{market_id: (market row, {runner: price}, fetched at)} for events in the window."""
     found = store.rows(conn, "SELECT q.market_id, q.runner, q.price, q.lay, q.fetched_at_utc, m.sport, m.market_type, "
                              "m.venue, m.race_no, m.market_name, m.event_start_utc FROM quote_history q "
-                             "JOIN market m ON m.market_id = q.market_id WHERE m.event_start_utc > ? "
+                             "JOIN display_market m ON m.market_id = q.market_id WHERE m.event_start_utc > ? "
                              "AND m.event_start_utc <= ? AND m.market_type <> 'FUTURES'", (start, end))
     out = {}
     for row in found:
@@ -54,11 +54,11 @@ def entries(conn, horizon, now, commission):
     """One row per market: the gated pick, else the market's own favourite."""
     start, end = window(horizon, now)
     picks = {r[0]: (r[1], r[2]) for r in conn.execute(
-        "SELECT t.market_id, t.selection, t.confidence FROM trial_ticket t JOIN market m ON m.market_id = "
+        "SELECT t.market_id, t.selection, t.confidence FROM trial_ticket t JOIN display_market m ON m.market_id = "
         "t.market_id WHERE m.event_start_utc > ? AND m.event_start_utc <= ? AND t.selection_source = 'FUSION' "
         "AND COALESCE(t.gates_failed, '') = '' AND COALESCE(t.stub, 0) = 0", (start, end)).fetchall()}
     tickets = {(r[0], r[1]): r[2] for r in conn.execute(
-        "SELECT t.market_id, t.selection, t.ticket_id FROM trial_ticket t JOIN market m ON m.market_id = "
+        "SELECT t.market_id, t.selection, t.ticket_id FROM trial_ticket t JOIN display_market m ON m.market_id = "
         "t.market_id WHERE m.event_start_utc > ? AND m.event_start_utc <= ?", (start, end)).fetchall()}
     out = []
     for market_id, (row, prices, at) in latest_prices(conn, start, end).items():
@@ -97,7 +97,7 @@ def unpriced(conn, horizon, now, held):
     """Catalogue markets in the window that have no price yet."""
     start, end = window(horizon, now)
     found = store.rows(conn, "SELECT market_id, sport, market_type, venue, race_no, market_name, event_start_utc "
-                             "FROM market WHERE event_start_utc > ? AND event_start_utc <= ? AND "
+                             "FROM display_market WHERE event_start_utc > ? AND event_start_utc <= ? AND "
                              "market_type <> 'FUTURES' ORDER BY event_start_utc, market_id", (start, end))
     out = []
     for row in found:
@@ -231,10 +231,10 @@ def counts(conn, now):
     """Open markets per sport over the next week."""
     start, end = now.strftime(FORMAT), window("week", now)[1]
     found = dict(conn.execute(
-        "SELECT sport, COUNT(*) FROM market m WHERE event_start_utc > ? AND event_start_utc <= ? AND "
+        "SELECT sport, COUNT(*) FROM display_market m WHERE event_start_utc > ? AND event_start_utc <= ? AND "
         "market_type <> 'FUTURES' GROUP BY sport", (start, end)).fetchall())
     return [{"id": s, "name": markets.NAMES[s], "markets": found.get(s, 0), "temporary": s in markets.TEMPORARY}
-            for s in markets.RAIL]
+            for s in markets.RAIL + (("WNBL",) if found.get("WNBL") else ())]
 
 
 def search(conn, text, now):

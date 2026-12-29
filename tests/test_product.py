@@ -662,3 +662,18 @@ def test_a_well_known_track_needs_no_asking():
                                   "VALUES ('pinjarra','Australia/Perth',NULL,'2026-12-29T00:00:00Z')"))
     store.run(racing_authorities.place_known)
     assert "pinjarra" not in store.run(racing_authorities.unmatched)
+
+
+def test_wnbl_league_survives_repricing_and_does_not_relabel_nba():
+    game, book = market('basket1', 'Perth v Sydney', 'Australian WNBL 2026/27', {'Perth': 1.7, 'Sydney': 2.3})
+    game.update(sport='NBA', futures=False)
+    nba = {**game, 'marketId': 'basket2', 'competition': {'name': 'NBA'}}
+    def check(conn):
+        sports.store(conn, [game, nba], [], NOW)
+        assert {r['market_id']: r['sport'] for r in boards.unpriced(conn, 'today', NOW, set())} == {
+            'basket1': 'WNBL', 'basket2': 'NBA'}
+        sports.store(conn, [{**game, 'competition': None}], [book], NOW)
+        assert boards.entries(conn, 'today', NOW, .05)[0]['sport'] == 'WNBL'
+        assert boards.search(conn, 'WNBL', NOW)[0]['market_id'] == 'basket1'
+        assert {r['id']: r['markets'] for r in boards.counts(conn, NOW) if r['markets']} == {'NBA': 1, 'WNBL': 1}
+    store.run(check)

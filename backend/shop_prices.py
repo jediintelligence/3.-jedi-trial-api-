@@ -28,7 +28,7 @@ NAMES = {"sportsbet": "Sportsbet", "bet365": "bet365", "bet365_au": "bet365", "t
          "betright": "BetRight", "palmerbet": "Palmerbet", "playup": "NextBet", "betdeluxe": "BetDeluxe"}
 CATEGORY = {"horse": "TB", "harness": "HRN", "greyhound": "GRY"}
 # Our sport -> words in the title of PuntersEdge's sport list.
-TITLES = {"AFL": ("afl",), "NRL": ("nrl",), "NBA": ("nba",), "TENNIS": ("tennis",),
+TITLES = {"AFL": ("afl",), "NRL": ("nrl",), "NBA": ("nba",), "WNBL": ("wnbl",), "TENNIS": ("tennis",),
           "CRICKET": ("big bash",), "COMBAT": ("mma", "boxing")}
 
 _cache = {}          # path -> (fetched at, data or None)

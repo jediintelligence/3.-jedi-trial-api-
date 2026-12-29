@@ -4,7 +4,7 @@ from pathlib import Path
 
 import db
 
-FILES = [Path(__file__).parent.parent / "migrations" / n for n in ("007_agents.sql", "008_tracks.sql", "010_evidence.sql", "011_afl.sql", "012_ai_engine.sql", "013_history_pick.sql", "014_forecasts.sql", "015_paper.sql")]
+FILES = [Path(__file__).parent.parent / "migrations" / n for n in ("007_agents.sql", "008_tracks.sql", "010_evidence.sql", "011_afl.sql", "012_ai_engine.sql", "013_history_pick.sql", "014_forecasts.sql", "015_paper.sql", "016_league.sql")]
 
 
 def create(conn):
@@ -13,6 +13,8 @@ def create(conn):
         for statement in text.split(";"):
             if statement.strip().startswith("CREATE TABLE"):
                 conn.execute(statement)
+            elif statement.strip().startswith("CREATE OR REPLACE VIEW"):
+                conn.execute(statement.replace("CREATE OR REPLACE VIEW", "CREATE VIEW IF NOT EXISTS"))
 
 
 def rows(conn, sql, args=()):

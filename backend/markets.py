@@ -3,7 +3,7 @@ import re
 """What is fetched. Sports are matched by Betfair's own names; ids are read at boot."""
 RACING = ("TB", "HRN", "GRY")
 RAIL = ("TB", "HRN", "GRY", "AFL", "NRL", "NBA", "TENNIS", "CRICKET", "COMBAT")
-NAMES = {"TB": "Horse", "HRN": "Harness", "GRY": "Greyhound", "AFL": "AFL", "NRL": "NRL", "NBA": "NBA",
+NAMES = {"TB": "Horse", "HRN": "Harness", "GRY": "Greyhound", "AFL": "AFL", "NRL": "NRL", "NBA": "NBA", "WNBL": "WNBL",
          "TENNIS": "Tennis", "CRICKET": "Cricket", "COMBAT": "UFC and boxing"}
 TEMPORARY = ("HRN",)  # until World Championships is named
 # Betfair event type name -> sport. Any type not listed is ignored.

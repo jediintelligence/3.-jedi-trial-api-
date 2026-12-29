@@ -47,7 +47,7 @@ def price_spread(conn):
     books = {}
     for market_id, sport, start, at, price in conn.execute(
             "SELECT q.market_id, m.sport, m.event_start_utc, q.fetched_at_utc, q.price FROM quote_history q "
-            "JOIN market m ON m.market_id = q.market_id WHERE m.market_type = 'MATCH'").fetchall():
+            "JOIN display_market m ON m.market_id = q.market_id WHERE m.market_type = 'MATCH'").fetchall():
         books.setdefault((market_id, sport, start, at), []).append(price)
     found = {}
     for (_, sport, start, at), prices in books.items():

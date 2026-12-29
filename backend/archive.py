@@ -7,7 +7,7 @@ def capture(conn):
         INSERT OR IGNORE INTO paper_pick
         SELECT t.ticket_id,t.market_id,m.sport,t.selection,t.selection_source,t.price_taken,
                t.lock_time_utc,t.event_start_utc
-        FROM trial_ticket t JOIN market m ON m.market_id=t.market_id
+        FROM trial_ticket t JOIN display_market m ON m.market_id=t.market_id
         WHERE t.chain_seq IS NOT NULL AND t.lock_time_utc IS NOT NULL AND coalesce(t.stub,0)=0
         AND NOT EXISTS (SELECT 1 FROM paper_pick p WHERE p.ticket_id=t.ticket_id)""")
     conn.execute("""

@@ -120,7 +120,7 @@ const paperStake = c => num(c.stake ? c.stake.toFixed(2) + '% of bank' : dash);
 const belowFloor = c => (c.gates_flags || '').includes('BELOW_FLOOR') && c.selection_source === 'FUSION';
 
 const SPORTS = {TB: 'Horse', HRN: 'Harness \u2022 TEMPORARY', GRY: 'Greyhound', BOX: 'Boxing', AFL: 'AFL', NRL: 'NRL',
-  NBA: 'NBA', TENNIS: 'Tennis', CRICKET: 'Cricket', COMBAT: 'UFC and boxing'};
+  WNBL: 'WNBL', NBA: 'NBA', TENNIS: 'Tennis', CRICKET: 'Cricket', COMBAT: 'UFC and boxing'};
 // Supplied artwork by sport.
 const ART = {TB: ['/hero-horse.webp', 'A bay horse at a gallop'], GRY: ['/hero-greyhound.webp', 'A black greyhound at full stretch'],
   HRN: ['/hero-harness.webp', 'A pacer and driver at speed'], BOX: ['/hero-ledger.webp', 'Two armoured boxers with gold gloves']};
@@ -143,7 +143,7 @@ const getCard = async id => (await getData(id)).card;
 const ahead = c => new Date(c.event_start_utc) > new Date();
 const raceName = c => c.venue ? c.venue + (c.race_no ? ' \u2013 Race ' + c.race_no : '') : SPORTS[c.sport] || c.sport;
 const distance = c => (c.market_name || '').replace(/^R\d+\s+/, '');
-const about = c => [distance(c), startAt(c.event_start_utc)].filter(Boolean).join(' \u2022 ');
+const about = c => [c.sport === 'WNBL' ? 'WNBL' : null, distance(c), startAt(c.event_start_utc)].filter(Boolean).join(' \u2022 ');
 const selection = c => premium() ? c.selection : 'PREMIUM only';
 const cardHash = c => (premium() ? '#card/' : '#locked/') + encodeURIComponent(c.ticket_id);
 function ageWarning(iso, limit = 30) {
@@ -635,7 +635,7 @@ async function competitionBox(d) {
     b.disabled = !found.owner;
     b.setAttribute('aria-label', c.name + (c.allowed ? ': on' : ': off'));
     b.onclick = () => act(said, b, () => send('/competitions', {sport: c.sport, name: c.name, allowed: !c.allowed}));
-    return row((SPORTS[c.sport] || c.sport) + ' \u2022 ' + c.name, b);
+    return row((c.league || SPORTS[c.sport] || c.sport) + ' \u2022 ' + c.name, b);
   };
   return el('details', 'card disclosure', el('summary', '', 'Competitions (' + (d.unmatched || 0) + ' unmatched)'),
     note('Every name the feed has returned. Only those switched on are loaded, from the next fetch.'),
@@ -724,7 +724,7 @@ const HORIZONS_SHOWN = [['today', 'TODAY'], ['48h', '48 HOURS'], ['week', 'WEEK'
 // What each sport's picks rest on today.
 const SPORT_BASIS = {TB: 'Price plus a simple form rule when a racecard arrives. Not yet proven.', HRN: 'Price plus a simple form rule when a racecard arrives. Not yet proven.',
   GRY: 'No greyhound form source. Picks follow the market favourite.', AFL: 'Exact team and time matches use frozen AFL ratings. Other fixtures follow prices.', NRL: 'Price only. No team data is loaded.',
-  NBA: 'Price only. No team data is loaded.', TENNIS: 'Price only. No player data is loaded.', CRICKET: 'Price only. No team data is loaded.',
+  WNBL: 'Price only. No team data is loaded.', NBA: 'Price only. No team data is loaded.', TENNIS: 'Price only. No player data is loaded.', CRICKET: 'Price only. No team data is loaded.',
   COMBAT: 'Price only. No fighter data is loaded.'};
 const HELP = [['What this app is', 'A paper journal for sports picks. It never places a bet or holds money.'],
   ['Boards', 'The picks for the next 24 hours, 48 hours or week. Singles is one runner. Best 20 mixes singles and multis.'],

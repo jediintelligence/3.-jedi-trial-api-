@@ -248,7 +248,7 @@ def resulted(conn):
     """[(market, sport, start, winners, removed)] for every market with a result."""
     races = {}
     for market_id, sport, start, runner, status in conn.execute(
-            "SELECT m.market_id, m.sport, m.event_start_utc, r.runner, r.status FROM market m "
+            "SELECT m.market_id, m.sport, m.event_start_utc, r.runner, r.status FROM display_market m "
             "JOIN race_result r ON r.market_id = m.market_id").fetchall():
         race = races.setdefault(market_id, (sport, start, [], set()))
         if status == "WINNER":
