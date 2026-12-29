@@ -141,19 +141,18 @@ def _env(*names):
 
 
 def _ask_openai_style(url, key, model, q, extra_headers=None):
-    data = _post_json(
-        url,
-        {
-            "model": model,
-            "temperature": 0.2,
-            "max_tokens": 200,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": q},
-            ],
-        },
-        {"Authorization": "Bearer " + key, **(extra_headers or {})},
-    )
+    body = {
+        "model": model,
+        "temperature": 0.2,
+        "max_tokens": 200,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": q},
+        ],
+    }
+    if "gpt-oss" in model:  # a thinking model: keep its thinking short and leave room for the answer
+        body.update(reasoning_effort="low", max_tokens=700)
+    data = _post_json(url, body, {"Authorization": "Bearer " + key, **(extra_headers or {})})
     return data["choices"][0]["message"]["content"]
 
 
