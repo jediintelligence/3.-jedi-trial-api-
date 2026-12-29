@@ -39,7 +39,7 @@ def listing():
              "on": m.NAME not in off} for m in load()]
 
 
-def run_all(question, terms, budget=2.5):
+def run_all(question, terms, budget=2.0):
     """Run every switched-on plug-in in parallel; keep what finishes in time."""
     off = _off()
     out = {}

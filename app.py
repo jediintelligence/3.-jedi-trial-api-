@@ -248,7 +248,10 @@ def _ai_budget_ok():
 
 def answer(q, allow_ai=True):
     if allow_ai and _ai_budget_ok():
+        start = time.time()
         for name, fn in providers():
+            if time.time() - start > 5.5:
+                break
             try:
                 reply, terms = parse_ai(fn(q))
                 if terms or reply:
