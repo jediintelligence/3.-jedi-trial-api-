@@ -7,7 +7,7 @@ from backend import shop_prices as shop
 START = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def leg(runner="1. Fast One", sport="TB", event="Gosford R8", market="R8 1000m", market_type="WIN"):
+def leg(runner="1. Fast One", sport="TB", event="Gosford R8", market="R8 1000m", market_type="MATCH"):
     return {"runner": runner, "sport": sport, "event": event, "market": market,
             "market_type": market_type, "start_utc": START}
 
@@ -107,14 +107,14 @@ def test_unpriced_race_takes_bookmaker_prices(feed):
         {"name": "Fast One", "bookmakers": [book("tab", 1.8), book("neds", 1.9)]},
         {"name": "Slow Two", "bookmakers": [book("tab", 2.0)]}]}]
     waiting = {"market_id": "m1", "sport": "TB", "event": "Gosford R8", "market": "R8 1000m",
-               "market_type": "WIN", "start_utc": START}
+               "market_type": "MATCH", "start_utc": START}
     assert shop.favourites([waiting], "today") == {"m1": {"Fast One": 1.9, "Slow Two": 2.0}}
 
 
 def test_half_a_field_is_not_a_book(feed):
     feed[0]["/v1/racing/next-to-go"] = [card(8, book("tab", 8.0))]
     waiting = {"market_id": "m1", "sport": "TB", "event": "Gosford R8", "market": "R8 1000m",
-               "market_type": "WIN", "start_utc": START}
+               "market_type": "MATCH", "start_utc": START}
     assert shop.favourites([waiting], "today") == {}
 
 

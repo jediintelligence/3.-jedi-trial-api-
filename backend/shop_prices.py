@@ -198,7 +198,7 @@ def _match_runners(row, events):
 def _race_runners(row, cards):
     """{runner: best price} for a race the exchange has not priced yet."""
     found = re.match(r"^(.*?) R(\d+)$", row["event"] or "")
-    if not found or row["market_type"] != "WIN":
+    if not found or row["market_type"] == "LINE":  # our race win markets are typed MATCH
         return {}
     venue, number = _words(found.group(1)), int(found.group(2))
     names = {}
