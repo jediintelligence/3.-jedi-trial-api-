@@ -772,6 +772,7 @@ async function pickScreen(id) {
     grid('', box(cell('Price', now ? dollars(now) : dash, c.price_taken ? 'Locked' : 'Latest')),
       box(cell('Market', share(now ? 1 / now : 0), 'Implied by price')),
       box(cell('Engine', marketOnly(c) ? dash : share(c.confidence), marketOnly(c) ? 'Market only' : 'Uncalibrated'))),
+    c.pulled ? box(head('Pulled', badge('Do not take', null, 'loss')), note(c.pulled)) : null,
     historyBox(c.history),
     box(head('Voices'), vote('The Book', 'PRICE'),
       ...(team ? [vote(team[2][0] + ' \u2022 Form AI', sport + '_FORM'), vote(team[3][0] + ' \u2022 Structure AI', sport + '_STRUCTURE')] : []),
@@ -1536,6 +1537,7 @@ const screens = {
       c.gate_line ? box(head('Gates', badge(marketOnly(c) ? 'Market-only' : 'Model-backed', null, 'off')), note(c.gate_line)) : null,
       box(head(c.selection), note(raceName(c) + ' \u2022 ' + about(c)),
         note(c.closing_price ? 'Closing price ' + dollars(c.closing_price) : asAt(c)), spark(c.points)),
+      c.pulled ? box(head('Pulled', badge('Do not take', null, 'loss')), note(c.pulled)) : null,
       c.veto_reason ? box(head('Blocked', badge('Vetoed', null, 'loss')), note(c.veto_reason)) : null,
       more,
       box(head('AI agents on this pick'), ...(contributors(c).length

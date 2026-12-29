@@ -15,6 +15,7 @@ RESULT_CALLS_A_DAY, RESULT_BATCH = 3, 40
 RESULT_WAIT = timedelta(minutes=20)  # after the start, before asking who won
 RESULT_KEPT = timedelta(days=85)     # Betfair holds runner status for 90
 SETTLED = ("WINNER", "LOSER", "REMOVED", "PLACED")
+LATE_SECONDS = 120   # a record taken longer after the lock than this says so
 TRACKS = (("market", "Market only"), ("sport", "Sporting only"), ("blend", "Blend in use"), ("ai", "AI reads"),
           ("recent", "Trial: recent runs count more"), ("shrunk", "Trial: short records pulled to average"))
 HALF_RUNS, PRIOR_RUNS, MIDFIELD = 2, 3, 5.5
@@ -150,7 +151,10 @@ def _reads(conn, market_id, before, kind):
 
 
 def capture(conn, now=None):
-    """Save what was known about each locked pick that has not started. Written once."""
+    """Save what was known when each pick locked. Written once, for picks not yet started.
+
+    Prices, reads and conditions stamped after the lock are left out. The racecard
+    has no history, so a record taken well after the lock is marked late."""
     now = now or datetime.now(timezone.utc)
     found = store.rows(conn, "SELECT t.ticket_id, t.market_id, t.selection, t.price_taken, t.lock_time_utc, "
                              "t.confidence, t.floor_price, t.gates_failed, t.gates_flags, t.agents, "
@@ -159,13 +163,18 @@ def capture(conn, now=None):
                              "(SELECT 1 FROM lock_evidence e WHERE e.ticket_id = t.ticket_id)", (_stamp(now),))
     for t in found:
         market_id = t["market_id"]
+        locked = datetime.strptime(t["lock_time_utc"], FORMAT).replace(tzinfo=timezone.utc)
+        # "before" is exclusive, and a quote from the lock's own second counts.
+        before = min(_stamp(locked + timedelta(seconds=1)), t["event_start_utc"])
         gate = conn.execute("SELECT conditions FROM gate_log WHERE market_id = ? AND conditions IS NOT NULL "
-                            "ORDER BY at_utc DESC LIMIT 1", (market_id,)).fetchone()
+                            "AND at_utc <= ? ORDER BY at_utc DESC LIMIT 1",
+                            (market_id, t["lock_time_utc"])).fetchone()
         body = {"ticket": t,
                 "racecard": store.rows(conn, "SELECT * FROM runner WHERE market_id = ?", (market_id,)),
-                "prices": _last_prices(conn, market_id, t["event_start_utc"]),
-                "reads": _reads(conn, market_id, t["event_start_utc"], "win_prob"),
-                "conditions": json.loads(gate[0]) if gate else None}
+                "prices": _last_prices(conn, market_id, before),
+                "reads": _reads(conn, market_id, before, "win_prob"),
+                "conditions": json.loads(gate[0]) if gate else None,
+                "late": (now - locked).total_seconds() > LATE_SECONDS}
         conn.execute("INSERT OR IGNORE INTO lock_evidence (ticket_id, taken_at_utc, body) VALUES (?,?,?)",
                      (t["ticket_id"], _stamp(now), json.dumps(body, default=str)))
     conn.commit()

@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -5,6 +6,7 @@ import pytest
 import db
 import locker
 import views
+from backend import evidence
 
 FMT = locker.UTC_FORMAT
 
@@ -67,3 +69,17 @@ def test_two_set_times(conn):
     assert locker.due_kind(conn, nine_am + timedelta(minutes=5)) is None
     assert locker.due_kind(conn, nine_am + timedelta(hours=1)) is None
     assert conn.execute("SELECT daily_budget FROM quote_governor").fetchone() == (2,)
+
+
+def test_saved_record_stops_at_the_lock_and_says_when_it_is_late(conn):
+    add(conn, "DUE", 30)
+    locker.lock_due(conn)
+    now = datetime.now(timezone.utc)
+    for minutes, price in ((-5, 3.4), (10, 9.9)):
+        conn.execute("INSERT INTO quote_history (market_id, runner, price, fetched_at_utc) VALUES ('MDUE', 'Runner', ?, ?)",
+                     (price, (now + timedelta(minutes=minutes)).strftime(FMT)))
+    conn.commit()
+    assert evidence.capture(conn, now + timedelta(minutes=15)) == 1
+    body = json.loads(conn.execute("SELECT body FROM lock_evidence").fetchone()[0])
+    assert body["prices"]["Runner"][0] == 3.4
+    assert body["late"] is True

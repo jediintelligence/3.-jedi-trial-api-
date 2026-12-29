@@ -127,4 +127,9 @@ def run(conn, now=None):
         evidence.capture(conn, now)
     except Exception as exc:
         print(f"[evidence] FAILED ({type(exc).__name__})", flush=True)
+    try:
+        from backend import last_call
+        last_call.run(conn, now)
+    except Exception as exc:
+        print(f"[last call] FAILED ({type(exc).__name__})", flush=True)
     return locked, close_due(conn, now)
