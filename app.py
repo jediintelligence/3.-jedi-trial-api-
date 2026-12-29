@@ -42,8 +42,8 @@ SYSTEM_PROMPT = (
     "selling sports gear, boxing and fight training, gym and fitness, health and wellness "
     "products, and cosplay. Turn the shopper's question into product search terms. "
     "Reply with JSON only, exactly: "
-    '{"reply": "<one friendly sentence, under 20 words, Australian English>", '
-    '"terms": ["<1 to 3 word product search phrase>", ...]} '
+    '{"reply": "one friendly sentence, under 20 words, Australian English", '
+    '"terms": ["boxing gloves", "hand wraps"]} '
     "Give up to 4 terms, most likely first, using plain product words that would appear in "
     "product titles (for example: boxing gloves, hand wraps, skipping rope, yoga mat). "
     "Never give medical advice or health claims. If the question is not about shopping in "
@@ -147,7 +147,6 @@ def _ask_openai_style(url, key, model, q, extra_headers=None):
             "model": model,
             "temperature": 0.2,
             "max_tokens": 200,
-            "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": q},
@@ -319,7 +318,7 @@ def answer(q, allow_ai=True):
                 except Exception:
                     pass
                 app.logger.warning("provider %s failed: HTTP %s %s", name, e.code, detail)
-                if e.code in (400, 404):
+                if e.code == 404:
                     forget_model(name)
             except (urllib.error.URLError, TimeoutError, ValueError, KeyError,
                     IndexError, TypeError, json.JSONDecodeError, OSError) as e:
@@ -356,7 +355,7 @@ def cors(resp):
 
 @app.get("/health")
 def health():
-    return jsonify(ok=True, ai=[n for n, _ in providers()],
+    return jsonify(ok=True, ai=[n for n, _ in providers()], models={n: m for n, (m, _) in _models.items()},
                    plugins=[p["name"] for p in plugins.listing() if p["on"]])
 
 
