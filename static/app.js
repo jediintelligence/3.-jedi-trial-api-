@@ -645,7 +645,7 @@ async function competitionBox(d) {
 async function trackBox() {
   const found = await api('/tracks');
   const said = el('p', 'muted small', '');
-  const line = name => row(name.replace(/\b\w/g, m => m.toUpperCase()), el('div', 'tabs', ...['NSW', 'VIC', 'QLD', 'WA', 'SA', 'TAS', 'NT'].map(state => {
+  const line = name => el('div', 'track-choice', name.replace(/\b\w/g, m => m.toUpperCase()), el('div', 'track-states', ...['NSW', 'VIC', 'QLD', 'WA', 'SA', 'TAS', 'NT'].map(state => {
     const b = el('button', 'secondary-button small-button', state);
     b.disabled = !found.owner;
     b.onclick = () => act(said, b, () => send('/tracks', {name, state}));

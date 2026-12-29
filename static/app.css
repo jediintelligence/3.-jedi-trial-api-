@@ -606,3 +606,12 @@ border:6px solid transparent;background:radial-gradient(circle at 32% 26%,#4a3f2
 .row:has(>.tabs){flex-wrap:wrap}
 .row>.tabs{flex:1 1 100%}
 .row>.tabs>*{flex:1 1 56px}
+
+.track-choice { margin-block: 14px; overflow-wrap: anywhere; }
+.track-states { display: grid; grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)); gap: 8px; margin-top: 8px; }
+.track-states .small-button { min-width: 0; min-height: 44px; width: 100%; padding: 6px 2px; margin: 0; }
+@media(max-width:400px) {
+  .arena-head, .arena { margin-inline: -16px; }
+  .shop .row { flex-wrap: wrap; gap: 4px; overflow-wrap: anywhere; }
+  #view select { min-width: 0; max-width: 100%; min-height: 44px; }
+}
