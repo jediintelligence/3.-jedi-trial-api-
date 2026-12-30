@@ -319,3 +319,27 @@ def test_shadow_does_not_ask_again_for_a_race_already_read(tmp_path, monkeypatch
     monkeypatch.setattr(dispatch, "used_today", lambda c, now: 0)
     upgrade.shadow({"TB_FORM": {}}, ["TB_FORM"], {"TB_FORM": {}}, ["x"], "M", "c1")
     assert asked == []
+
+
+def test_a_name_without_its_box_number_is_the_same_dog():
+    from backend import dispatch
+    text = '{"agents": {"GRY_FORM": {"probabilities": {"Fast Jet": 0.6, "2. Slow Coach": 0.4}, "veto": ["Slow Coach"], "note": ""}}}'
+    found = dispatch.reads_parser(["GRY_FORM"], {"1. Fast Jet", "2. Slow Coach"})(text)["GRY_FORM"]
+    assert found["probabilities"] == {"1. Fast Jet": 0.6, "2. Slow Coach": 0.4} and found["veto"] == ["2. Slow Coach"]
+    assert dispatch.reads_parser(["GRY_FORM"], {"1. Fast Jet"})(text) is None
+
+
+def test_requests_fit_what_each_provider_needs(monkeypatch):
+    from backend import providers
+    sent = {}
+    for name in ("PROVIDER_CLOUDFLARE_KEY", "PROVIDER_CLOUDFLARE_ACCOUNT", "PROVIDER_GEMINI_KEY"):
+        monkeypatch.setenv(name, "x")
+
+    def post(url, headers, body):
+        sent["body"] = body
+        return {"choices": [{"message": {"content": "{}"}}], "candidates": [{"content": {"parts": [{"text": "{}"}]}}]}
+    providers.call("cloudflare", "m", "s", "u", post)
+    assert sent["body"]["max_tokens"] >= 2000
+    providers.call("gemini", "m", "s", "u", post)
+    assert sent["body"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low"}
+    assert providers.Failed("ERROR", 403).refused and not providers.Failed("ERROR", 503).refused

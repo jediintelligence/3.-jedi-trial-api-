@@ -12,7 +12,8 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-TIMEOUT = 15
+TIMEOUT = 10
+AGENT = "jedi-trial/1.0"  # the library's default name is refused by some providers
 last = threading.local()  # .model: what the reply to this thread's latest call said answered
 MEASURED_FOR = timedelta(days=7)
 
@@ -30,9 +31,10 @@ PAID = {"anthropic": "Claude", "openai": "ChatGPT", "xai": "Grok", "venice": "Ve
 class Failed(Exception):
     """A call that did not produce text. status is 429, 'TIMEOUT' or 'ERROR'."""
 
-    def __init__(self, status):
+    def __init__(self, status, code=None):
         super().__init__(str(status))
-        self.status = status
+        self.status, self.code = status, code
+        self.refused = code in (400, 401, 403, 404)  # asking again would get the same answer
 
 
 def missing(provider):
@@ -66,12 +68,12 @@ def fresh(limit, now):
 
 def _post(url, headers, body):
     request = urllib.request.Request(url, json.dumps(body).encode(),
-                                     {"Content-Type": "application/json", **headers})
+                                     {"Content-Type": "application/json", "User-Agent": AGENT, **headers})
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
             return json.loads(response.read(1_000_000))
     except urllib.error.HTTPError as exc:
-        raise Failed(429 if exc.code == 429 else "ERROR") from None  # the message could echo the request
+        raise Failed(429 if exc.code == 429 else "ERROR", exc.code) from None  # the message could echo the request
     except TimeoutError:
         raise Failed("TIMEOUT") from None
     except (OSError, ValueError):
@@ -87,7 +89,9 @@ def call(provider, model, system, user, post=_post):
             data = post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                         {"x-goog-api-key": key},
                         {"systemInstruction": {"parts": [{"text": system}]},
-                         "contents": [{"role": "user", "parts": [{"text": user}]}]})
+                         "contents": [{"role": "user", "parts": [{"text": user}]}],
+                         "generationConfig": {"responseMimeType": "application/json",
+                                              "thinkingConfig": {"thinkingLevel": "low"}}})
             text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
             last.model = data.get("modelVersion")
             return text, data.get("usageMetadata", {}).get("totalTokenCount")
@@ -98,6 +102,8 @@ def call(provider, model, system, user, post=_post):
             url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/chat/completions"
         body = {"model": model, "messages": [{"role": "system", "content": system},
                                              {"role": "user", "content": user}]}
+        if provider == "cloudflare":  # its default of 256 cuts the answer off
+            body["max_tokens"] = 4096
         if provider == "openrouter":  # only hosts that do not keep or train on what is sent
             body["provider"] = {"data_collection": "deny"}
         data = post(url, {"Authorization": f"Bearer {key}"}, body)
