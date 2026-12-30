@@ -148,7 +148,9 @@ def _governor_due(conn, now_epoch):
 def status():
     def query(conn):
         return {"due": _governor_due(conn, time.time()),
-                "last_fetch_utc": conn.execute("SELECT MAX(fetched_at_utc) FROM quote").fetchone()[0]}
+                "last_fetch_utc": conn.execute("SELECT MAX(fetched_at_utc) FROM quote").fetchone()[0],
+                # Every sport's prices, so a screen left open can redraw itself.
+                "last_price_utc": conn.execute("SELECT MAX(fetched_at_utc) FROM quote_history").fetchone()[0]}
     return jsonify(fetching=scheduler.fetching(), **_read(query))
 
 

@@ -64,3 +64,21 @@ def test_unverified_operators_are_not_routable(client):
     for o in ops:
         assert o["routable"] == (o["health"] == "OK")
         assert bool(o["deep_link_template"]) == o["routable"]
+
+
+def test_status_reports_new_prices_for_every_sport():
+    import app
+    import auth
+    import db
+    conn = db.connect()
+    who = auth.join(conn, "s" * 20)
+    with conn:
+        conn.execute("INSERT OR IGNORE INTO market (market_id, sport, market_type) VALUES ('st.1','NBA','MATCH')")
+        conn.execute("INSERT INTO quote_history (market_id, runner, price, fetched_at_utc) "
+                     "VALUES ('st.1','Hawks',1.5,'2999-01-01T00:00:00Z')")
+    held = app.app.test_client().get("/status", headers={"Authorization": "Bearer " + who["token"]}).get_json()
+    with conn:
+        conn.execute("DELETE FROM quote_history WHERE market_id = 'st.1'")
+        conn.execute("DELETE FROM market WHERE market_id = 'st.1'")
+    conn.close()
+    assert held["last_price_utc"] == "2999-01-01T00:00:00Z"

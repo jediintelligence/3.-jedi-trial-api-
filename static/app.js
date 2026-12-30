@@ -2157,17 +2157,20 @@ function paintTicker() {
     el('span', 'tk', el('b', '', 'MODE'), ' PAPER'), el('span', 'tk end', '18+'));
 }
 // The header light, and a quiet redraw when a fetch has written new prices.
+const LIVE_SCREENS = ['today', 'card', 'analytics', 'gates', 'ledger', 'boards', 'multis', 'watch', 'playroom', 'jedi'];
 async function poll() {
   if (document.hidden || !token() || !navigator.onLine) return;
   try {
     const res = await fetch('/status', {headers: {Authorization: 'Bearer ' + token()}});
     if (!res.ok) return;
-    const before = status && status.last_fetch_utc;
+    const newest = x => [x.last_fetch_utc, x.last_price_utc].join();
+    const before = status && newest(status);
     status = await res.json();
     document.querySelectorAll('.live').forEach(paintLive);
     paintTicker();
     const screen = (location.hash.slice(1) || 'today').split('/')[0];
-    if (before && before !== status.last_fetch_utc && ['today', 'card', 'analytics', 'gates', 'ledger'].includes(screen) && !view.querySelector('details[open], .sheet.open')) render(true);  // never under an open form
+    if (before && before !== newest(status) && LIVE_SCREENS.includes(screen) && !view.querySelector('details[open], .sheet.open')
+      && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) render(true);  // never under an open form
   } catch (e) { /* the light keeps its last reading */ }
 }
 
