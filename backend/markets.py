@@ -14,7 +14,7 @@ NO_LEAGUE = "Fights with no league named"  # boxing is often listed without a co
 SEEDED = {"AFL": r"^AFL$", "NRL": r"^NRL$", "NBA": r"^NBA( 20\d\d.*)?$", "CRICKET": r"(Big Bash|\bBBL\b)", "COMBAT": r"\bUFC\b|Boxing|" + NO_LEAGUE,
           # The summer events and the Slams carry no ATP or WTA in their names. Recheck before January.
           "TENNIS": r"\b(ATP|WTA)\b|Australian Open|French Open|Roland Garros|Wimbledon|US Open|United Cup|"
-                    r"Brisbane|Sydney|Adelaide|Melbourne Summer"}
+                    r"Brisbane|Sydney|Adelaide|Melbourne Summer|Hobart|Auckland"}
 NOT_SEEDED = r"(Women's Big Bash|\bWBBL\b|Challenger|Doubles|ITF|Qualif)"
 
 
