@@ -343,3 +343,12 @@ def test_requests_fit_what_each_provider_needs(monkeypatch):
     providers.call("gemini", "m", "s", "u", post)
     assert sent["body"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low"}
     assert providers.Failed("ERROR", 403).refused and not providers.Failed("ERROR", 503).refused
+
+
+def test_a_scratched_horse_is_not_shown_to_a_model():
+    from backend import dispatch
+    data = {"get_runner_profile": {"available": True, "runners": [{"name": "Fast Jet"}, {"name": "Gone Horse"}]},
+            "get_scratchings": {"available": True, "scratched": [{"runner": "Gone Horse"}]}}
+    sent = dispatch.still_in(data, {"4. Fast Jet"})
+    assert sent["get_runner_profile"]["runners"] == [{"name": "Fast Jet"}]
+    assert sent["get_scratchings"] == data["get_scratchings"]

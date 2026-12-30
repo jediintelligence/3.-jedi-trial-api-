@@ -12,7 +12,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-TIMEOUT = 10
+TIMEOUT = 20
 AGENT = "jedi-trial/1.0"  # the library's default name is refused by some providers
 last = threading.local()  # .model: what the reply to this thread's latest call said answered
 MEASURED_FOR = timedelta(days=7)
@@ -102,6 +102,8 @@ def call(provider, model, system, user, post=_post):
             url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/chat/completions"
         body = {"model": model, "messages": [{"role": "system", "content": system},
                                              {"role": "user", "content": user}]}
+        if provider == "groq" and "gpt-oss" in model:  # its free limit is tokens a minute
+            body["reasoning_effort"] = "low"
         if provider == "cloudflare":  # its default of 256 cuts the answer off
             body["max_tokens"] = 4096
         if provider == "openrouter":  # only hosts that do not keep or train on what is sent

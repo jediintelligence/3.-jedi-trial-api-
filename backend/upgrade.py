@@ -57,7 +57,8 @@ def shadow(active, names, incumbent, runners, market_id, cycle):
                                  dispatch.system_prompt([changed]),
                                  # its own plugin set, so a plugin change is really tried
                                  json.dumps({"runners": sorted(runners),
-                                             "data": dispatch.blind(dispatch.gather([changed], market_id))}, default=str)[:12000],
+                                             "data": dispatch.still_in(
+                                                 dispatch.blind(dispatch.gather([changed], market_id)), runners)}, default=str)[:12000],
                                  dispatch.reads_parser([name], runners), market_id, cycle)
         if answer:
             store.run(lambda c: c.execute(
