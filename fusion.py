@@ -15,7 +15,7 @@ def separation_needed(field_size):
     return 1.25 if field_size <= 3 else 1.40 if field_size <= 9 else 1.55
 
 
-PAPER_STAKE = 3.0  # dollars, flat, on every paper pick. The owner raised it from 1 on 30 December 2026
+PAPER_STAKE = 2.0  # dollars, flat, on every paper pick. The owner sets it: 1, then 3, then 2 for the side-by-side tests
 
 
 def devig(prices):

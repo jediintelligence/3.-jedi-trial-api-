@@ -15,6 +15,11 @@ RESULT_CALLS_A_DAY, RESULT_BATCH = 3, 40
 RESULT_WAIT = timedelta(minutes=20)  # after the start, before asking who won
 RESULT_KEPT = timedelta(days=85)     # Betfair holds runner status for 90
 RESULT_PATIENCE = timedelta(hours=36)  # past this, newer races are asked about first
+# One round of the owner's side-by-side paper tests: the same stake, two price ranges, the
+# first SIZE picks locked in each. While it runs, results are asked for hourly.
+ROUND_START, ROUND_HOURS = datetime(2026, 12, 30, 5, 34, tzinfo=timezone.utc), 4
+ROUND_SIZE, ROUND_STAKE, ROUND_CALLS = 20, 2.0, 8  # calls: the most extra result requests in a round
+ROUND_TESTS = (("A", "Prices $2.00 to $2.99", lambda p: 2 <= p < 3), ("B", "Under $2, or $3 and up", lambda p: p < 2 or p >= 3))
 SETTLED = ("WINNER", "LOSER", "REMOVED", "PLACED")
 LATE_SECONDS = 120   # a record taken longer after the lock than this says so
 TRACKS = (("market", "Market only"), ("sport", "Sporting only"), ("blend", "Blend in use"), ("ai", "AI reads"),
@@ -114,14 +119,20 @@ def record_results(conn, client, now=None):
     last = conn.execute("SELECT MAX(at_epoch) FROM fetch_log WHERE kind = 'results'").fetchone()[0]
     ids = due(conn, now)
     conn.commit()
-    if not ids or used >= RESULT_CALLS_A_DAY or (last and now.timestamp() - last < 4 * 3600):
+    limit, gap = RESULT_CALLS_A_DAY, 4 * 3600
+    # A few minutes past the end, so the last hourly check is not missed.
+    if ROUND_START <= now <= ROUND_START + timedelta(hours=ROUND_HOURS, minutes=10):
+        before = conn.execute("SELECT COUNT(*) FROM fetch_log WHERE day_awst = ? AND kind = 'results' AND at_epoch < ?",
+                              (day, ROUND_START.timestamp())).fetchone()[0]
+        limit, gap = before + ROUND_CALLS, 3600
+    if not ids or used >= limit or (last and now.timestamp() - last < gap):
         return 0
     books, written = _ask(conn, client, ids, now, day)
     # Asked for open and closed markets together, Betfair answers with the open ones
     # only. Ask once more without them, still inside the day's count.
     unfinished = {b["marketId"] for b in books if b.get("status") != "CLOSED"}
     rest = [i for i in ids if i not in unfinished]
-    if unfinished and rest and not written and used + 1 < RESULT_CALLS_A_DAY:
+    if unfinished and rest and not written and used + 1 < limit:
         books, written = _ask(conn, client, rest, now, day)
         ids = rest
     print(f"[results] asked for {len(ids)} markets, {written} had a winner", flush=True)
@@ -281,6 +292,27 @@ def score(probabilities, winners):
             share.get(top, 0))
 
 
+def round_tests(conn, states):
+    """The two side-by-side tests: what each has bet, won and made after commission."""
+    end = ROUND_START + timedelta(hours=ROUND_HOURS)
+    rows = store.rows(conn, "SELECT t.ticket_id, t.price_taken, t.stake, (SELECT o.commission_rate FROM "
+                            "operator_registry o WHERE o.operator_id = t.operator_id) AS rate FROM trial_ticket t "
+                            "WHERE t.chain_seq IS NOT NULL AND t.market_type = 'MATCH' AND t.stake = ? "
+                            "AND t.lock_time_utc >= ? AND t.lock_time_utc < ? ORDER BY t.chain_seq",
+                      (ROUND_STAKE, _stamp(ROUND_START), _stamp(end)))
+    out = []
+    for key, name, fits in ROUND_TESTS:
+        picks = [r for r in rows if r["price_taken"] and fits(r["price_taken"])][:ROUND_SIZE]
+        won = [r for r in picks if states.get(r["ticket_id"]) == "WINNER"]
+        lost = [r for r in picks if states.get(r["ticket_id"]) == "LOSER"]
+        cash = (sum(r["stake"] * (r["price_taken"] - 1) * (1 - float(r["rate"] or 0)) for r in won)
+                - sum(r["stake"] for r in lost))
+        out.append({"test": key, "name": name, "bets": len(picks), "of": ROUND_SIZE, "won": len(won),
+                    "lost": len(lost), "waiting": sum(r["ticket_id"] not in states for r in picks),
+                    "net_dollars": round(cash, 2)})
+    return {"stake": ROUND_STAKE, "ends_utc": _stamp(end), "tests": out}
+
+
 def record(conn):
     """The paper locks against the exchange's results, one unit each before commission,
     and in dollars at the stake each was locked with, after it."""
@@ -347,7 +379,7 @@ def scoreboard(conn):
     return {"recorded": len(races), "all_races": row("Market only, every race", every),
             "same_races": [row(name, shared[key]) for key, name in TRACKS if shared[key]],
             "by_sport": [row(sport, scores) for sport, scores in sorted(sports.items())],
-            "locks": states, "record": held_record}
+            "locks": states, "record": held_record, "round": round_tests(conn, states)}
 
 
 def verdict(conn, ticket_id):

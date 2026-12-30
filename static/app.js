@@ -432,15 +432,18 @@ function todayScreen(data, waitingTracks) {
 }
 
 // Today at a glance: what is open, the first multis, and what is switched on.
+const roundRows = r => !r ? [] : r.tests.map(t => row('Test ' + t.test + ' \u2022 ' + t.name, t.bets + ' of ' + t.of + ' bets \u2022 won ' + t.won + ', lost ' + t.lost
+  + ', waiting ' + t.waiting + ' \u2022 ' + (t.net_dollars < 0 ? '-' : '+') + dollars(Math.abs(t.net_dollars))));
 async function dashboardBox() {
   try {
-    const [d, agents] = await Promise.all([api('/boards?horizon=today'), api('/agents/data').catch(() => ({}))]);
+    const [d, agents, scores] = await Promise.all([api('/boards?horizon=today'), api('/agents/data').catch(() => ({})), api('/scores').catch(() => ({}))]);
     const next = d.singles.filter(r => r.start_utc > new Date().toISOString()).sort((a, b) => a.start_utc < b.start_utc ? -1 : 1)[0];
     return box(head('Race day'),
       row('Next to start', next ? [SPORTS[next.sport] || next.sport, next.event, startAt(next.start_utc)].filter(Boolean).join(' \u2022 ') : dash),
       row('Open this week', d.rail.filter(x => x.markets).map(x => x.name + ' ' + x.markets).join(', ') || dash),
       row('Multis in the next 24 hours', String(d.multis.length)),
       row('New paper picks', agents.engine ? (agents.engine.paused ? 'Paused' : 'On') : dash),
+      ...roundRows(scores.round),
       ...d.multis.slice(0, 3).map(m => row(multiText(m), dollars(m.price) + ' \u2022 ' + (m.p * 100).toFixed(0) + '%')),
       note('Mostly market favourites, not predictions. Uncalibrated.'), secondary('Open multis', '#multis'));
   } catch (e) { return null; }

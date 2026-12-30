@@ -112,7 +112,7 @@ def test_fusion_fires_and_fills_the_ticket():
     t = fetcher.choose("1.1", "TB", RUNNERS, Fixed(), NOW)
     assert (t["source"], t["selection"]) == ("FUSION", "Outsider")
     assert 0.4 < t["confidence"] < 0.6 and t["floor_price"] <= t["fused_price"] == 3.0
-    assert t["stake"] == fusion.PAPER_STAKE == 3.0  # flat until calibrated, never a Kelly one
+    assert t["stake"] == fusion.PAPER_STAKE == 2.0  # flat until calibrated, never a Kelly one
 
 
 @pytest.mark.parametrize("reader,reason", [(Fixed(stub=True), "mode"), (Fixed(top=0.34), "separation")])
@@ -156,7 +156,7 @@ def test_stored_fusion_ticket_then_fallback(tmp_path, monkeypatch):
     fetcher.store(conn, [market], [{**base, **fetcher.choose("1.1", "TB", RUNNERS, Fixed(), NOW)}], NOW)
     assert conn.execute(query).fetchone()[0] == "FUSION"
     fetcher.store(conn, [market], [{**base, **fetcher.choose("1.1", "TB", RUNNERS, Fixed(top=0.34), NOW)}], NOW)
-    assert conn.execute(query).fetchone() == ("FAVOURITE", None, None, 3.0)
+    assert conn.execute(query).fetchone() == ("FAVOURITE", None, None, 2.0)
 
 
 def test_old_database_is_widened(tmp_path, monkeypatch):
