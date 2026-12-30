@@ -12,6 +12,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import OrderedDict, defaultdict, deque
 
@@ -512,7 +513,7 @@ def cors(resp):
     if origin in ALLOWED_ORIGINS:
         resp.headers["Access-Control-Allow-Origin"] = origin
         resp.headers["Vary"] = "Origin"
-        resp.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -560,6 +561,91 @@ def search():
             if len(_cache) > 800:
                 _cache.popitem(last=False)
     return jsonify(result)
+
+
+# ---- Gyms near me (WA guide, 913 open fitness places, checked 29 Dec 2026) ----
+# The shopper's location arrives in the POST body, is used for this one answer and is
+# never stored, cached or logged. Coordinates are rounded to about 1 km first.
+import math
+
+_PLACES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "wa_places.json")
+try:
+    with open(_PLACES_PATH, encoding="utf-8") as _f:
+        PLACES = json.load(_f)
+except Exception:  # the engine still runs without the guide
+    PLACES = []
+PLACE_TYPES = {
+    "gym": ["gym", "crossfit"], "boxing": ["boxing"], "fight": ["boxing", "martial_arts"],
+    "martial_arts": ["martial_arts"], "pilates": ["pilates"], "yoga": ["yoga"],
+    "free": ["parkrun", "outdoor_gym"], "pool": ["leisure_centre"], "group": ["outdoor_group", "crossfit"],
+}
+_sub = defaultdict(list)
+for _p in PLACES:
+    if _p.get("s"):
+        _sub[_p["s"].lower()].append((_p["a"], _p["o"]))
+SUBURBS = {k: (sum(a for a, _ in v) / len(v), sum(o for _, o in v) / len(v)) for k, v in _sub.items()}
+_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def _km(a1, o1, a2, o2):
+    r = math.radians
+    d = math.sin(r(a2 - a1) / 2) ** 2 + math.cos(r(a1)) * math.cos(r(a2)) * math.sin(r(o2 - o1) / 2) ** 2
+    return 6371 * 2 * math.asin(math.sqrt(d))
+
+
+def _today_hours(h):
+    if not h:
+        return ""
+    day = _DAYS[time.gmtime(time.time() + 8 * 3600).tm_wday]  # Perth time
+    for part in h.split(";"):
+        part = part.strip()
+        if part.startswith(day + " "):
+            return part[len(day) + 1:].replace("\u202f", " ")
+    return ""
+
+
+@app.get("/places/suburbs")
+def place_suburbs():
+    return jsonify(sorted(s.title() for s in SUBURBS))
+
+
+@app.route("/near", methods=["POST", "OPTIONS"])
+def near():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    try:
+        body = json.loads(request.get_data(as_text=True) or "{}")
+    except Exception:
+        body = {}
+    lat = lon = None
+    where = ""
+    try:
+        lat, lon = round(float(body.get("lat")), 2), round(float(body.get("lon")), 2)
+        where = "you"
+    except (TypeError, ValueError):
+        s = str(body.get("suburb") or "").strip().lower()[:60]
+        if s in SUBURBS:
+            lat, lon = SUBURBS[s]
+            where = s.title()
+    if lat is None or not (-36 < lat < -13 and 112 < lon < 130):
+        return jsonify(ok=False, places=[], note="Pick a WA suburb or allow location to see places near you.")
+    kinds = PLACE_TYPES.get(str(body.get("type") or ""), None)
+    limit = max(1, min(int(body.get("limit") or 12), 30))
+    out = []
+    for p in PLACES:
+        if kinds and p["t"] not in kinds:
+            continue
+        out.append((_km(lat, lon, p["a"], p["o"]), p))
+    out.sort(key=lambda x: x[0])
+    res = []
+    for d, p in out[:limit]:
+        res.append({"name": p["n"], "type": p["l"], "suburb": p["s"], "km": round(d, 1),
+                    "rating": p["g"], "reviews": p["c"], "free": p["f"], "price": p["p"] or "",
+                    "website": p["w"] or "", "today": _today_hours(p["h"]),
+                    "map": "https://www.google.com/maps/search/?api=1&query="
+                           + urllib.parse.quote(p["n"] + " " + (p["s"] or "") + " WA")})
+    return jsonify(ok=True, near=where, places=res,
+                   note="From Google Maps listings, checked 29 Dec 2026. Prices change: check with the gym and ask about a free trial.")
 
 
 NAMES = {"groq": "Groq", "gemini": "Google Gemini", "openrouter": "OpenRouter (free models)",
