@@ -282,13 +282,15 @@ def score(probabilities, winners):
 
 
 def record(conn):
-    """The paper locks against the exchange's results, one unit each, before commission."""
-    rows = store.rows(conn, "SELECT t.ticket_id, t.market_id, t.selection, t.price_taken, m.event_start_utc, "
+    """The paper locks against the exchange's results, one unit each before commission,
+    and in dollars at the stake each was locked with, after it."""
+    rows = store.rows(conn, "SELECT t.ticket_id, t.market_id, t.selection, t.price_taken, t.stake, m.event_start_utc, "
+                            "(SELECT o.commission_rate FROM operator_registry o WHERE o.operator_id = t.operator_id) AS rate, "
                             "(SELECT COUNT(*) FROM lock_evidence e WHERE e.ticket_id = t.ticket_id) AS saved "
                             "FROM trial_ticket t JOIN market m ON m.market_id = t.market_id "
                             "WHERE t.chain_seq IS NOT NULL ORDER BY m.event_start_utc, t.ticket_id")
     races = {r[0]: r for r in resulted(conn)}
-    states, net, run, worst, count = {}, 0.0, 0, 0, {"WINNER": 0, "DEAD HEAT": 0, "LOSER": 0, "REMOVED": 0}
+    states, net, cash, staked, run, worst, count = {}, 0.0, 0.0, 0.0, 0, 0, {"WINNER": 0, "DEAD HEAT": 0, "LOSER": 0, "REMOVED": 0}
     for row in rows:
         race = races.get(row["market_id"])
         if not race:
@@ -302,6 +304,10 @@ def record(conn):
             state = "LOSER"
         states[row["ticket_id"]] = state
         count[state] += 1
+        if state != "REMOVED":
+            gain = -1.0 if state == "LOSER" else (row["price_taken"] or 0) / len(winners) - 1
+            staked += row["stake"]
+            cash += row["stake"] * (gain * (1 - float(row["rate"] or 0)) if gain > 0 else gain)
         if state == "LOSER":
             net, run = net - 1, run + 1
             worst = max(worst, run)
@@ -309,7 +315,8 @@ def record(conn):
             net, run = net + (row["price_taken"] or 0) / len(winners) - 1, 0
     return states, {"locks": len(rows), "resulted": len(states), "won": count["WINNER"],
                     "dead_heats": count["DEAD HEAT"], "lost": count["LOSER"], "void": count["REMOVED"],
-                    "waiting": len(rows) - len(states), "net_units": round(net, 2), "worst_run": worst,
+                    "waiting": len(rows) - len(states), "net_units": round(net, 2), "net_dollars": round(cash, 2),
+                    "staked_dollars": round(staked, 2), "worst_run": worst,
                     "without_evidence": sum(not row["saved"] for row in rows)}
 
 

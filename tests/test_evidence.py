@@ -164,6 +164,21 @@ def test_a_locked_race_is_asked_about_before_a_newer_one():
     assert held["record"]["without_evidence"] == 1
 
 
+def test_the_record_adds_dollars_at_each_locked_stake():
+    race("1.1", start=-300)
+    race("1.2", start=-60)
+    for n, pick, stake, price in (("1", "Bravo", 3.0, 3.0), ("2", "Alpha", 1.0, 2.0)):
+        store.run(lambda c: c.execute(
+            "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake, price_taken, "
+            "chain_seq) VALUES (?,?,'MATCH','betfair_au',?,?,?,?)", (n, f"1.{n}", pick, stake, price, int(n))))
+    record(Exchange())
+    found = store.run(evidence.scoreboard)["record"]
+    assert found["staked_dollars"] == 4.0
+    rate = float(store.run(lambda c: c.execute(
+        "SELECT commission_rate FROM operator_registry WHERE operator_id = 'betfair_au'").fetchone()[0]))
+    assert found["net_dollars"] == round(3 * 2 * (1 - rate) - 1, 2)
+
+
 def test_a_dead_heat_splits_the_win():
     loss, brier, top = evidence.score({"A": 0.6, "B": 0.4}, ["A", "B"])
     assert top == 0.5 and round(brier, 3) == 0.02 and 0.7 < loss < 0.72

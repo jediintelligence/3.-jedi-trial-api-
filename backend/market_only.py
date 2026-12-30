@@ -89,7 +89,7 @@ def write_all(conn, favourites, stamp):
         "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake, "
         "selection_source, confidence, floor_price, stub, gates_failed, gates_pick, gates_flags, agents) "
         "VALUES (?,?,?,'betfair_au',?,?,'FAVOURITE',?,?,0,?,?,?,'[]') ON CONFLICT(ticket_id) DO UPDATE SET "
-        "selection = excluded.selection, confidence = excluded.confidence, floor_price = excluded.floor_price, "
+        "selection = excluded.selection, stake = excluded.stake, confidence = excluded.confidence, floor_price = excluded.floor_price, "
         "gates_failed = excluded.gates_failed, gates_pick = excluded.gates_pick, gates_flags = excluded.gates_flags "
         "WHERE trial_ticket.chain_seq IS NULL", tickets)
     conn.executemany("INSERT OR REPLACE INTO quote VALUES (?, ?, ?)", quotes)

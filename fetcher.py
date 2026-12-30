@@ -41,7 +41,7 @@ WA_TIMEZONE = "Australia/Perth"
 WA_VENUES = {"ascot", "belmont", "pinjarra", "bunbury", "northam", "york", "geraldton",
              "kalgoorlie", "albany", "narrogin", "gloucester park", "cannington", "mandurah"}
 
-STAKE = 1.0  # placeholder for a FAVOURITE ticket, which has no staking rule
+STAKE = fusion.PAPER_STAKE  # a FAVOURITE ticket has no staking rule of its own
 OPERATOR = "betfair_au"
 
 

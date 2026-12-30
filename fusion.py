@@ -15,7 +15,7 @@ def separation_needed(field_size):
     return 1.25 if field_size <= 3 else 1.40 if field_size <= 9 else 1.55
 
 
-PAPER_STAKE = 1.0  # the flat paper stake
+PAPER_STAKE = 3.0  # dollars, flat, on every paper pick. The owner raised it from 1 on 30 December 2026
 
 
 def devig(prices):
@@ -104,7 +104,7 @@ def fuse(sport, prices, reads, now, taken=None):
     below_floor = price < floor or stake <= 0
     if below_floor and hard_gates.CALIBRATION_EXISTS:
         failed.append("floor")
-    elif stake <= 0:  # uncalibrated: a flat paper stake, never a Kelly one
+    elif not hard_gates.CALIBRATION_EXISTS:  # uncalibrated: a flat paper stake, never a Kelly one
         stake = PAPER_STAKE
     degraded = sum(pick in seen.get(a, {}) for a in agent_read.SHARED_AGENTS) < hard_gates.SHARED_QUORUM
     flags = ["DEGRADED"] if degraded else []

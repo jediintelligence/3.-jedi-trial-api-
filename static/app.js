@@ -116,7 +116,9 @@ const lockedPrice = c => {
 };
 const floorPrice = c => c.floor_price ? el('span', 'num', dollars(c.floor_price), tag('Uncalibrated')) : num(dash);
 const modelShare = c => c.confidence ? el('span', 'num', (c.confidence * 100).toFixed(1) + '%', tag('Uncalibrated')) : num(dash);
-const paperStake = c => num(c.stake ? c.stake.toFixed(2) + '% of bank' : dash);
+// Daily picks are staked in dollars, long-range ones as a share of the bank.
+const stakeText = c => !c.stake ? dash : c.market_type === 'FUTURES' ? c.stake.toFixed(2) + '% of bank' : dollars(c.stake);
+const paperStake = c => num(stakeText(c));
 const belowFloor = c => (c.gates_flags || '').includes('BELOW_FLOOR') && c.selection_source === 'FUSION';
 
 const SPORTS = {TB: 'Horse', HRN: 'Harness \u2022 TEMPORARY', GRY: 'Greyhound', BOX: 'Boxing', AFL: 'AFL', NRL: 'NRL',
@@ -405,7 +407,7 @@ function todayScreen(data, waitingTracks) {
     el('div', 'strip', el('div', 'cell', micro('Floor price'), el('span', 'price side', c.floor_price ? dollars(c.floor_price) : dash)),
       el('div', 'cell', micro('Odds basis'), el('span', 'basis', 'Decimal \u2022 AUD'))));
   const confidence = link('glass', cardHash(c), el('span', 'pill', 'CONFIDENCE'), ring(c.confidence), micro('Model \u2022 Uncalibrated'),
-    el('div', 'strip', el('div', 'cell', micro('Paper stake'), el('span', 'basis', c.stake ? c.stake.toFixed(1) + '% of bank' : dash))));
+    el('div', 'strip', el('div', 'cell', micro('Paper stake'), el('span', 'basis', stakeText(c)))));
   const rank = x => (x.price_taken ? 0 : x.selection_source === 'FUSION' ? 1 : 2);
   const best = hounds => cards.filter(x => (x.sport === 'GRY') === hounds).sort((a, b) => rank(a) - rank(b))[0];
   let shown = [best(false), best(true)].filter(Boolean);
@@ -1251,7 +1253,8 @@ function recordBox(r) {
   return box(head('Your paper record', badge('NOT PROVEN', null, 'off')),
     row('Paper locks', String(r.locks)), row('With an exchange result', String(r.resulted)), row('Still waiting', String(r.waiting)),
     ...(r.resulted ? [row('Won', String(r.won)), r.dead_heats ? row('Dead heats', String(r.dead_heats)) : null, row('Lost', String(r.lost)),
-      r.void ? row('Void (scratched)', String(r.void)) : null, row('One unit each, before commission', units(r.net_units)),
+      r.void ? row('Void (scratched)', String(r.void)) : null, row('Paper money bet', dollars(r.staked_dollars)), row('Up or down, after commission', (r.net_dollars < 0 ? '-' : '+') + dollars(Math.abs(r.net_dollars))),
+      row('One unit each, before commission', units(r.net_units)),
       row('Longest losing run', String(r.worst_run))] : []),
     note('No predictive advantage has been shown. These are exchange results, not official ones, and no money was bet.'),
     r.without_evidence ? note('Locked before the full inputs were saved, so they cannot be rebuilt: ' + r.without_evidence + '.') : null);
@@ -1745,7 +1748,7 @@ const screens = {
       el('div', 'center', micro(locked ? 'Locked price (AUD)' : 'Price now (AUD)'), figure,
         el('div', 'values num', ['Floor ' + (c.floor_price ? dollars(c.floor_price) : dash),
           (marketOnly(c) ? 'Market share ' : 'Confidence ') + (c.confidence ? (c.confidence * 100).toFixed(1) + '%' : dash),
-          'Stake ' + (c.stake ? c.stake.toFixed(1) + '%' : dash)].join(' \u2022 ')), chip('Uncalibrated', 'flag'), marketOnly(c) ? chip('Market-only', 'flag') : null),
+          'Stake ' + stakeText(c)].join(' \u2022 ')), chip('Uncalibrated', 'flag'), marketOnly(c) ? chip('Market-only', 'flag') : null),
       await lockBox(c),
       c.gate_line ? box(head('Gates', badge(marketOnly(c) ? 'Market-only' : 'Model-backed', null, 'off')), note(c.gate_line)) : null,
       box(head(c.selection), note(raceName(c) + ' \u2022 ' + about(c)),
@@ -1771,7 +1774,7 @@ const screens = {
     if (!premium()) return screens.locked(id);
     const [c, ops] = await Promise.all([getCard(id), api('/operators')]);
     const foot = () => strip(cell('Floor price', price(c.floor_price), null, 'num'),
-      cell('Paper stake', c.stake ? c.stake.toFixed(2) + '% of bank' : dash, null, 'num'));
+      cell('Paper stake', stakeText(c), null, 'num'));
     const one = ([key, name]) => {
       const found = ops.operators.find(o => o.operator_id.startsWith(key)) || {};
       const url = found.deep_link_template;
@@ -1847,8 +1850,8 @@ const screens = {
     const line = (cells, kind) => el('tr', '', ...cells.map((x, i) => { const c = el(kind, '', x); c.dataset.label = COLUMNS[i]; return c; }));
     const signed = v => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
     const clvCell = (v, sampled) => el('div', '', el('span', '', v === null ? dash : signed(v)), clvBar(v), sampled ? el('span', 'muted small', 'CLV SAMPLED') : null);
-    const paper = r => !r.price_taken || !r.stake || !['CONFIRMED', 'SELF-CONFIRMED'].includes(r.confirm_status) ? dash : r.outcome === 'WIN' ? '+' + (r.stake * (r.price_taken - 1)).toFixed(2) + '%'
-      : r.outcome === 'LOSS' ? '-' + r.stake.toFixed(2) + '%' : dash;
+    const paper = r => !r.price_taken || !r.stake || !['CONFIRMED', 'SELF-CONFIRMED'].includes(r.confirm_status) ? dash : r.outcome === 'WIN' ? '+' + stakeText({...r, stake: r.stake * (r.price_taken - 1)})
+      : r.outcome === 'LOSS' ? '-' + stakeText(r) : dash;
     const stateWord = r => !r.outcome ? 'PENDING' : r.outcome + ' ' + r.confirm_status;
     const book = d.rows.filter(r => r.market_type === 'FUTURES');
     const daily = d.rows.filter(r => r.market_type !== 'FUTURES');
@@ -1882,7 +1885,7 @@ const screens = {
       box(head('Sign-off', badge(d.blockers.length ? 'Blocked' : 'Nothing outstanding', null, d.blockers.length ? 'loss' : '')),
         ...d.blockers.map(note), note('Races and futures. A self-confirm does not move the trial out of PENDING.')),
       box(head('Price model (AUD)'), strip(key('lock', 'Locked price', 'At issue'), key('card', 'Floor price', 'Minimum odds'),
-        key('ledger', 'Paper stake', '% of bank'))),
+        key('ledger', 'Paper stake', 'Flat, per pick'))),
       box(head('Waiting for a result', badge(daily.filter(r => !r.outcome && r.price_taken).length + ' PENDING')),
         ...daily.filter(r => !r.outcome && r.price_taken).map(r => row(r.selection + ' \u2022 ' + raceName(r) + ' \u2022 ' + dollars(r.price_taken), el('span', 'ink small-ink ' + ({WINNER: 'pass', LOSER: 'fail'}[seen_[r.ticket_id]] || 'wait'), exchange(r))))),
         note('An exchange result is not official. A lock stays unsettled until the official result is recorded.'),
