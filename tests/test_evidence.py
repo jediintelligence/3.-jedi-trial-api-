@@ -224,18 +224,20 @@ def test_a_race_called_off_is_kept_and_not_asked_again():
     assert store.run(lambda c: evidence.scoreboard(c))["same_races"] is not None
 
 
-def test_two_price_tests_run_side_by_side_and_never_share_a_bet(monkeypatch):
+def test_two_tests_run_side_by_side_and_never_share_a_bet(monkeypatch):
     monkeypatch.setattr(evidence, "ROUND_START", NOW - timedelta(hours=1))
     monkeypatch.setattr(evidence, "ROUND_SIZE", 2)
-    for n, (price, stake) in enumerate(((2.0, 2), (2.99, 2), (2.5, 2), (1.9, 2), (3.0, 2), (2.2, 1)), 1):
+    rows = ((2.0, 2, 'TB'), (2.99, 2, 'TB'), (2.5, 2, 'TB'), (2.5, 2, 'GRY'), (2.5, 2, 'HRN'), (2.2, 1, 'TB'), (1.9, 2, 'GRY'), (3.0, 2, 'TB'))
+    for n, (price, stake, sport) in enumerate(rows, 1):
         race(f"1.{n}", start=-30)
+        store.run(lambda c: c.execute("UPDATE market SET sport = ? WHERE market_id = ?", (sport, f"1.{n}")))
         store.run(lambda c: c.execute(
             "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake, price_taken, "
             "chain_seq, lock_time_utc) VALUES (?,?,'MATCH','betfair_au','Bravo',?,?,?,?)",
             (f"T{n}", f"1.{n}", stake, price, n, stamp(-35))))
     record(Exchange())
     a, b = store.run(evidence.scoreboard)["round"]["tests"]
-    assert (a["bets"], a["won"], b["bets"], b["won"]) == (2, 2, 2, 2)  # the third in range and the $1 pick are left out
+    assert (a["bets"], a["won"], b["bets"], b["won"]) == (2, 2, 2, 2)  # past the limit, off the price or at $1: left out
     assert a["net_dollars"] == round(2 * (1.0 + 1.99) * 0.95, 2)
 
 

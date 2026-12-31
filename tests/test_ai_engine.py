@@ -352,3 +352,21 @@ def test_a_scratched_horse_is_not_shown_to_a_model():
     sent = dispatch.still_in(data, {"4. Fast Jet"})
     assert sent["get_runner_profile"]["runners"] == [{"name": "Fast Jet"}]
     assert sent["get_scratchings"] == data["get_scratchings"]
+
+
+def test_a_provider_that_is_down_costs_the_skeptic_neither_its_answer_nor_its_day(monkeypatch):
+    keys(monkeypatch)
+    calls = []
+
+    def call(provider, model, system, user):
+        calls.append(provider)
+        if provider == "groq":
+            raise providers.Failed("ERROR", 503)
+        return answer("SKEPTIC"), 10
+    monkeypatch.setattr(providers, "call", call)
+    monkeypatch.setattr(dispatch, "SKEPTIC_CAP", 2)
+    for number in range(3):
+        market(f"s-{number}")
+        dispatch.run_skeptic(f"s-{number}", "c1", pick="Home")
+    # Two tries, then groq rests; the two failures do not use up the day's two opinions.
+    assert calls == ["groq", "groq", "cloudflare", "cloudflare"]

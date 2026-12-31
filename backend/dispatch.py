@@ -26,7 +26,7 @@ CHAINS = {
     "weather": ("cloudflare", "groq", "gemini", "openrouter"),
     "scratchings": ("groq", "cloudflare", "gemini", "openrouter"),
     "price": ("groq", "cloudflare", "gemini", "openrouter"),
-    "skeptic": ("gemini", "openrouter", "cloudflare", "groq"),
+    "skeptic": ("groq", "cloudflare", "gemini", "openrouter"),
     "coach": ("openrouter", "groq", "cloudflare", "gemini"),
 }
 _lock = threading.Lock()
@@ -88,8 +88,10 @@ def _reserve(provider, role, agent, market_id, cycle):
         def claim(conn):
             if used_today(conn, now) >= STOPS[role]:
                 return None
-            if role == "skeptic" and _count(conn, "role = 'skeptic' AND day_awst = ?",
-                                            (awst_day(now),)) >= SKEPTIC_CAP:
+            if role == "skeptic" and _count(conn, "role = 'skeptic' AND day_awst = ? "
+                                            # A provider that never answered has not used up a second opinion.
+                                            # Every try still counts toward the day's cap above.
+                                            "AND status NOT IN ('429', 'ERROR', 'TIMEOUT')", (awst_day(now),)) >= SKEPTIC_CAP:
                 return None
             usable, _, limit = state(conn, provider, now, cycle)
             if not usable:
@@ -144,7 +146,8 @@ def ask(agent, role, chain, system, user, parse, market_id=None, cycle=None):
                 if exc.refused:  # a bad key or model fails the same way every time: rest it
                     _breaker.setdefault(provider, {})["until"] = _clock().timestamp() + 600
                     break
-                if retried:
+                if retried:  # down for now: the next race should not wait on it too
+                    _breaker.setdefault(provider, {})["until"] = _clock().timestamp() + 600
                     break
                 retried = True
                 continue

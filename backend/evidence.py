@@ -15,11 +15,12 @@ RESULT_CALLS_A_DAY, RESULT_BATCH = 3, 40
 RESULT_WAIT = timedelta(minutes=20)  # after the start, before asking who won
 RESULT_KEPT = timedelta(days=85)     # Betfair holds runner status for 90
 RESULT_PATIENCE = timedelta(hours=36)  # past this, newer races are asked about first
-# One round of the owner's side-by-side paper tests: the same stake, two price ranges, the
-# first SIZE picks locked in each. While it runs, results are asked for hourly.
-ROUND_START, ROUND_HOURS = datetime(2026, 12, 30, 5, 34, tzinfo=timezone.utc), 4
+# One round of the owner's side-by-side paper tests: the same stake and prices, two groups of
+# sports, the first SIZE picks locked in each. While it runs, results are asked for hourly.
+ROUND_START, ROUND_HOURS = datetime(2026, 12, 31, 2, 45, tzinfo=timezone.utc), 4
 ROUND_SIZE, ROUND_STAKE, ROUND_CALLS = 20, 2.0, 8  # calls: the most extra result requests in a round
-ROUND_TESTS = (("A", "Prices $2.00 to $2.99", lambda p: 2 <= p < 3), ("B", "Under $2, or $3 and up", lambda p: p < 2 or p >= 3))
+ROUND_TESTS = (("C", "Gallops, $2.00 to $2.99", lambda p, sport: 2 <= p < 3 and sport == "TB"),
+               ("D", "Greyhounds and harness, $2.00 to $2.99", lambda p, sport: 2 <= p < 3 and sport in ("GRY", "HRN")))
 SETTLED = ("WINNER", "LOSER", "REMOVED", "PLACED")
 LATE_SECONDS = 120   # a record taken longer after the lock than this says so
 TRACKS = (("market", "Market only"), ("sport", "Sporting only"), ("blend", "Blend in use"), ("ai", "AI reads"),
@@ -295,14 +296,14 @@ def score(probabilities, winners):
 def round_tests(conn, states):
     """The two side-by-side tests: what each has bet, won and made after commission."""
     end = ROUND_START + timedelta(hours=ROUND_HOURS)
-    rows = store.rows(conn, "SELECT t.ticket_id, t.price_taken, t.stake, (SELECT o.commission_rate FROM "
+    rows = store.rows(conn, "SELECT t.ticket_id, t.price_taken, t.stake, m.sport, (SELECT o.commission_rate FROM "
                             "operator_registry o WHERE o.operator_id = t.operator_id) AS rate FROM trial_ticket t "
-                            "WHERE t.chain_seq IS NOT NULL AND t.market_type = 'MATCH' AND t.stake = ? "
+                            "JOIN market m ON m.market_id = t.market_id WHERE t.chain_seq IS NOT NULL AND t.market_type = 'MATCH' AND t.stake = ? "
                             "AND t.lock_time_utc >= ? AND t.lock_time_utc < ? ORDER BY t.chain_seq",
                       (ROUND_STAKE, _stamp(ROUND_START), _stamp(end)))
     out = []
     for key, name, fits in ROUND_TESTS:
-        picks = [r for r in rows if r["price_taken"] and fits(r["price_taken"])][:ROUND_SIZE]
+        picks = [r for r in rows if r["price_taken"] and fits(r["price_taken"], r["sport"])][:ROUND_SIZE]
         won = [r for r in picks if states.get(r["ticket_id"]) == "WINNER"]
         lost = [r for r in picks if states.get(r["ticket_id"]) == "LOSER"]
         cash = (sum(r["stake"] * (r["price_taken"] - 1) * (1 - float(r["rate"] or 0)) for r in won)
