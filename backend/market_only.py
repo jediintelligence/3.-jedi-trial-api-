@@ -38,7 +38,9 @@ def line(failed, flags=""):
     return (f"{len(RUN)} of {len(hard_gates.GATES)}, AI layer absent. Run: {ran}. "
             f"Skipped: {', '.join(NAMES[g] for g in SKIPPED)}. "
             f"Also checked: Separation {'FAIL' if 'separation' in out else 'PASS'}"
+            f"{', Fair price FAIL' if 'value' in out else ''}"
             f"{', price below floor (flagged)' if 'BELOW_FLOOR' in (flags or '') else ''}."
+            f"{' Box and starts checked against past results.' if 'FORM' in (flags or '') else ''}"
             f"{footer(RUN, out)}")
 
 
@@ -49,7 +51,7 @@ def model_line(sport, failed, flags="", agents="[]"):
     used = json.loads(agents or "[]")
     backed = ", ".join(f"{a['agent']} v{a['version']} ({a['provider']})" for a in used) or "racecard rules"
     notes = footer([name for name, _ in hard_gates.GATES], out)
-    extra = "".join(f", {name} FAIL" for name in ("separation", "floor") if name in out)
+    extra = "".join(f", {name} FAIL" for name in ("separation", "floor", "value") if name in out)
     return (f"9 of 9 run, model-backed by {backed}. {ran}{extra}"
             f"{', price below floor (flagged)' if 'BELOW_FLOOR' in (flags or '') else ''}.{notes}")
 

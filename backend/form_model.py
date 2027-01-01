@@ -10,6 +10,7 @@ import re
 import sqlite3
 import tempfile
 import threading
+import urllib.error
 import urllib.request
 import zipfile
 from datetime import date, datetime, timedelta
@@ -18,7 +19,7 @@ from pathlib import Path
 from backend.history import plain
 
 SOURCE = "https://betfair-datascientists.github.io/data/assets/"
-FILES = ["2024.zip", "2025.zip"] + [f"2026_{m:02d}.csv" for m in range(1, 12)]
+YEARS, FIRST_MONTH = ["2024.zip", "2025.zip"], (2026, 1)
 KINDS = {"GRY": "Greyhounds", "TB": "Thoroughbreds"}
 FOLDER = Path(tempfile.gettempdir()) / "bt_history"
 STORE = FOLDER / "history.sqlite"
@@ -26,7 +27,60 @@ AHEAD = timedelta(hours=24)
 
 WEIGHTS = {"GRY": {"b": [0.120457, 0.085176, -0.073606, 0.355175, 0.1514, 0.037417, 0.100302, -0.163717, -0.192866, -0.174694, -0.130413], "mu": [0.146089, 0.397817, 0.146947, -2.372005, -2.45802, 0.143728, 0.138413, 3.121049, 0.173974, 1.256877, -0.008035], "sd": [0.078277, 0.103504, 0.100398, 0.923625, 1.196283, 0.074848, 0.031734, 1.72269, 0.379087, 0.7904, 0.624303]}, "TB": {"b": [0.053059, 0.063055, -0.087841, 0.151246, 0.162825, 0.021786, 0.081909, -0.19293, -0.288831, -0.06545, 0.084641], "mu": [0.104348, 0.39399, 0.10498, -2.529947, -2.536268, 0.103429, 0.103382, 2.163649, 0.510148, 0.493236, 0.220291], "sd": [0.050507, 0.06634, 0.066087, 0.844311, 0.912776, 0.035173, 0.033567, 2.313166, 0.499897, 0.570429, 2.089936]}}
 
+# Greyhounds: the chance in the price, moved a little by this dog's starts and by how this box
+# has run at this track and distance. Fitted July 2024 to September 2025. On 11,006 races outside
+# that (2023 to November 2026), the top dog at FAIR or better returned +0.8% after commission,
+# give or take 1.9%; every favourite returned -3.7%. That is a smaller loss proven, not a profit.
+DOG_PRICE, DOG_STARTS, DOG_BOX, BOX_PRIOR = 1.01173, 0.00832, 2.0156, 60
+FAIR, COMMISSION = -0.01, 0.05
+
 _builder = None
+
+
+def files(today):
+    """Whole years, then one file a month up to last month."""
+    year, month, out = *FIRST_MONTH, list(YEARS)
+    while (year, month) < (today.year, today.month):
+        out.append(f"{year}_{month:02d}.csv")
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return out
+
+
+def dog_value(db, runners, track, metres, day):
+    """(name, chance, return expected per dollar) of the likeliest dog, or None when the
+    history knows too little. runners: [(selection, name, fair price, best back)], all priced."""
+    if len(runners) < 4 or not all(r[2] and r[3] for r in runners):
+        return None
+    scores, known = [], 0
+    for selection, name, fair, _ in runners:
+        number = re.match(r"\s*(\d+)\.", name)
+        starts = db.execute("SELECT COUNT(DISTINCT day) FROM run WHERE kind = 'Greyhounds' AND selection = ? "
+                            "AND day < ?", (selection, day)).fetchone()[0]
+        past = db.execute("SELECT DISTINCT selection, day, won, logp FROM run WHERE kind = 'Greyhounds' AND track = ? "
+                          "AND metres = ? AND box = ? AND day < ?",
+                          (track, metres, int(number.group(1)) if number else 0, day)).fetchall()
+        box = sum(won - math.exp(logp) for _, _, won, logp in past) / (len(past) + BOX_PRIOR)
+        known += bool(starts)
+        scores.append(DOG_PRICE * math.log(1 / fair) + DOG_STARTS * math.log1p(starts) + DOG_BOX * box)
+    if known * 2 < len(runners):
+        return None
+    top = max(scores)
+    weights = [math.exp(s - top) for s in scores]
+    best = scores.index(top)
+    chance = weights[best] / sum(weights)
+    return runners[best][1], chance, chance * (1 + (runners[best][3] - 1) * (1 - COMMISSION)) - 1
+
+
+def dog(runners, track, market_name, start):
+    """dog_value from the server's own store, or None while there is no store."""
+    metres = re.search(r"(\d{3,4})\s*m\b", market_name or "")
+    if not metres or not STORE.exists():
+        return None
+    db = sqlite3.connect(STORE)
+    try:
+        return dog_value(db, runners, track, int(metres.group(1)), (start + timedelta(hours=8)).date().toordinal())
+    finally:
+        db.close()
 
 
 def _day(text):
@@ -73,10 +127,16 @@ def build():
     part.unlink(missing_ok=True)
     db = new_store(part)
     try:
+        names = files(date.today())
         for kind in KINDS.values():
-            for name in FILES:
+            for name in names:
                 target = FOLDER / f"ANZ_{kind}_{name}"
-                urllib.request.urlretrieve(SOURCE + target.name, target)
+                try:
+                    urllib.request.urlretrieve(SOURCE + target.name, target)
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 404 and name == names[-1]:  # last month is not out yet
+                        continue
+                    raise
                 if name.endswith(".zip"):
                     with zipfile.ZipFile(target) as z:
                         for member in z.namelist():

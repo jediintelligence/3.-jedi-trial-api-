@@ -15,12 +15,12 @@ RESULT_CALLS_A_DAY, RESULT_BATCH = 3, 40
 RESULT_WAIT = timedelta(minutes=20)  # after the start, before asking who won
 RESULT_KEPT = timedelta(days=85)     # Betfair holds runner status for 90
 RESULT_PATIENCE = timedelta(hours=36)  # past this, newer races are asked about first
-# One round of the owner's side-by-side paper tests: the same stake and prices, two groups of
-# sports, the first SIZE picks locked in each. While it runs, results are asked for hourly.
-ROUND_START, ROUND_HOURS = datetime(2026, 12, 31, 2, 45, tzinfo=timezone.utc), 4
-ROUND_SIZE, ROUND_STAKE, ROUND_CALLS = 20, 2.0, 8  # calls: the most extra result requests in a round
-ROUND_TESTS = (("C", "Gallops, $2.00 to $2.99", lambda p, sport: 2 <= p < 3 and sport == "TB"),
-               ("D", "Greyhounds and harness, $2.00 to $2.99", lambda p, sport: 2 <= p < 3 and sport in ("GRY", "HRN")))
+# One round of the owner's side-by-side paper tests: the same stake, two groups of picks, the
+# first SIZE locked in each. While it runs, results are asked for hourly.
+ROUND_START, ROUND_HOURS = datetime(2027, 1, 1, 6, 0, tzinfo=timezone.utc), 24 * 14
+ROUND_SIZE, ROUND_STAKE, ROUND_CALLS = 100, 2.0, 30  # calls: the most extra result requests in a day
+ROUND_TESTS = (("E", "Greyhounds, top dog at a fair price", lambda p, sport: sport == "GRY"),
+               ("F", "Gallops and harness, $2.00 to $2.99", lambda p, sport: 2 <= p < 3 and sport in ("TB", "HRN")))
 SETTLED = ("WINNER", "LOSER", "REMOVED", "PLACED")
 LATE_SECONDS = 120   # a record taken longer after the lock than this says so
 TRACKS = (("market", "Market only"), ("sport", "Sporting only"), ("blend", "Blend in use"), ("ai", "AI reads"),

@@ -88,3 +88,40 @@ def test_harness_only_uses_earlier_recorded_results(tmp_path, monkeypatch):
     assert form_model.harness(c, now) == 0
     assert form_model.saved(c, 'MH')['runner'] == '0'
     c.close()
+
+
+def test_dog_value_wants_a_fair_price(tmp_path):
+    db = make(tmp_path)
+    day = form_model._day("2026-12-29")
+    def field(back):
+        return [(1, "1. A", 6.0, 5.8), (2, "2. B", 2.1, back), (3, "3. C", 6.0, 5.8), (4, "4. D", 6.0, 5.8)]
+    name, chance, fair = form_model.dog_value(db, field(2.1), "Angle Park", 342, day)
+    assert name == "2. B" and 0.4 < chance < 0.7
+    assert form_model.dog_value(db, field(1.5), "Angle Park", 342, day)[2] < form_model.FAIR < fair
+    assert form_model.dog_value(db, [(i + 50, n, f, b) for i, n, f, b in field(2.1)], "Angle Park", 342, day) is None
+    assert form_model.dog_value(db, field(None), "Angle Park", 342, day) is None
+
+
+def test_files_run_up_to_last_month():
+    from datetime import date
+    assert form_model.files(date(2027, 1, 1))[-1] == "2026_12.csv"
+    assert form_model.files(date(2026, 12, 29))[-1] == "2026_11.csv"
+
+
+def test_a_greyhound_is_not_picked_without_history_or_at_a_poor_price(monkeypatch):
+    import fetcher
+    runners = [(1, "1. A", 6.0, 5.8), (2, "2. B", 1.9, 1.88), (3, "3. C", 6.0, 5.8), (4, "4. D", 8.0, 7.8)]
+    monkeypatch.setattr(form_model, "dog", lambda *a: None)
+    assert fetcher.dog_ticket(runners, "x", "R1 342m", None)["failed"] == ["value"]
+    monkeypatch.setattr(form_model, "dog", lambda *a: ("2. B", 0.55, 0.01))
+    good = fetcher.dog_ticket(runners, "x", "R1 342m", None)
+    assert good["selection"] == "2. B" and good["failed"] == [] and good["flags"] == ["MARKET_ONLY", "FORM"]
+    monkeypatch.setattr(form_model, "dog", lambda *a: ("2. B", 0.5, -0.05))
+    assert fetcher.dog_ticket(runners, "x", "R1 342m", None)["failed"] == ["value"]
+
+
+def test_a_long_shot_needs_a_fair_price():
+    import fetcher
+    field = lambda back: [(1, "A", 3.3, back)] + [(i, f"R{i}", 9.0, 8.5) for i in range(2, 9)]
+    assert "value" in fetcher.price_ticket(field(3.0))["failed"]
+    assert "value" not in fetcher.price_ticket(field(4.5))["failed"]

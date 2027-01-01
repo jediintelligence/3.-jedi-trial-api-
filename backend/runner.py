@@ -22,6 +22,7 @@ def work():
         coach.daily()
         coach.from_exchange()
         coach.weekly()
+        coach.ideas()
         upgrade.score()
     except Exception as exc:  # the message could echo a secret
         print(f"[agents] FAILED {type(exc).__name__}", flush=True)

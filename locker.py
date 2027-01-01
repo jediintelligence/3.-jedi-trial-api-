@@ -13,6 +13,7 @@ from backend import intel, racing_authorities
 # for one more quote between the lock and the jump.
 LOCK_LEAD_SECONDS = 35 * 60
 MAX_QUOTE_AGE_SECONDS = 35 * 60  # an older price is not one that could be taken
+DOG_SECONDS = 10 * 60  # greyhound prices settle late, and the rule was tested at the jump: lead and price age
 # Twelve fetches a day: three at set Perth times, six tapped locks, three CLV samples.
 SLOTS = ("09:00", "17:30")
 SLOT_GRACE_SECONDS = 20 * 60
@@ -62,7 +63,7 @@ def lock_due(conn, now=None):
     if intel.paused():
         return []
     due = conn.execute(
-        "SELECT t.ticket_id, q.fused_price, q.fetched_at_utc, m.event_start_utc "
+        "SELECT t.ticket_id, q.fused_price, q.fetched_at_utc, m.event_start_utc, m.sport "
         "FROM trial_ticket t JOIN market m ON m.market_id = t.market_id "
         "JOIN quote q ON q.ticket_id = t.ticket_id "
         "WHERE t.chain_seq IS NULL AND (t.selection_source = 'FUSION' OR t.gates_flags LIKE ?) "
@@ -73,8 +74,10 @@ def lock_due(conn, now=None):
         ("MARKET_ONLY%", _stamp(now), _stamp(now + timedelta(seconds=LOCK_LEAD_SECONDS)))).fetchall()
     conn.commit()
     locked = []
-    for ticket_id, price, fetched, start in due:
+    for ticket_id, price, fetched, start, sport in due:
         age = now - datetime.strptime(fetched, UTC_FORMAT).replace(tzinfo=timezone.utc)
+        if sport == "GRY" and (age.total_seconds() > DOG_SECONDS or start > _stamp(now + timedelta(seconds=DOG_SECONDS))):
+            continue  # looked at again next minute
         if age.total_seconds() > MAX_QUOTE_AGE_SECONDS:
             print(f"[lock] {ticket_id} not locked: quote is {int(age.total_seconds() // 60)} min old", flush=True)
             continue

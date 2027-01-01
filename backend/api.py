@@ -39,7 +39,7 @@ def bad_input(exc):
 @agents.get("/scores")
 def scores():
     def query(conn):
-        return {**evidence.scoreboard(conn), "counter": ondemand.counter(conn, datetime.now(timezone.utc))}
+        return {**evidence.scoreboard(conn), "plan": coach.plan(conn), "counter": ondemand.counter(conn, datetime.now(timezone.utc))}
     return jsonify(store.run(query))
 
 

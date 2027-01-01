@@ -5,6 +5,7 @@ Makes unlocked tickets only; it never locks, settles or places a bet.
 Credentials and session tokens are never printed or stored.
 """
 import json
+import math
 import os
 import re
 import sys
@@ -24,7 +25,7 @@ import hard_gates
 import racecard
 import weather
 from backend import boards, market_only, markets as markets_config, pool, racing_authorities, signals, sports
-from backend import evidence
+from backend import evidence, form_model
 
 LOGIN_URL = "https://identitysso.betfair.com.au/api/login"  # Australia / NZ login
 API = "https://api.betfair.com/exchange/betting/rest/v1.0/"
@@ -43,6 +44,7 @@ WA_VENUES = {"ascot", "belmont", "pinjarra", "bunbury", "northam", "york", "gera
 
 STAKE = fusion.PAPER_STAKE  # a FAVOURITE ticket has no staking rule of its own
 OPERATOR = "betfair_au"
+LONG_SHOT = 3.0  # from this price a race pick needs a fair price, not just a flag
 
 
 class FetchError(Exception):
@@ -207,6 +209,8 @@ def choose(market_id, sport, runners, reader, now, vetoes=None):
     prices = {r[0]: r[2] for r in runners}
     result = fusion.fuse(sport, prices, reader.read(market_id, sport, list(prices), now), now, taken)
     names = {r[0]: r[1] for r in runners}
+    if result and result["price"] >= LONG_SHOT and "BELOW_FLOOR" in result["flags"]:
+        result = {**result, "failed": result["failed"] + ["value"], "fired": False}
     reason = (vetoes or {}).get(names[result["selection_id"]]) if result else None
     if reason:  # a hard veto: it cannot fire, so it cannot lock
         result = {**result, "failed": result["failed"] + ["skeptic_veto"], "fired": False}
@@ -271,6 +275,24 @@ def has_form(sport, market_id, cards):
         return False
 
 
+def dog_ticket(runners, venue, name, start):
+    """The likeliest greyhound on price, box and starts, only at a fair price or better."""
+    ticket = price_ticket(runners)
+    if not ticket:
+        return None
+    found = form_model.dog(runners, venue, name, start)
+    if not found:
+        return {**ticket, "failed": [f for f in ticket["failed"] if f != "value"] + ["value"]}
+    runner, chance, gain = found
+    prices = {r[1]: r[3] for r in runners}
+    gated = market_only.gates(prices, runner, mids={r[1]: r[2] for r in runners})
+    floor = math.ceil(100 / chance) / 100
+    return {**ticket, "selection": runner, "checked": runner, "fused_price": prices[runner],
+            "confidence": round(chance, 4), "floor_price": floor,
+            "failed": gated["failed"] + (["value"] if gain < form_model.FAIR else []),
+            "flags": [market_only.FLAG, "FORM"] + (["BELOW_FLOOR"] if prices[runner] < floor else [])}
+
+
 def price_ticket(runners):
     """A market-only ticket: the favourite, gated on price arithmetic alone."""
     prices = {r[1]: r[3] for r in runners if r[3]}
@@ -280,7 +302,8 @@ def price_ticket(runners):
     found = market_only.gates(prices, runner, mids={r[1]: r[2] for r in runners if r[2]})
     return {"selection": runner, "fused_price": prices[runner], "source": "FAVOURITE",
             "confidence": found["p"], "floor_price": found["floor"], "stake": fusion.PAPER_STAKE,
-            "failed": found["failed"], "flags": found["flags"], "checked": runner, "stub": 0,
+            "failed": found["failed"] + (["value"] if LONG_SHOT <= prices[runner] < found["floor"] else []),
+            "flags": found["flags"], "checked": runner, "stub": 0,
             "ratios": {}, "field": len(prices), "case": None, "veto_reason": None, "agents": "[]"}
 
 
@@ -312,7 +335,8 @@ def parse(payload, now, reader=None, cards=None, agents=None):
         if not markets_config.book_ok(r[3] for r in runners if r[3]):
             continue
         if sport in markets_config.NEEDS_FORM and not has_form(sport, market_id, cards or {}):
-            ticket = price_ticket(runners)
+            ticket = (dog_ticket(runners, markets[-1]["venue"], name, start) if sport == "GRY"
+                      else price_ticket(runners))
             if ticket:
                 tickets.append({"ticket_id": f"BF-{market_id}", "market_id": market_id, **ticket})
             continue

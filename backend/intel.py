@@ -25,7 +25,7 @@ SPORTS = {
             [RACECARD, ("Stewards' reports", False), ("Mile rates and sectionals", False)]),
     "GRY": ("greyhound", ["First split speed", "Recent finishes and times", "Days between runs", "Grade changes"],
             ["Box draw against running style", "Weight change", "Track record at the distance", "Interference risk"],
-            [("Greyhound form: there is no source yet", False), ("Box statistics by track", False)]),
+            [("Starts and box results by track since 2024 (Betfair archive)", True), ("Split times and run comments", False)]),
     "AFL": ("AFL", ["Recent scores and margins", "Home and away record", "Days of rest"],
             ["Venue and travel", "Selected team and late outs", "Wet weather"],
             [("Squiggle: results and fixtures", True), ("Team lists and late outs", False), ("Injury list", False)]),

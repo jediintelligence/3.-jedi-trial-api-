@@ -237,8 +237,8 @@ def test_two_tests_run_side_by_side_and_never_share_a_bet(monkeypatch):
             (f"T{n}", f"1.{n}", stake, price, n, stamp(-35))))
     record(Exchange())
     a, b = store.run(evidence.scoreboard)["round"]["tests"]
-    assert (a["bets"], a["won"], b["bets"], b["won"]) == (2, 2, 2, 2)  # past the limit, off the price or at $1: left out
-    assert a["net_dollars"] == round(2 * (1.0 + 1.99) * 0.95, 2)
+    assert (b["bets"], b["won"], a["bets"], a["won"]) == (2, 2, 2, 2)  # past the limit, off the price or at $1: left out
+    assert b["net_dollars"] == round(2 * (1.0 + 1.99) * 0.95, 2)
 
 
 def test_results_are_hourly_only_while_a_round_runs(monkeypatch):
@@ -266,6 +266,31 @@ def test_results_are_hourly_only_while_a_round_runs(monkeypatch):
             conn.close()
 
     race("1.1")
-    assert asked_after(61, NOW - timedelta(hours=9)) == 0      # over: the usual three a day are used
+    assert asked_after(61, NOW - timedelta(hours=evidence.ROUND_HOURS + 1)) == 0      # over: the usual three a day are used
     assert asked_after(30, NOW - timedelta(minutes=10)) == 0   # running, but asked half an hour ago
     assert asked_after(61, NOW - timedelta(minutes=10)) == 1
+
+
+def test_the_coach_counts_the_list_and_its_ai_speaks_once_a_day(monkeypatch):
+    from backend import coach, dispatch
+    monkeypatch.setattr(coach, "SMALL", 2)
+    for n in range(1, 4):
+        race(f"1.{n}", start=-30)
+        store.run(lambda c: c.execute(
+            "INSERT INTO trial_ticket (ticket_id, market_id, market_type, operator_id, selection, stake, price_taken, "
+            "chain_seq, lock_time_utc) VALUES (?,?,'MATCH','betfair_au',?,2,2.5,?,?)",
+            (f"T{n}", f"1.{n}", "Bravo" if n == 1 else "Alpha", n, stamp(-35))))
+    record(Exchange())
+    line = store.run(coach.plan)["lines"][0]
+    assert (line["bets"], line["won"], line["net_dollars"]) == (3, 1, round(2 * 1.5 * 0.95 - 4, 2))
+    asked = []
+
+    def ask(agent, role, chain, system, user, parse, **_):
+        asked.append(user)
+        return parse('{"ideas": ["Try fewer long shots.", "This wins 90% of the time."]}'), "groq", "id"
+
+    monkeypatch.setattr(dispatch, "ask", ask)
+    assert coach.ideas(NOW) == ["Try fewer long shots."]  # a figure it made up is dropped
+    assert coach.ideas(NOW) == [] and len(asked) == 1
+    assert store.run(coach.plan)["ideas"] == ["Try fewer long shots."]
+    assert not any(n["ticket_id"].startswith("PLAN") for n in store.run(coach.notes))

@@ -1,7 +1,9 @@
 import engine
 
 
-def test_engine_self_tests():
+def test_engine_self_tests(monkeypatch):
+    # The engine's own checks treat January 2027 as next month, so they run as of December 2026.
+    monkeypatch.setattr(engine, "month_utc", lambda: "2026-12")
     engine.run_tests()
 
 
