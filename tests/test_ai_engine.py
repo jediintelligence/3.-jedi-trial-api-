@@ -370,3 +370,18 @@ def test_a_provider_that_is_down_costs_the_skeptic_neither_its_answer_nor_its_da
         dispatch.run_skeptic(f"s-{number}", "c1", pick="Home")
     # Two tries, then groq rests; the two failures do not use up the day's two opinions.
     assert calls == ["groq", "groq", "cloudflare", "cloudflare"]
+
+
+def test_a_busy_minute_goes_to_the_next_provider_instead_of_being_refused(monkeypatch):
+    keys(monkeypatch)
+    calls = fake(monkeypatch)
+    monkeypatch.setenv("AI_DATA_PERMITTED", "1")
+    when = datetime.now(timezone.utc)
+    clock = {"now": when}
+    monkeypatch.setattr(dispatch, "_clock", lambda: clock["now"])
+    ask = lambda n: dispatch.ask("A", "skeptic", ("groq", "cloudflare"), "Agent A: x", f"{n}" + "y" * 9000, lambda t: t, f"m{n}")[1]
+    monkeypatch.setattr(providers, "call", lambda provider, *_: (calls.append(provider), ("fine", 3500))[1])
+    assert [ask(n) for n in range(3)] == ["groq", "groq", "cloudflare"]  # a third would pass 8,000 tokens
+    assert store.run(lambda c: c.execute("SELECT COUNT(*) FROM agent_call WHERE status <> 'OK'").fetchone()[0]) == 0
+    clock["now"] = when + timedelta(seconds=61)
+    assert ask(9) == "groq"

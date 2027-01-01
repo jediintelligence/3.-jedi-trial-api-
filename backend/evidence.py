@@ -11,7 +11,7 @@ from backend import markets, store
 
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 PERTH = timezone(timedelta(hours=8))
-RESULT_CALLS_A_DAY, RESULT_BATCH = 3, 40
+RESULT_CALLS_A_DAY, RESULT_BATCH = 3, 100  # without prices Betfair allows 100 markets a request
 RESULT_WAIT = timedelta(minutes=20)  # after the start, before asking who won
 MATCH_WAIT, CRICKET_WAIT = timedelta(hours=3), timedelta(hours=5)  # a match still being played holds up the races
 RESULT_KEPT = timedelta(days=85)     # Betfair holds runner status for 90
@@ -95,11 +95,13 @@ def _ask(conn, client, ids, now, day):
         conn.execute("INSERT INTO fetch_log (at_epoch, day_awst, kind) VALUES (?,?,'results')", (now.timestamp(), day))
     books = client.call("listMarketBook", {"marketIds": ids})
     written = 0
+    held = load(conn, [b["marketId"] for b in books if b.get("status") == "CLOSED"])  # all at once: one by one took half a minute
+    conn.commit()
     with conn:
         for book in books:
             if book.get("status") != "CLOSED":
                 continue
-            names = _names(conn, book["marketId"])
+            names = held[book["marketId"]]["names"]
             found = [(book["marketId"], names[r["selectionId"]], r["status"], _stamp(now))
                      for r in book.get("runners", [])
                      if r.get("selectionId") in names and r.get("status") in SETTLED]

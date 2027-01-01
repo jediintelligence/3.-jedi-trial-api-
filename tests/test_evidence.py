@@ -318,3 +318,12 @@ def test_a_match_is_given_time_to_finish():
         race(market_id, start=start)
         store.run(lambda c: c.execute("UPDATE market SET sport = ? WHERE market_id = ?", (sport, market_id)))
     assert store.run(lambda c: evidence.due(c, NOW)) == ["1.4", "1.2"]
+
+
+def test_a_hundred_waiting_races_are_asked_about_in_one_request():
+    for n in range(1, 106):
+        race(f"1.{n}")
+    ids = store.run(lambda c: evidence.due(c, NOW))
+    assert len(ids) == 100  # Betfair's most without prices: 200 points at 2 a market
+    client = Exchange()
+    assert record(client) == 100 and len(client.calls) == 1

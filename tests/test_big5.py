@@ -123,7 +123,8 @@ def test_a_provider_that_only_fails_is_tried_every_few_hours(monkeypatch):
 
 
 def test_the_tracks_the_feed_named_have_a_state():
-    for name, state in (("leeton", "NSW"), ("q1 lakeside", "QLD"), ("longford", "TAS"), ("wagin", "WA"), ("burrumbeet", "VIC")):
+    for name, state in (("leeton", "NSW"), ("q1 lakeside", "QLD"), ("longford", "TAS"), ("wagin", "WA"), ("burrumbeet", "VIC"),
+                        ("busselton", "WA"), ("gilgandra", "NSW"), ("gundagai", "NSW")):
         assert racing_authorities.KNOWN[name] == state
 
 

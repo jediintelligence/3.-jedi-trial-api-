@@ -23,6 +23,8 @@ CAP, CACHE_SECONDS, SKEPTIC_CAP = 200, 6 * 3600, 20  # unchanged evidence is not
 STOPS = {"sport": 160, "weather": 160, "scratchings": 160, "price": 160, "skeptic": 180, "coach": 200}
 # Every try counts toward the day, so a provider that keeps failing is tried again only now and then.
 DEAD_AFTER, DEAD_REST = 6, 3 * 3600
+# Groq's free plan allows this many tokens a minute, which a few reads in a row use up.
+TOKENS_A_MINUTE = {"groq": 8000}
 PACED, EARLY, DAY = ("sport", "weather", "scratchings"), 30, (8, 21)
 CHAINS = {
     "sport": ("groq", "cloudflare", "gemini", "openrouter"),
@@ -68,7 +70,7 @@ def chain_for(sheet):
     return tuple(sheet.get("chain") or CHAINS[sheet["model_role"]])
 
 
-def state(conn, provider, now, cycle=None):
+def state(conn, provider, now, cycle=None, size=0):
     """(usable, why not, limit row or None)."""
     absent = providers.missing(provider)
     found = store.rows(conn, "SELECT * FROM provider_limit WHERE provider = ?", (provider,))
@@ -95,11 +97,18 @@ def state(conn, provider, now, cycle=None):
         return False, "near its daily limit", limit
     if _count(conn, "provider = ? AND at_epoch > ?", (provider, now.timestamp() - 60)) >= limit["rpm"]:
         return False, "at its per-minute limit", limit
+    room = TOKENS_A_MINUTE.get(provider)
+    if room:
+        used = conn.execute("SELECT COALESCE(SUM(tokens), 0) FROM agent_call WHERE provider = ? AND at_epoch > ?",
+                            (provider, now.timestamp() - 60)).fetchone()[0]
+        if used and used + size > room:  # an empty minute always gets one try
+            return False, "at its per-minute limit", limit
     return True, "", limit
 
 
-def _reserve(provider, role, agent, market_id, cycle):
-    """Claim a call before making it, so two threads cannot overshoot."""
+def _reserve(provider, role, agent, market_id, cycle, size=0):
+    """Claim a call before making it, so two threads cannot overshoot. size: the tokens it
+    should take, held until the real number is known."""
     with _lock:
         now = _clock()
 
@@ -111,15 +120,15 @@ def _reserve(provider, role, agent, market_id, cycle):
                                             # Every try still counts toward the day's cap above.
                                             "AND status NOT IN ('429', 'ERROR', 'TIMEOUT')", (awst_day(now),)) >= SKEPTIC_CAP:
                 return None
-            usable, _, limit = state(conn, provider, now, cycle)
+            usable, _, limit = state(conn, provider, now, cycle, size)
             if not usable:
                 return None
             call_id = uuid.uuid4().hex
             conn.execute(
                 "INSERT INTO agent_call (call_id, at_epoch, day_awst, day_provider, agent, role, provider, "
-                "model, market_id, status) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "model, market_id, status, tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (call_id, now.timestamp(), awst_day(now), providers.provider_day(provider, now), agent,
-                 role, provider, limit["model"], market_id, "PENDING"))
+                 role, provider, limit["model"], market_id, "PENDING", size or None))
             return call_id, limit["model"]
 
         return store.run(claim)
@@ -139,10 +148,11 @@ def ask(agent, role, chain, system, user, parse, market_id=None, cycle=None):
     hit = _cache.get(key)
     if hit and _clock().timestamp() - hit[0] < CACHE_SECONDS:
         return hit[1], hit[2], hit[3]
+    size = (len(system) + len(user)) // 3 + 700  # the question, and a short answer
     retried = False
     for provider in chain:
         while True:
-            claim = _reserve(provider, role, agent, market_id, cycle)
+            claim = _reserve(provider, role, agent, market_id, cycle, size)
             if not claim:
                 break
             call_id, model = claim
