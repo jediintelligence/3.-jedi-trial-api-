@@ -2,7 +2,7 @@ import json
 
 import app as server
 from backend import evidence, product, store, track_record
-from tests.test_evidence import NOW, Exchange, race, record
+from tests.test_evidence import NOW, Exchange, clean, race, record  # noqa: F401 (clean gives each test its own database)
 
 
 def lock(n, pick, stake, price, market=None):
@@ -41,8 +41,6 @@ def test_the_big_five_legs_are_ticked_off():
 
 
 def test_it_answers_when_nothing_is_recorded():
-    import db
-    db.init_db()
     found = product.record_data()
     assert found["picks"] == [] and found["big"] is None and found["tests"] is not None
     assert server.app.test_client().get("/record").status_code == 401
