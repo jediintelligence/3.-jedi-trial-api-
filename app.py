@@ -14,7 +14,7 @@ import auth
 import db
 import engine
 import scheduler
-from backend import intel, racing_authorities
+from backend import intel, racing_authorities, ready
 from backend.api import agents
 from backend.product import product
 from views import PUBLIC_PATHS, views
@@ -149,6 +149,8 @@ def me():
 
 @app.after_request
 def security_headers(response):
+    if request.method != "GET" and response.status_code < 400 and request.path not in ("/join", "/paper/results"):  # these two change no screen
+        ready.expire()
     response.headers["Strict-Transport-Security"] = "max-age=31536000"
     return response
 

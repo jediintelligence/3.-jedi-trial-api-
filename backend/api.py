@@ -9,7 +9,7 @@ from flask import Blueprint, Response, g, jsonify, request
 import engine
 
 from backend import intel
-from backend import archive, ondemand, reports, research, last_call
+from backend import archive, ondemand, ready, reports, research, last_call
 from backend import afl, coach, dispatch, evidence, privacy, providers, sheets, store, telemetry, upgrade
 
 agents = Blueprint("agents", __name__)
@@ -38,9 +38,13 @@ def bad_input(exc):
 
 @agents.get("/scores")
 def scores():
+    return jsonify(ready.serve(("scores",), scores_data, keep=3600))
+
+
+def scores_data():
     def query(conn):
         return {**evidence.scoreboard(conn), "plan": coach.plan(conn), "counter": ondemand.counter(conn, datetime.now(timezone.utc))}
-    return jsonify(store.run(query))
+    return store.run(query)
 
 
 @agents.get("/reports")
@@ -62,8 +66,12 @@ def verdict(ticket_id):
 
 @agents.get("/agents/data")
 def overview():
-    now = datetime.now(timezone.utc)
     owner = _owner()
+    return jsonify(ready.serve(("agents", owner), lambda: overview_data(owner), keep=3600))
+
+
+def overview_data(owner=False):
+    now = datetime.now(timezone.utc)
 
     def query(conn):
         listed = []
@@ -93,7 +101,7 @@ def overview():
                 "proposals": store.rows(conn, "SELECT proposal_id, agent, field, reason, status, made_at_utc "
                                               "FROM agent_proposal ORDER BY made_at_utc DESC LIMIT 30")}
 
-    return jsonify(store.run(query))
+    return store.run(query)
 
 
 @agents.get("/agents/data/<name>")

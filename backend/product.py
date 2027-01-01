@@ -8,7 +8,7 @@ import db
 import engine
 from operators import BUTTONS, OPERATORS
 
-from backend import big5, boards, intel, markets, ondemand, racing_authorities, shop_prices, sports, store, top20
+from backend import big5, boards, intel, markets, ondemand, racing_authorities, ready, shop_prices, sports, store, top20
 
 product = Blueprint("product", __name__)
 COMMISSION = next(o["commission"] for o in OPERATORS if o["name"] == "Betfair AU")
@@ -39,9 +39,12 @@ def paper_results():
 
 @product.get("/boards")
 def board():
+    horizon, hours = request.args.get("horizon", "today"), request.args.get("hours", type=int)
+    return jsonify(ready.serve(("boards", horizon, hours), lambda: board_data(horizon, hours)))
+
+
+def board_data(horizon="today", hours=None):
     now = datetime.now(timezone.utc)
-    horizon = request.args.get("horizon", "today")
-    hours = request.args.get("hours", type=int)
 
     def query(conn):
         return {**boards.build(conn, horizon, now, COMMISSION, hours=hours), "rail": boards.counts(conn, now),
@@ -72,15 +75,16 @@ def board():
     if not found["shop_credit"] and any(leg.get("source") == "book" for row in found["singles"] + found["multis"] + found["best"]
                                         for leg in row.get("legs", [row])):
         found["shop_credit"] = dict(shop_prices.CREDIT)
-    return jsonify(found)
+    return found
 
 
 @product.get("/top20")
 def top_twenty():
-    now, sport = datetime.now(timezone.utc), request.args.get("sport", "all")
+    sport = request.args.get("sport", "all")
     if sport not in top20.POOLS:
         return jsonify(error="unknown list"), 400
-    return jsonify(store.run(lambda conn: top20.top(conn, now, COMMISSION, sport)))
+    return jsonify(ready.serve(("top20", sport), lambda: store.run(
+        lambda conn: top20.top(conn, datetime.now(timezone.utc), COMMISSION, sport))))
 
 
 @product.get("/big5")
