@@ -3,7 +3,7 @@ import threading
 
 import db
 
-from backend import big5, coach, providers, ready, top20, upgrade
+from backend import big5, coach, providers, racing_authorities, ready, store, top20, upgrade
 
 _busy = threading.Lock()
 
@@ -20,6 +20,7 @@ def work():
         return
     try:
         try:  # first, and on its own: a failed coach must not stop the search, nor the search the coach
+            store.run(racing_authorities.place_known)  # a new track is matched without anyone opening the app
             big5.search()
         except Exception as exc:
             print(f"[big5] FAILED {type(exc).__name__}", flush=True)

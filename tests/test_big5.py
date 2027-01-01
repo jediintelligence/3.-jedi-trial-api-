@@ -135,3 +135,10 @@ def test_the_races_have_their_own_five_even_before_they_settle(monkeypatch):
     lists = store.run(lambda c: big5.show(c, NOW, .05))["lists"]
     said = lambda name: {leg["sport"] for m in lists[name] for leg in m["legs"]}
     assert said("10") == {"TENNIS"} and said("racing:10") == {"GRY"} and len(lists["racing:10"]) == 5
+
+
+def test_a_new_track_is_matched_without_opening_the_app():
+    from backend import runner
+    store.run(lambda c: racing_authorities.remember(c, "M1", "Australia/Perth", "Busselton"))
+    runner.work()
+    assert store.run(lambda c: c.execute("SELECT state FROM track WHERE name = 'busselton'").fetchone()[0]) == "WA"
