@@ -218,10 +218,10 @@ def choose(market_id, sport, runners, reader, now, vetoes=None):
                "flags": result["flags"] if result else [],
                "ratios": result["ratios"] if result else {}, "field": len(prices),
                "case": result["case"] if result else None, "veto_reason": reason}
-    if result and result["fired"]:
+    if result and (result["fired"] or result["failed"] == ["value"]):  # a poor price does not change the chance
         return {**checked, "selection": names[result["selection_id"]], "fused_price": result["price"],
                 "source": "FUSION", "confidence": result["confidence"],
-                "floor_price": result["floor_price"], "stake": result["stake"], "failed": [],
+                "floor_price": result["floor_price"], "stake": result["stake"], "failed": result["failed"] if not result["fired"] else [],
                 "stub": int(result["stub"])}
     price, selection = min(priced)
     return {**checked, "selection": selection, "fused_price": price, "source": "FAVOURITE",

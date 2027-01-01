@@ -75,6 +75,12 @@ def board():
     return jsonify(found)
 
 
+@product.get("/top20")
+def top20():
+    now = datetime.now(timezone.utc)
+    return jsonify(store.run(lambda conn: boards.top(conn, now, COMMISSION)))
+
+
 @product.get("/competitions")
 def competitions():
     """Every name the feed has returned, ticked or unmatched."""

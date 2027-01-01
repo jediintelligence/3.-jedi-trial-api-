@@ -21,13 +21,14 @@ PERTH = ZoneInfo("Australia/Perth")
 CAP, CACHE_SECONDS, SKEPTIC_CAP = 200, 6 * 3600, 20  # unchanged evidence is not asked twice
 # Share of the day's cap at which a role stops calling.
 STOPS = {"sport": 160, "weather": 160, "scratchings": 160, "price": 160, "skeptic": 180, "coach": 200}
+PACED, EARLY, DAY = ("sport", "weather", "scratchings"), 30, (8, 21)
 CHAINS = {
     "sport": ("groq", "cloudflare", "gemini", "openrouter"),
     "weather": ("cloudflare", "groq", "gemini", "openrouter"),
     "scratchings": ("groq", "cloudflare", "gemini", "openrouter"),
     "price": ("groq", "cloudflare", "gemini", "openrouter"),
     "skeptic": ("groq", "cloudflare", "gemini", "openrouter"),
-    "coach": ("openrouter", "groq", "cloudflare", "gemini"),
+    "coach": ("groq", "gemini", "cloudflare", "openrouter"),
 }
 _lock = threading.Lock()
 _breaker, _cache = {}, {}
@@ -45,6 +46,16 @@ def awst_day(now):
 
 def _count(conn, where, args):
     return conn.execute(f"SELECT COUNT(*) FROM agent_call WHERE {where}", args).fetchone()[0]
+
+
+def allowed(role, now):
+    """The day's cap for a role. Race reads are let out across the racing day, so
+    the night meetings still get some."""
+    if role not in PACED:
+        return STOPS[role]
+    at = now.astimezone(PERTH)
+    share = (at.hour + at.minute / 60 - DAY[0]) / (DAY[1] - DAY[0])
+    return EARLY + int((STOPS[role] - EARLY) * min(1, max(0, share)))
 
 
 def used_today(conn, now):
@@ -86,7 +97,7 @@ def _reserve(provider, role, agent, market_id, cycle):
         now = _clock()
 
         def claim(conn):
-            if used_today(conn, now) >= STOPS[role]:
+            if used_today(conn, now) >= allowed(role, now):
                 return None
             if role == "skeptic" and _count(conn, "role = 'skeptic' AND day_awst = ? "
                                             # A provider that never answered has not used up a second opinion.

@@ -71,6 +71,7 @@ const EMPTY = {
   '/self-test': {gates: ['mode', 'quorum', 'slope', 'psi', 'band', 'fresh', 'veto', 'skeptic', 'coverage'], extra_checks: ['separation', 'floor'],
     calibration_exists: false, stub_mode: false, constitution: null, playbook_hash: null},
   '/boards?horizon=today': {singles: [], multis: [], best: [], rail: [], operators: [], commission: 0},
+  '/top20': {singles: [], multis: {2: [], 5: [], 10: []}, proof: [], commission: 0, priced_utc: null},
   '/futures': {markets: [], book: [], owner: false, stake_range: [2, 3], exposure: 0, cap: 10},
   '/competitions': {competitions: [], owner: false},
   '/tracks': {unmatched: [], owner: false},
@@ -454,7 +455,7 @@ async function dashboardBox() {
       row('New paper picks', agents.engine ? (agents.engine.paused ? 'Paused' : 'On') : dash),
       ...roundRows(scores.round),
       ...d.multis.slice(0, 3).map(m => row(multiText(m), dollars(m.price) + ' \u2022 ' + (m.p * 100).toFixed(0) + '%')),
-      note('Mostly market favourites, not predictions. Uncalibrated.'), secondary('Open multis', '#multis')), planBox(scores.plan));
+      note('Mostly market favourites, not predictions. Uncalibrated.'), primary('Top 20 most likely', '#top20'), secondary('Open multis', '#multis')), planBox(scores.plan));
   } catch (e) { return null; }
 }
 
@@ -749,7 +750,7 @@ async function futuresScreen() {
     ...(offered.length ? offered : [box(note('None loaded yet.'))]), secondary('Back to Ledger', '#ledger')];
 }
 // The engine screens, in the order of the design preview. Names and wording come from it.
-const jediMenu = here => el('div', 'rail', ...[['playroom', 'AI All Stars'], ['boards', 'Boards'], ['multis', 'Multis'], ['watch', 'Watch List'], ['bank', 'Paper Bank'], ['calc', 'Calculators'], ['jedi', 'Master J.E.D.I.'], ['engine', 'Engine Build'], ['staff', 'Coaching Staff'],
+const jediMenu = here => el('div', 'rail', ...[['playroom', 'AI All Stars'], ['top20', 'Top 20'], ['boards', 'Boards'], ['multis', 'Multis'], ['watch', 'Watch List'], ['bank', 'Paper Bank'], ['calc', 'Calculators'], ['jedi', 'Master J.E.D.I.'], ['engine', 'Engine Build'], ['staff', 'Coaching Staff'],
   ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['ledger', 'Ledger'], ['foundations', 'Foundations'], ['reports', 'Reports'], ['help', 'Help']]
   .map(([id, text]) => link((id === here ? 'primary-button' : 'secondary-button') + ' small-button', '#' + id, text)));
 const standby = () => badge('STANDBY \u2022 awaiting activation', null, 'off');
@@ -765,11 +766,12 @@ const boardTime = rows => {
 const HORIZONS_SHOWN = [['today', 'NEXT 24H'], ['48h', '24\u201348H'], ['week', '2\u20137 DAYS']];
 // What each sport's picks rest on today.
 const SPORT_BASIS = {TB: 'Price plus a simple form rule when a racecard arrives. Not yet proven.', HRN: 'Price plus a simple form rule when a racecard arrives. Not yet proven.',
-  GRY: 'No greyhound form source. Picks follow the market favourite.', AFL: 'Exact team and time matches use frozen AFL ratings. Other fixtures follow prices.', NRL: 'Price only. No team data is loaded.',
+  GRY: 'Price, each dog\u2019s starts and how its box has run at the track since 2024.', AFL: 'Exact team and time matches use frozen AFL ratings. Other fixtures follow prices.', NRL: 'Price only. No team data is loaded.',
   WNBL: 'Price only. No team data is loaded.', NBA: 'Price only. No team data is loaded.', TENNIS: 'Price only. No player data is loaded.', CRICKET: 'Price only. No team data is loaded.',
   COMBAT: 'Price only. No fighter data is loaded.'};
 const HELP = [['What this app is', 'A paper journal for sports picks. It never places a bet or holds money.'],
   ['Boards', 'The picks for the next 24 hours, 48 hours or week. Singles is one runner. Best 20 mixes singles and multis.'],
+  ['Top 20', 'The most likely winners and multis, ranked 1 to 20 by chance. Likely is not the same as good value: check the price it needs.'],
   ['Multis', 'Two picks together. The chance assumes they do not affect each other, which has not been proven.'],
   ['Chance', 'The app\u2019s estimate, mostly taken from the betting market. It has not been tested against results.'],
   ['EV', 'Above zero means the price looks better than the estimate says it should be. It is only as good as the estimate.'],
@@ -814,6 +816,37 @@ async function multisScreen() {
     early, repeatedLegs(d.multis),
     ...(d.multis.length ? d.multis.map((r, i) => boardRow(r, i + 1, d.commission))
       : [box(empty('No multi yet. It needs two priced races or matches in this window.'))]), creditLine(d.shop_credit), bookBox(), slipBox(d)];
+}
+
+// Number 1 to 20, by chance alone.
+const top_ = {kind: 'singles'};
+function topRow(r, n, commission) {
+  const legs = r.legs || [r], said = el('p', 'muted small', '');
+  const bank = el('button', 'secondary-button small-button', 'Paper bet ' + dollars(MULTI_STAKE));
+  bank.onclick = () => {
+    const why = bankMulti({...r, legs}, commission);
+    said.textContent = why || 'Saved to the paper bank. No real bet was placed.';
+    bank.disabled = !why;
+  };
+  const chance = el('span', 'price side', (r.p * 100).toFixed(1) + '%');
+  return el('section', 'card board-row', el('div', 'head', el('span', 'mark', String(n)), chance),
+    ...legs.map(l => el('div', 'leg', el('strong', '', l.runner + (r.legs ? ' \u2022 ' + (l.p * 100).toFixed(0) + '%' : '')),
+      el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, startAt(l.start_utc), l.basis].filter(Boolean).join(' \u2022 ')))),
+    row(r.legs ? 'Prices multiplied' : 'Price now', dollars(r.price)), row('Needs at least', dollars(r.needs)),
+    el('div', 'tabs marks', r.fair ? badge('FAIR PRICE') : badge('PRICE TOO SHORT', null, 'loss')), bank, said);
+}
+async function topScreen() {
+  const d = await api('/top20');
+  const rows = top_.kind === 'singles' ? d.singles : d.multis[top_.kind];
+  const share = v => (v * 100).toFixed(0) + '%';
+  return [brand(), title('Top 20 most likely'), jediMenu('top20'), el('h2', '', boardTime([{priced_utc: d.priced_utc}])),
+    toggles(top_.kind, [['singles', 'Singles'], ['2', 'Multis $2+'], ['5', 'Multis $5+'], ['10', 'Multis $10+']], v => { top_.kind = v; }),
+    note('Number 1 is the most likely to win. The chance is our estimate, not a promise. A likely winner can still be a poor bet if the price is too short.'),
+    top_.kind === 'singles' ? null : note('Two to four legs. The chance multiplies the legs, as if none affects another.'),
+    ...(rows.length ? rows.map((r, i) => topRow(r, i + 1, d.commission)) : [box(empty('Nothing with a fresh price yet. This fills as races are priced.'))]),
+    d.proof.length ? box(head('How our chances are going'), ...d.proof.map(b => row('Given ' + share(b.low) + ' to ' + share(b.high) + ' \u2022 ' + b.picks + ' picks',
+      'said ' + share(b.said) + ', won ' + share(b.won))), note('Every finished pick so far. The closer the two figures, the better. Small groups jump around.')) : null,
+    bookBox()];
 }
 
 async function pickScreen(id) {
@@ -1712,7 +1745,7 @@ async function calcScreen() {
   return [brand(), title('Calculators'), jediMenu('calc'), note('Sums only. No bet is placed.'),
     box(head('Multi'), prices, stake, out), box(head('Exotics'), runners, spend, found)];
 }
-const toolsBox = () => box(head('Your tools'), el('div', 'tabs', secondary('Top 20 multis', '#multis'), secondary('Watch list', '#watch'),
+const toolsBox = () => box(head('Your tools'), el('div', 'tabs', secondary('Top 20 most likely', '#top20'), secondary('Watch list', '#watch'),
   secondary('Paper bank', '#bank'), secondary('Calculators', '#calc'), secondary('Coaching staff', '#playroom'), secondary('Futures', '#futures')));
 
 const screens = {
@@ -2030,6 +2063,7 @@ const screens = {
   },
   async boards() { return boardsScreen(); },
   async multis() { return multisScreen(); },
+  async top20() { return topScreen(); },
   async watch() { return watchScreen(); },
   async bank() { return bankScreen(); },
   async calc() { return calcScreen(); },
@@ -2172,7 +2206,7 @@ function paintTicker() {
     el('span', 'tk', el('b', '', 'MODE'), ' PAPER'), el('span', 'tk end', '18+'));
 }
 // The header light, and a quiet redraw when a fetch has written new prices.
-const LIVE_SCREENS = ['today', 'card', 'analytics', 'gates', 'ledger', 'boards', 'multis', 'watch', 'playroom', 'jedi'];
+const LIVE_SCREENS = ['today', 'card', 'analytics', 'gates', 'ledger', 'boards', 'multis', 'top20', 'watch', 'playroom', 'jedi'];
 async function poll() {
   if (document.hidden || !token() || !navigator.onLine) return;
   try {

@@ -193,7 +193,10 @@ def plan(conn):
 
 def ideas(now=None):
     """Once a Perth day the Coach's AI reads the counted list and suggests what to test next."""
-    day = (now or datetime.now(timezone.utc)).astimezone(evidence.PERTH).strftime("%Y-%m-%d")
+    at = (now or datetime.now(timezone.utc)).astimezone(evidence.PERTH)
+    if at.hour < 8:  # the free services start a new day at 8 am Perth
+        return []
+    day = at.strftime("%Y-%m-%d")
     key = "PLAN-" + day
     if store.run(lambda c: c.execute("SELECT 1 FROM coach_note WHERE ticket_id = ?", (key,)).fetchone()
                  or c.execute("SELECT COUNT(*) FROM agent_call WHERE agent = 'COACH' AND day_awst = ?",
