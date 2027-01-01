@@ -79,6 +79,8 @@ const EMPTY = {
   '/reports': {stopped: {checked: 0, passed: 0, counts: [], latest: []}, spread: [], calibration: {bands: [], fields: []}, disagreements: [], replay: [], coverage: []},
   '/scores': {recorded: 0, all_races: {races: 0}, same_races: [], locks: {}},
   '/agents/data': {agents: [], providers: [], switched_off: [], notes: [], proposals: [], used_today: 0, cap: 0, owner: false, throttled: false},
+  '/record': {at_utc: null, total: {locks: 0, won: 0, lost: 0, net_dollars: 0, staked_dollars: 0, worst_run: 0}, line: [], picks: [], days: [], grid: [], big: null, tests: null},
+  '/big5': {lists: {10: [], 15: [], 25: [], 'racing:10': [], 'racing:15': [], 'racing:25': []}, checks: [], score: [], at_utc: null, runs: 0, looked: 0, count: 0, commission: 0},
   '/me': {}, '/version': {commit: '', mode: ''}
 };
 let signedOut = false;
@@ -122,7 +124,7 @@ const stakeText = c => !c.stake ? dash : c.market_type === 'FUTURES' ? c.stake.t
 const paperStake = c => num(stakeText(c));
 const belowFloor = c => (c.gates_flags || '').includes('BELOW_FLOOR') && c.selection_source === 'FUSION';
 
-const SPORTS = {TB: 'Horse', HRN: 'Harness \u2022 TEMPORARY', GRY: 'Greyhound', BOX: 'Boxing', AFL: 'AFL', NRL: 'NRL',
+const SPORTS = {TB: 'Horse', HRN: 'Harness', GRY: 'Greyhound', BOX: 'Boxing', AFL: 'AFL', NRL: 'NRL',
   WNBL: 'WNBL', NBA: 'NBA', TENNIS: 'Tennis', CRICKET: 'Cricket', COMBAT: 'UFC and boxing'};
 // Supplied artwork by sport.
 const ART = {TB: ['/hero-horse.webp', 'A bay horse at a gallop'], GRY: ['/hero-greyhound.webp', 'A black greyhound at full stretch'],
@@ -462,17 +464,17 @@ function bigCard(m, n, commission) {
       el('div', 'grow', micro(n === 1 ? 'Best of the five' : 'Pays'), el('span', 'big-pays', dollars(m.price)),
         el('span', 'muted small', '$10 would return ' + dollars(10 * netPrice(m.price, commission)))),
       el('div', 'big-side', fresh ? badge('New') : null, starLine(m.stars), el('span', 'num', inWords(m.p)))),
-    el('div', 'big-legs', ...m.legs.map(l => el('div', 'big-leg', el('span', 'big-dot'),
-      el('div', 'grow', el('strong', '', l.runner), el('span', 'muted small', [(SPORTS[l.sport] || l.sport).split(' \u2022')[0], l.event, startAt(l.start_utc)].filter(Boolean).join(' \u2022 '))),
-      el('div', 'big-odds', el('span', 'num', dollars(l.price)), el('span', 'muted small', (l.p * 100).toFixed(0) + '%'))))),
+    el('div', 'big-legs', ...m.legs.map(l => el('div', 'big-leg', sportMark(l.sport),
+      el('div', 'grow', el('strong', '', l.runner), el('span', 'muted small', [l.event, sayTime(l.start_utc)].filter(Boolean).join(' \u2022 '))),
+      el('div', 'big-odds', el('span', 'num', dollars(l.price)), countdown(l.start_utc))))),
     el('div', 'trio', cell('Chance', (m.p * 100).toFixed(1) + '%'), cell('$100 brings back', dollars(m.back), 'on average'),
       cell('Backed legs', m.backed + ' of ' + m.legs.length, 'by form or AI')),
-    bank, said);
+    el('div', 'tabs', bank, shareButton(() => ['The Big 5: number ' + n, dollars(m.price), inWords(m.p) + ' chance', m.legs.map(l => [l.runner, dollars(l.price)])])), said);
 }
 const watchRows = checks => checks.map(c => el('div', 'watch-row' + (c.ok ? '' : ' bad'), el('span', 'watch-mark', c.ok ? '\u2713' : '!'),
   el('strong', '', c.name), el('span', 'muted small', c.said)));
 async function bigScreen() {
-  const d = await api('/big5');
+  const [d, kept] = await Promise.all([api('/big5'), api('/record').catch(() => ({}))]);
   const rows = d.lists[big_.pool + big_.pays] || [];
   return [brand(), el('div', 'hero big-hero', image('/hero-arena.webp', ''), el('div', 'shade', micro('Next 48 hours'), el('h1', '', 'The Big 5'))),
     jediMenu('big5'),
@@ -484,9 +486,10 @@ async function bigScreen() {
     note('Number 1 gives the most back for the risk. When two are close, the one our form and AI back goes first. These are hard to land: most will lose. Paper only.'),
     big_.pool ? note('Race prices only settle in the last minutes, so these chances are rougher and the price costs you more.') : null,
     ...(rows.length ? rows.map((m, i) => bigCard(m, i + 1, d.commission)) : [box(empty('Nothing with a settled price yet. It is searched again every five minutes.'))]),
+    trackerBox(kept.big, big_.pool + big_.pays),
     box(head('Is the Big 5 winning?'), ...d.score.map(s => row((s.name.startsWith('racing') ? 'Racing $' : 'All $') + s.name.split(':').pop() + '+ \u2022 ' + s.won + ' of ' + s.bets + ' won', signed(s.net_dollars))),
       d.score.length ? note('Each day\u2019s five at $2 on paper, after commission.') : empty('Each day\u2019s five are kept from noon and marked when the last leg finishes.')),
-    box(head('Is everything working?'), ...watchRows(d.checks))];
+    fold('Is everything working?', d.checks.filter(c => c.ok).length + ' of ' + d.checks.length + ' good', ...watchRows(d.checks))];
 }
 async function bigTeaser() {
   const d = await api('/big5').catch(() => null);
@@ -501,10 +504,8 @@ async function bigTeaser() {
 // How the paper bets stand, drawn from zero: right is up, left is down.
 function scoreBoard(p) {
   if (!p || !p.lines.length) return null;
-  const sum = key => p.lines.reduce((t, x) => t + x[key], 0), net = sum('net_dollars');
   const most = Math.max(...p.lines.map(x => Math.abs(x.net_dollars)), 1);
-  return box(head('Paper scoreboard'), el('div', 'score-top', el('span', 'score-net' + (net < 0 ? ' down' : ''), signed(net)),
-      el('span', 'muted small', sum('won') + ' of ' + sum('bets') + ' bets won')),
+  return box(head('Winning and losing groups'),
     ...[...p.lines].sort((a, b) => b.net_dollars - a.net_dollars).map(x => {
       const fill = el('i', x.net_dollars < 0 ? 'down' : '');
       fill.style.width = Math.abs(x.net_dollars) / most * 50 + '%';
@@ -520,7 +521,6 @@ async function dashboardBox() {
       row('Open this week', d.rail.filter(x => x.markets).map(x => x.name + ' ' + x.markets).join(', ') || dash),
       row('Multis in the next 24 hours', String(d.multis.length)),
       row('New paper picks', agents.engine ? (agents.engine.paused ? 'Paused' : 'On') : dash),
-      ...roundRows(scores.round),
       ...d.multis.slice(0, 3).map(m => row(multiText(m), dollars(m.price) + ' \u2022 ' + (m.p * 100).toFixed(0) + '%')),
       note('Mostly market favourites, not predictions. Uncalibrated.'), primary('Top 20 most likely', '#top20'), secondary('Open multis', '#multis')), planBox(scores.plan));
   } catch (e) { return null; }
@@ -570,7 +570,7 @@ const shops = new Map();
 let slipStake = '';
 const pct = v => (v > 0 ? '+' : '') + (v * 100).toFixed(1) + '%';
 const netPrice = (p, commission) => 1 + (p - 1) * (1 - commission);
-const toggles = (current, choices, pick) => el('div', 'tabs', ...choices.map(([value, text]) => {
+const toggles = (current, choices, pick) => el('div', 'tabs' + (choices.length === 4 ? ' four' : choices.length === 5 ? ' five' : ''), ...choices.map(([value, text]) => {
   const b = el('button', value === current ? 'primary-button small-button' : 'secondary-button small-button', text);
   b.setAttribute('aria-pressed', String(value === current));
   b.onclick = () => { pick(value); render(true); };
@@ -609,8 +609,11 @@ const bookBox = () => box(head('Betting apps'), el('div', 'tabs', ...Object.keys
 function shopBlock(s, multi, place = false) {
   if (!s) return null;
   const best = s.top?.[0];
-  return el('div', 'shop',
-    micro(place ? 'Place • separate market' : multi ? 'Multi • same bookmaker' : 'Win • bookmaker prices'),
+  const shown = s.books.find(b => b[0] === best) || s.books[0];
+  if (!shown) return null;
+  return el('details', 'shop keep', el('summary', '', el('div', 'grow',
+    micro(place ? 'Place • separate market' : multi ? 'Multi • same bookmaker' : 'Win • bookmaker prices'), el('strong', '', (best ? 'Highest: ' : '') + shown[0] + ' ' + dollars(shown[1]))),
+    el('span', 'muted small', s.books.length > 1 ? 'All ' + s.books.length : ''), el('span', 'chev')),
     ...s.books.map(([name, price, age, stale]) => {
       const when = age == null ? 'Age unknown' : age < 60 ? age + 's' : Math.floor(age / 60) + ' min';
       return el('div', 'row', el('span', '', name === best ? 'Highest fresh · ' : '', name),
@@ -665,8 +668,8 @@ function boardRow(r, n, commission) {
   };
   return el('section', 'card board-row',
     el('div', 'head', el('span', 'mark', String(n)), el('span', 'price side', dollars(price))),
-    ...legs.map(l => el('div', 'leg', el('strong', '', l.runner),
-      el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, l.market, l.afl_model ? 'AFL Elo • paper' : kindWords(l), startAt(l.start_utc)].filter(Boolean).join(' \u2022 ')))),
+    ...legs.map(l => el('div', 'bet-row flat', sportMark(l.sport), el('div', 'grow', el('strong', '', l.runner),
+      el('span', 'muted small', [l.event, l.market, l.afl_model ? 'AFL Elo • paper' : kindWords(l), sayTime(l.start_utc)].filter(Boolean).join(' \u2022 '))), countdown(l.start_utc))),
     el('div', 'head', value), evidenceBars(p, price, (p * 100).toFixed(1) + '% chance \u2022 see why'),
     ...legs.filter(l => l.source !== 'book' && ageWarning(l.priced_utc)).map(l => note(l.runner + ' • ' + ageWarning(l.priced_utc))),
     r.shop ? shopBlock(r.shop, multi) : note('Win comparison unavailable.'),
@@ -781,14 +784,14 @@ async function boardsScreen() {
     tabs, windowNote(view_.horizon),
     el('div', 'rail', ...[{id: '', name: 'All', markets: null}, ...d.rail].map(x => {
       const b = el('button', x.id === view_.sport ? 'primary-button small-button' : 'secondary-button small-button',
-        x.name + (x.temporary ? ' (TEMPORARY)' : '') + (x.markets === null ? '' : ' ' + x.markets));
+        x.name + (x.markets === null ? '' : ' ' + x.markets));
       b.onclick = () => { view_.sport = x.id; render(true); };
       return b;
     })),
     toggles(view_.board, [['singles', 'Singles'], ['multis', 'Multis'], ['best', 'Best 20']], v => { view_.board = v; }),
     view_.sport ? note(SPORT_BASIS[view_.sport] || '') : null,
     early,
-    ...(rows.length ? rows.map((r, i) => boardRow(r, i + 1, d.commission)) : [box(empty(why))]),
+    rows.length ? longer('boards' + view_.horizon + view_.board + view_.sport, rows.map((r, i) => boardRow(r, i + 1, d.commission)), 8) : box(empty(why)),
     creditLine(d.shop_credit), bookBox(), slipBox(d), await trackBox(), searchBox(), await competitionBox(d), secondary('Futures book', '#futures'), secondary('Back to Today', '#today')];
 }
 async function futuresScreen() {
@@ -817,8 +820,8 @@ async function futuresScreen() {
     ...(offered.length ? offered : [box(note('None loaded yet.'))]), secondary('Back to Ledger', '#ledger')];
 }
 // The engine screens, in the order of the design preview. Names and wording come from it.
-const jediMenu = here => el('div', 'rail', ...[['playroom', 'AI All Stars'], ['big5', 'The Big 5'], ['top20', 'Top 20'], ['boards', 'Boards'], ['multis', 'Multis'], ['watch', 'Watch List'], ['bank', 'Paper Bank'], ['calc', 'Calculators'], ['jedi', 'Master J.E.D.I.'], ['engine', 'Engine Build'], ['staff', 'Coaching Staff'],
-  ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['ledger', 'Ledger'], ['foundations', 'Foundations'], ['reports', 'Reports'], ['help', 'Help']]
+const jediMenu = here => el('div', 'rail', ...[['big5', 'The Big 5'], ['top20', 'Top 20'], ['boards', 'Boards'], ['multis', 'Multis'], ['ledger', 'Results'], ['bank', 'Paper Bank'], ['watch', 'Watch List'], ['calc', 'Calculators'], ['raceday', 'Race Day'], ['playroom', 'AI All Stars'], ['jedi', 'Master J.E.D.I.'], ['engine', 'Engine Build'], ['staff', 'Coaching Staff'],
+  ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['official', 'Official Record'], ['foundations', 'Foundations'], ['reports', 'Reports'], ['help', 'Help']]
   .map(([id, text]) => link((id === here ? 'primary-button' : 'secondary-button') + ' small-button', '#' + id, text)));
 const standby = () => badge('STANDBY \u2022 awaiting activation', null, 'off');
 // STANDBY until the server has recorded a call for that agent.
@@ -861,7 +864,7 @@ const repeatedLegs = multis => {
   const seen_ = new Map();
   multis.forEach(m => m.legs.forEach(l => seen_.set(l.runner, (seen_.get(l.runner) || 0) + 1)));
   const again = [...seen_].filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1]);
-  return again.length ? box(head('Repeated legs'), ...again.map(([name, n]) => row(name, 'in ' + n + ' of ' + multis.length))) : null;
+  return again.length ? fold('Repeated legs', again.length + ' runners are in more than one multi', ...again.map(([name, n]) => row(name, 'in ' + n + ' of ' + multis.length))) : null;
 };
 // A later window can be empty while today's is full: show today's and say so.
 async function soonerMultis(d) {
@@ -881,7 +884,7 @@ async function multisScreen() {
     toggles(view_.horizon, HORIZONS_SHOWN, v => { view_.horizon = v; }), windowNote(view_.horizon),
     note('A multi\u2019s chance assumes its legs are independent. That has not been proven.'),
     early, repeatedLegs(d.multis),
-    ...(d.multis.length ? d.multis.map((r, i) => boardRow(r, i + 1, d.commission))
+    ...(d.multis.length ? [longer('multis' + view_.horizon, d.multis.map((r, i) => boardRow(r, i + 1, d.commission)), 6)]
       : [box(empty('No multi yet. It needs two priced races or matches in this window.'))]), creditLine(d.shop_credit), bookBox(), slipBox(d)];
 }
 
@@ -907,15 +910,17 @@ function topRow(r, n, commission) {
     said.textContent = why || 'Saved to the paper bank. No real bet was placed.';
     bank.disabled = !why;
   };
-  return el('section', 'card board-row top-row' + (crown ? ' crown' : ''),
-    el('div', 'head', crown ? badge('OUR FAVOURITE') : el('span', 'mark', String(n)), starLine(r.stars),
-      el('span', 'price side', (r.p * 100).toFixed(1) + '%')), chanceBar(r.p),
-    ...legs.map(l => el('div', 'leg', el('strong', '', l.runner + (r.legs ? ' \u2022 ' + (l.p * 100).toFixed(0) + '%' : '')),
-      el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, startAt(l.start_utc), r.legs ? dollars(l.price) : null].filter(Boolean).join(' \u2022 ')))),
+  const facts = [chanceBar(r.p), ...(r.legs ? legs.map(l => el('div', 'bet-row flat', sportMark(l.sport), el('div', 'grow', el('strong', '', l.runner), el('span', 'muted small', [l.event, sayTime(l.start_utc)].filter(Boolean).join(' \u2022 '))),
+      el('div', 'bet-end', el('span', 'num', dollars(l.price)), countdown(l.start_utc)))) : []),
     el('div', 'trio', cell(r.legs ? 'Pays' : 'Price', dollars(r.price)), cell('Needs', dollars(r.needs)), cell('$100 brings back', dollars(r.back), 'on average')),
-    el('div', 'tabs marks', r.fair ? badge('FAIR PRICE') : badge('PRICE TOO SHORT', null, 'loss')),
-    el('details', 'evidence', el('summary', 'muted small', 'Why ' + r.stars + (r.stars === 1 ? ' star' : ' stars')),
-      ...r.why.map(([text, ok]) => el('p', 'small' + (ok ? '' : ' muted'), (ok ? '\u2605 ' : '\u2606 ') + text + (ok ? '' : ': not yet')))), bank, said);
+    el('div', 'why', ...r.why.map(([text, ok]) => el('p', 'small' + (ok ? '' : ' muted'), (ok ? '\u2605 ' : '\u2606 ') + text + (ok ? '' : ': not yet')))),
+    el('div', 'tabs', bank, shareButton(() => [crown ? 'Our favourite' : 'Top 20: number ' + n, (r.p * 100).toFixed(0) + '%', 'chance, paying ' + dollars(r.price), legs.map(l => [l.runner, dollars(l.price)])])), said];
+  const soonest = legs.map(l => l.start_utc).sort()[0];
+  const face = [crown ? sportMark(legs[0].sport) : el('span', 'top-n num', String(n)),
+    el('div', 'grow', crown ? micro('Our favourite') : null, el('strong', '', legs.map(l => l.runner).join(' + ')), el('span', 'muted small', r.legs ? legs.length + ' legs \u2022 first ' + sayTime(soonest) : [legs[0].event, sayTime(soonest)].filter(Boolean).join(' \u2022 ')),
+      el('div', 'top-tags', starLine(r.stars), r.fair ? el('span', 'state-chip won', 'Fair price') : el('span', 'state-chip void', 'Price too short'))),
+    el('div', 'bet-end', el('span', 'price side', (r.p * 100).toFixed(0) + '%'), el('span', 'num', dollars(r.price)), countdown(soonest))];
+  return el('details', 'card top-row' + (crown ? ' crown' : ''), el('summary', 'top-face', ...face), ...facts);
 }
 function topScore(d) {
   const stars = d.score.filter(s => s.kind === 'stars'), multis = d.score.filter(s => s.kind === 'multis');
@@ -1126,9 +1131,9 @@ async function engineScreen() {
   if (!e) return [brand(), title('Engine Build'), jediMenu('engine'), empty('Sign in to see the engine.')];
   return [brand(), title('Engine Build'), jediMenu('engine'), pausedBanner(d), pipelineBox(d),
     el('div', 'play-sport', el('h3', '', 'COACHES')), note('They set the orders. The sport AIs carry them out.'),
-    ...e.coaches.map(c => box(head(c.title), el('p', 'small', c.job), c.order ? note('Order to the sport AIs: ' + c.order) : null, ...c.plugins.map(plugRow))),
+    ...e.coaches.map(c => fold(c.title, c.plugins.filter(p => p.status === 'ready').length + ' of ' + c.plugins.length + ' sources connected', el('p', 'small', c.job), c.order ? note('Order to the sport AIs: ' + c.order) : null, ...c.plugins.map(plugRow))),
     el('div', 'play-sport', el('h3', '', 'SPORT AIs')),
-    ...e.sports.map(s => box(head(s.sport), note('Coaches: ' + s.coaches.join(', ') + '.'),
+    ...e.sports.map(s => fold(s.sport, s.plugins.filter(p => p.status === 'ready').length + ' of ' + s.plugins.length + ' sources connected', note('Coaches: ' + s.coaches.join(', ') + '.'),
       el('p', 'small', 'Form AI looks for: ' + s.form.join('; ') + '.'),
       el('p', 'small', 'Set-up AI looks for: ' + s.setup.join('; ') + '.'),
       ...s.plugins.map(plugRow),
@@ -1143,7 +1148,7 @@ async function teamsScreen() {
   });
   return [brand(), title('Sport AI Teams'), jediMenu('teams'), note('Nine sports, eighteen AIs. Form AI reads how they have been going. Structure AI reads how the set-up favours them.'),
     box(head('The unit'), note('Chain of command: Master J.E.D.I. at the head, then The Book, The Auditor, Scratch and Track Whisper beside the eighteen sport AIs. The Fence holds the floor. Forge closes the loop.'), ...chain),
-    ...TEAMS.map(([code, sport]) => box(head(sport), ART[code] ? art(code) : null,
+    ...TEAMS.map(([code, sport, form, set]) => fold(sport + ' pair', form[0] + ' and ' + set[0], ART[code] ? art(code) : null,
       grid('two', ...['FORM', 'STRUCTURE'].map(kind => { const r = roleOf(code + '_' + kind);
         return opensSheet(r, d.agents, el('p', 'muted small', r.does), el('p', 'small', r.support)); }))))];
 }
@@ -1369,17 +1374,15 @@ async function playroomScreen() {
   const arena = el('div', 'arena', image('/hero-arena.webp', 'A gold Spartan helmet before the Colosseum'),
     el('div', 'arena-title', el('span', '', 'GOLD COLOSSEUM \u00b7 SPARTAN HELMET'), el('strong', '', 'AI All Stars')));
   return [top, arena,
-    d.throttled || !usable ? el('div', 'play-bar', el('strong', '', 'AGENTS THROTTLED'), el('span', '', 'rules only')) : null,
-    pausedBanner(d), secondary('Engine Build: coaches and plugins', '#engine'), pipelineBox(d),
-    el('div', 'play-sport', el('h3', '', 'COACHING STAFF')), note('They direct and check the whole team. Tap one to open its sheet.'),
-    ...STAFF.map(s => roleOf(s[4])).map(r => opensSheet(r, d.agents, el('p', 'small', d.charters?.[r.key]?.goal || r.does))),
+    jediMenu('playroom'), d.throttled || !usable ? el('div', 'play-bar', el('strong', '', 'AIs RESTING'), el('span', '', 'Plain rules are doing the reading')) : null,
+    pausedBanner(d), aiBoard(d), aiLights(d), pipelineBox(d), secondary('Engine Build: coaches and plugins', '#engine'),
+    fold('Coaching staff', 'They direct and check the whole team', ...STAFF.map(s => roleOf(s[4])).map(r => opensSheet(r, d.agents, el('p', 'small', d.charters?.[r.key]?.goal || r.does)))),
     micro('Coach feed'), d.notes.length ? el('div', 'play-feed', ...d.notes.map(noteRow)) : empty('No notes yet. The coach reports after settlement.'),
     ...groups.flatMap(([id, sport, list]) => { const on = list.filter(a => !a.benched);
-      return [headRow(id, sport), on.length ? el('div', 'play-grid board', ...on.map(a => drag(playCard(a, d, state(a)), a))) : el('div', 'play-empty', 'No agents on this sport.')]; }),
+      return [fold(sport + ' team', on.length + ' AIs' + (on.some(a => running(d.agents, a.name)) ? ', reading races' : ', waiting for data'), headRow(id, sport), on.length ? el('div', 'play-grid board', ...on.map(a => drag(playCard(a, d, state(a)), a))) : el('div', 'play-empty', 'No agents on this sport.'))]; }),
     headRow('', 'Bench'), benched.length ? el('div', 'play-bench', ...benched.map(a => drag(playCard(a, d, 'benched'), a)))
       : el('div', 'play-empty', el('span', '', 'BENCH EMPTY'), note(d.owner ? 'Drag a card here to disable it.' : 'Only the owner can move agents.')),
-    note('Calls are shared by the whole team.' + (d.sharing ? '' : ' Race data is not sent to outside AI yet.')),
-    jediMenu('playroom')];
+    note('Calls are shared by the whole team.' + (d.sharing ? '' : ' Race data is not sent to outside AI yet.'))];
 }
 
 // The range a strike rate could honestly be, given how few picks have settled.
@@ -1456,7 +1459,7 @@ const caseBox = ([name, sport, what, lesson, us, url, source]) => {
 };
 async function foundationsScreen() {
   return [brand(), title('Foundations'), jediMenu('foundations'), note('Who has beaten the market. Checked 28 Dec 2026. Winnings are reported figures, not audited.'),
-    ...CASES.map(caseBox), head('Where it went wrong'), note('Three real cases, then two common traps.'), ...WARNINGS.map(caseBox),
+    longer('cases', CASES.map(caseBox), 4), head('Where it went wrong'), note('Three real cases, then two common traps.'), ...WARNINGS.map(caseBox),
     box(head('Too little data'), el('p', 'small', 'A model learns luck instead of form. New ideas run in the shadows first.')),
     box(head('Staking too big'), el('p', 'small', 'One bad run empties the bank. Paper stakes are capped, and small while unproven.')),
     link('secondary-button', '#support', 'Safer gambling \u2022 1800 858 858')];
@@ -1549,10 +1552,10 @@ async function agentList() {
     a.click();
   };
   return [brand(), title('Agents'), note('Advice only. Agents never change a locked pick, and the app runs without them.'),
-    d.throttled ? badge('AGENTS THROTTLED', null, 'loss') : null,
+    d.throttled ? badge('AIs resting', null, 'off') : null,
     pipelineBox(d),
     box(row('AI calls today', d.used_today + ' of ' + d.cap)),
-    ...[...groups].sort((a, b) => (a[0] === 'SHARED') - (b[0] === 'SHARED')).map(([sport, list]) => box(head(sportName(sport)),
+    ...[...groups].sort((a, b) => (a[0] === 'SHARED') - (b[0] === 'SHARED')).map(([sport, list]) => (list.some(a => d.scores?.[a.name]) || sport === 'SHARED' ? (...x) => box(head(sportName(sport)), ...x) : (...x) => fold(sportName(sport), 'No races scored yet', ...x))(
       ...list.map(a => item('self-test', agentName(a.name), scoreLine(d.scores?.[a.name]), el('span', 'muted', '\u203a'), '#agents/' + a.name)))),
     coachNotes(d.notes),
     box(head('Changes waiting'), ...(d.proposals.length ? d.proposals.map(changeRow) : [note('None.')])),
@@ -1762,15 +1765,20 @@ async function bankScreen() {
   if (!state) return [...top, multiBox, box(head('Set up'), start, begin, said), note('Then add picks with \u201cSave to paper bank\u201d on the slip.')];
   const mark = (x, status) => { const b = readStore('bank', null); const bet = b.bets.find(y => y.id === x.id);
     bet.status = status; bet.done = status === 'open' ? 0 : Date.now(); writeStore('bank', b); render(true); };
+  const ended = state.b.bets.filter(x => x.done && ['won', 'lost'].includes(x.status)).sort((a, b) => a.done - b.done);
+  let run = 0;
+  const bankLine = ended.length ? [[new Date(ended[0].done).toISOString(), 0], ...ended.map(x => [new Date(x.done).toISOString(), run = cents(run + (x.status === 'won' ? x.stake * (x.odds - 1) : -x.stake))])] : [];
   const button = (text, x, status) => { const b = el('button', 'secondary-button small-button', text); b.onclick = () => mark(x, status); return b; };
   return [...top, multiBox,
     state.locked ? box(head('Locked', badge('35% FALL', null, 'loss')), note('No new paper picks until you start a new bank.')) : null,
     box(head('Bank'), row('Playing bank', dollars(state.active)), row('Set aside (half of wins)', dollars(state.vault)),
       row('In open picks', dollars(state.open)), row('Free to use', dollars(state.free)),
       row('Down from its best', (state.fall * 100).toFixed(1) + '% (locks at 35%)')),
-    ...state.b.bets.slice().reverse().map(x => box(head(x.text, badge(x.status.toUpperCase(), null, x.status === 'lost' ? 'loss' : 'off')),
-      row('Stake and price', dollars(x.stake) + ' at ' + dollars(x.odds)),
-      el('div', 'tabs', ...(x.status === 'open' ? [button('Won', x, 'won'), button('Lost', x, 'lost'), button('Void', x, 'void')] : [button('Undo result', x, 'open')])))),
+    bankLine.length > 1 ? box(head('Your line'), moneyLine(bankLine)) : null,
+    state.b.bets.length ? box(head('Your bets', badge(state.b.bets.length + ' saved')), longer('bank', state.b.bets.slice().reverse().map(x => el('details', 'bank-row keep',
+      el('summary', '', el('div', 'grow', el('strong', '', x.text), el('span', 'muted small num', dollars(x.stake) + ' at ' + dollars(x.odds))), stateChip({won: 'WINNER', lost: 'LOSER', void: 'REMOVED'}[x.status])),
+      el('div', 'tabs', ...(x.status === 'open' ? [button('Won', x, 'won'), button('Lost', x, 'lost'), button('Void', x, 'void')] : [button('Undo result', x, 'open')])))), 12),
+      note('They mark themselves. Tap one to mark it by hand.')) : null,
     state.b.bets.length ? box(head('Download my picks'), copyBox('Copy my paper picks', async () => bankCsv())) : box(empty('No paper picks yet. Add one from the slip on Boards.')),
     box(head('New bank'), start, begin, said)];
 }
@@ -1847,14 +1855,341 @@ async function calcScreen() {
 const toolsBox = () => box(head('Your tools'), el('div', 'tabs', secondary('The Big 5', '#big5'), secondary('Top 20 most likely', '#top20'), secondary('Watch list', '#watch'),
   secondary('Paper bank', '#bank'), secondary('Calculators', '#calc'), secondary('Coaching staff', '#playroom'), secondary('Futures', '#futures')));
 
+// ---------- The record, drawn: money line, calendar, heat grid, countdowns, leg ticks ----------
+const SPORT_MARK = {HRN: 'sulky', TENNIS: 'tennis', CRICKET: 'cricket', NBA: 'hoop', WNBL: 'hoop', AFL: 'footy', NRL: 'footy', BOX: 'glove', COMBAT: 'glove'};
+const SPORT_WORD = {TB: 'Horse', HRN: 'Harness', GRY: 'Greyhound', COMBAT: 'Fights'};
+const sportName_ = code => SPORT_WORD[code] || SPORTS[code] || code || 'Sport';
+function sportMark(code) {
+  const node = el('span', 'sport-mark', HEADS[code] && !SPORT_MARK[code] ? image(HEADS[code]) : glyph(SPORT_MARK[code] || 'today'));
+  node.title = sportName_(code);
+  return node;
+}
+const perthDay = d => d.toLocaleDateString('en-CA', {timeZone: 'Australia/Perth'});
+// A time as people say it: Today 6:38 pm, Tomorrow 4:30 pm, Sun 3 Jan 9:00 am. Perth time.
+function sayTime(iso) {
+  if (!iso) return none;
+  const at = new Date(iso), day = perthDay(at), now = new Date();
+  const hour = at.toLocaleTimeString('en-AU', {timeZone: 'Australia/Perth', hour: 'numeric', minute: '2-digit'});
+  const named = day === perthDay(now) ? 'Today' : day === perthDay(new Date(now.getTime() + 86400000)) ? 'Tomorrow'
+    : day === perthDay(new Date(now.getTime() - 86400000)) ? 'Yesterday'
+    : at.toLocaleDateString('en-AU', {timeZone: 'Australia/Perth', weekday: 'short', day: 'numeric', month: 'short'});
+  return named + ' ' + hour;
+}
+function untilText(iso) {
+  const s = Math.floor((new Date(iso) - Date.now()) / 1000);
+  if (s <= 0) return 'Waiting on result';
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), two = n => String(n).padStart(2, '0');
+  return d ? d + 'd ' + h + 'h' : h ? h + 'h ' + two(m) + 'm' : m + ':' + two(s % 60);
+}
+function countdown(iso) {
+  if (!iso) return null;
+  const node = el('span', 'count num', untilText(iso));
+  node.dataset.until = iso;
+  const left = new Date(iso) - Date.now();
+  node.classList.toggle('soon', left > 0 && left < 600000);
+  return node;
+}
+setInterval(() => document.querySelectorAll('[data-until]').forEach(n => {
+  const text = untilText(n.dataset.until), left = new Date(n.dataset.until) - Date.now();
+  if (n.textContent !== text) n.textContent = text;
+  n.classList.toggle('soon', left > 0 && left < 600000);
+}), 1000);
+const STATE_WORD = {WINNER: 'Won', LOSER: 'Lost', 'DEAD HEAT': 'Dead heat', REMOVED: 'Scratched'};
+const stateChip = state => el('span', 'state-chip ' + ({WINNER: 'won', 'DEAD HEAT': 'won', LOSER: 'lost', REMOVED: 'void'}[state] || 'wait'), STATE_WORD[state] || 'Waiting');
+const eventName = p => [p.event, p.race_no ? 'Race ' + p.race_no : null].filter(Boolean).join(' \u2022 ');
+
+const rec_ = {span: 'all', show: 'all', sport: '', day: ''};
+// Every settled pick is one step along the line. Above the dotted line is ahead.
+function moneyLine(points) {
+  if (points.length < 2) return empty('The line starts with the second finished bet.');
+  const W = 340, H = 132, values = points.map(p => p[1]), low = Math.min(0, ...values), high = Math.max(0, ...values), room = (high - low) || 1;
+  const x = i => 2 + i / (points.length - 1) * (W - 8), y = v => 10 + (high - v) / room * (H - 20);
+  const d = points.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p[1]).toFixed(1)).join('');
+  const last = points.length - 1, dot = svg('circle', {class: 'mark-dot', r: 4, cx: x(last), cy: y(values[last])});
+  const hair = svg('path', {class: 'mark-line', d: ''});
+  const art = svg('svg', {class: 'money', viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Paper money after each finished bet, now ' + signed(values[last])},
+    svg('path', {class: 'area', d: d + 'V' + y(0) + 'H2Z'}), svg('path', {class: 'zero', d: 'M0 ' + y(0) + 'H' + W}),
+    svg('path', {class: 'trend', d}), hair, dot);
+  const resting = () => [el('span', '', 'Best ' + signed(Math.max(...values))), el('span', '', 'Lowest ' + signed(Math.min(...values)))];
+  const say = el('div', 'money-say muted small num', ...resting());
+  const read = e => {
+    const at = art.getBoundingClientRect(), i = Math.max(0, Math.min(last, Math.round(((e.clientX - at.left) / at.width * W - 2) / (W - 8) * last)));
+    dot.setAttribute('cx', x(i)); dot.setAttribute('cy', y(values[i])); hair.setAttribute('d', 'M' + x(i) + ' 0V' + H);
+    say.replaceChildren(el('span', '', sayTime(points[i][0])), el('strong', '', signed(values[i])));
+  };
+  const rest = () => { dot.setAttribute('cx', x(last)); dot.setAttribute('cy', y(values[last])); hair.setAttribute('d', ''); say.replaceChildren(...resting()); };
+  art.addEventListener('pointerdown', read);
+  art.addEventListener('pointermove', read);
+  ['pointerleave', 'pointercancel', 'pointerup'].forEach(n => art.addEventListener(n, rest));
+  return el('div', 'money-box', art, say);
+}
+// The last finished bets, newest on the right.
+const formDots = picks => {
+  const done = picks.filter(p => p.state && p.state !== 'REMOVED').slice(0, 12).reverse();
+  const node = el('div', 'form-dots', ...done.map(p => el('i', p.state === 'LOSER' ? 'lost' : 'won', p.state === 'LOSER' ? 'L' : 'W')));
+  node.setAttribute('role', 'img');
+  node.setAttribute('aria-label', 'Last ' + done.length + ' bets: ' + done.map(p => p.state === 'LOSER' ? 'lost' : 'won').join(', '));
+  return done.length ? node : null;
+};
+function moneyCard(d, open) {
+  const spans = [['day', 'Today'], ['week', '7 days'], ['all', 'All']];
+  const since = {day: perthDay(new Date()), week: perthDay(new Date(Date.now() - 6 * 86400000)), all: ''}[rec_.span];
+  const inside = d.line.filter(p => perthDay(new Date(p[0])) >= since), days = d.days.filter(x => x.day >= since);
+  const before = d.line.length - inside.length ? d.line[d.line.length - inside.length - 1][1] : 0;
+  const points = inside.map(p => [p[0], cents(p[1] - before)]);
+  const net = points.length ? points[points.length - 1][1] : 0, sum = k => days.reduce((t, x) => t + x[k], 0), bets = sum('bets'), won = sum('won');
+  const waiting = d.picks.filter(p => p.locked && !p.state).length;
+  const figure = el('span', 'money-net' + (net < 0 ? ' down' : ''), bets ? signed(net) : '$0.00');
+  return el('section', 'card money-card', el('div', 'head', micro('Paper money'), badge('Practice only', null, 'off')),
+    el('div', 'money-top', figure, el('span', 'money-way', !bets ? 'No finished bets yet' : net < 0 ? 'Behind' : net > 0 ? 'In front' : 'Level')),
+    points.length ? moneyLine([[points[0][0], 0], ...points]) : empty('No finished bets in this window yet.'),
+    toggles(rec_.span, spans, v => { rec_.span = v; }),
+    el('div', 'trio', cell('Won', won + ' of ' + bets), cell('Strike rate', bets ? (100 * won / bets).toFixed(0) + '%' : dash), cell('Waiting', String(waiting))),
+    formDots(d.picks), open ? link('see-link', '#ledger', 'See every bet') : null);
+}
+// What is about to start and what has just finished, side by side.
+function nextCards(d) {
+  const ahead_ = d.picks.filter(p => !p.state && new Date(p.start) > Date.now()).sort((a, b) => a.start < b.start ? -1 : 1).slice(0, 6);
+  const running = d.picks.filter(p => p.locked && !p.state && new Date(p.start) <= Date.now() && Date.now() - new Date(p.start) < 6 * 3600000).slice(0, 4);
+  const done = d.picks.filter(p => p.state).slice(0, 6);
+  const card = p => link('run-card ' + (p.state ? {LOSER: 'lost', REMOVED: 'void'}[p.state] || 'won' : 'open'), '#card/' + encodeURIComponent(p.id),
+    el('div', 'run-top', sportMark(p.sport), p.state ? stateChip(p.state) : countdown(p.start)),
+    el('strong', '', p.runner), el('span', 'muted small', eventName(p)),
+    el('div', 'run-foot', p.price ? el('span', 'num', dollars(p.price)) : null, el('span', 'num', p.state ? p.net === null ? dash : signed(p.net) : p.locked ? dollars(p.stake) + ' bet' : sayTime(p.start))));
+  const all = [...ahead_, ...running, ...done];
+  return all.length ? el('div', 'run-box', el('div', 'sub-head', el('h2', '', ahead_.length ? 'Up next' : 'Latest bets'), link('see-link', '#ledger', 'All bets')),
+    el('div', 'hscroll', ...all.map(card))) : null;
+}
+const testCard = t => el('div', 'test-row', el('div', 'head', el('strong', '', 'Test ' + t.test + ' \u2022 ' + t.name), el('span', 'num' + (t.net_dollars < 0 ? ' down' : ''), signed(t.net_dollars))),
+  bar(t.bets, t.of), el('div', 'head muted small num', el('span', '', t.bets + ' of ' + t.of + ' bets'), el('span', '', t.won + ' won, ' + t.lost + ' lost' + (t.waiting ? ', ' + t.waiting + ' waiting' : ''))));
+const testsBox = r => r && r.tests.length ? box(head('Tests running'), ...r.tests.map(testCard), note('Each needs ' + r.tests[0].of + ' bets before it means anything.')) : null;
+// Shortcuts, as tiles.
+const TILES = [['big5', 'star', 'The Big 5', 'Biggest multis'], ['top20', 'ladder', 'Top 20', 'Most likely'], ['multis', 'card', 'Multis', 'Next 24 hours'], ['ledger', 'chart', 'Results', 'Won and lost'],
+  ['bank', 'ledger', 'Paper bank', 'Your own bets'], ['watch', 'bell', 'Watch list', 'Price moves'], ['calc', 'settings', 'Calculators', 'Multis, exotics'], ['playroom', 'members', 'AI team', 'Who is right'], ['raceday', 'today', 'Race day', 'All the picks'], ['help', 'issues', 'Help', 'What it all means']];
+const tiles = () => el('div', 'tile-grid', ...TILES.map(([to, icon, name, small]) => link('quick', '#' + to, glyph(icon), el('strong', '', name), el('span', 'muted small', small))));
+
+// Seven columns, Monday first. Gold is a day in front, steel a day behind.
+function calendarBox(d) {
+  if (!d.days.length) return null;
+  const held = new Map(d.days.map(x => [x.day, x])), last = new Date(perthDay(new Date()) + 'T00:00:00Z');
+  const begun = new Date(d.days[0].day + 'T00:00:00Z'), first = new Date(Math.max(last.getTime() - 27 * 86400000, begun.getTime() - (begun.getUTCDay() + 6) % 7 * 86400000)), span = Math.round((last - first) / 86400000) + 1, skip = (first.getUTCDay() + 6) % 7;
+  const top = Math.max(...d.days.map(x => Math.abs(x.net_dollars)), 1), cells = Array.from({length: skip}, () => el('span', 'day gap'));
+  for (let i = 0; i < span; i++) {
+    const at = new Date(first.getTime() + i * 86400000), key = at.toISOString().slice(0, 10), x = held.get(key);
+    const b = el('button', 'day' + (!x ? ' none' : x.net_dollars < 0 ? ' down' : ' up') + (rec_.day === key ? ' on' : ''), el('b', '', String(at.getUTCDate())), x ? el('span', 'num', (x.net_dollars < 0 ? '\u2212' : '+') + Math.abs(x.net_dollars).toFixed(0)) : null);
+    if (x) b.style.setProperty('--deep', String(Math.round(25 + 65 * Math.abs(x.net_dollars) / top)) + '%');
+    b.disabled = !x;
+    b.setAttribute('aria-label', at.toLocaleDateString('en-AU', {timeZone: 'UTC', day: 'numeric', month: 'long'}) + (x ? ': ' + signed(x.net_dollars) + ', ' + x.won + ' of ' + x.bets + ' won' : ': no bets'));
+    b.onclick = () => { rec_.day = rec_.day === key ? '' : key; render(true); };
+    cells.push(b);
+  }
+  const picked = held.get(rec_.day);
+  return box(head('Day by day'), el('div', 'calendar', ...['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(t => el('span', 'day-name', t)), ...cells),
+    note(picked ? sayDay(rec_.day) + ': ' + signed(picked.net_dollars) + ', won ' + picked.won + ' of ' + picked.bets + '. Its bets are listed below.' : 'In whole dollars. Tap a day to see its bets.'));
+}
+const sayDay = key => new Date(key + 'T00:00:00Z').toLocaleDateString('en-AU', {timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long'});
+// Sport down, price across: where the money is made and lost.
+function heatBox(d) {
+  if (!d.grid.length) return null;
+  const bands = ['under $2', '$2 to $3', '$3 and up'], sports = [...new Set(d.grid.map(g => g.sport))];
+  const total = s => d.grid.filter(g => g.sport === s).reduce((t, g) => t + g.bets, 0), top = Math.max(...d.grid.map(g => Math.abs(g.net_dollars)), 1);
+  sports.sort((a, b) => total(b) - total(a));
+  return box(head('Where we win and lose'), el('div', 'heat', el('span', ''), ...bands.map(b => el('span', 'micro', b)),
+    ...sports.flatMap(s => [el('div', 'heat-name', sportMark(s), el('span', 'small', sportName_(s))), ...bands.map(b => {
+      const g = d.grid.find(x => x.sport === s && x.band === b);
+      if (!g) return el('span', 'heat-cell none', dash);
+      const node = el('span', 'heat-cell ' + (g.net_dollars < 0 ? 'down' : 'up'), el('strong', 'num', (g.net_dollars < 0 ? '\u2212' : '+') + Math.abs(g.net_dollars).toFixed(2)), el('span', 'num', g.won + '/' + g.bets));
+      node.style.setProperty('--deep', String(Math.round(15 + 65 * Math.abs(g.net_dollars) / top)) + '%');
+      return node;
+    })])), note('Dollars after commission, with bets won out of bets made. Gold is in front, grey is behind. Small counts are mostly luck.'));
+}
+function pickList(d) {
+  const is = {all: () => true, won: p => ['WINNER', 'DEAD HEAT'].includes(p.state), lost: p => p.state === 'LOSER', open: p => !p.state}[rec_.show];
+  const rows = d.picks.filter(p => p.locked && is(p) && (!rec_.sport || p.sport === rec_.sport) && (!rec_.day || perthDay(new Date(p.start)) === rec_.day));
+  const sports = [...new Set(d.picks.filter(p => p.locked).map(p => p.sport))];
+  const line = p => link('bet-row', '#card/' + encodeURIComponent(p.id), sportMark(p.sport), el('div', 'grow', el('strong', '', p.runner), el('span', 'muted small', eventName(p) + ' \u2022 ' + sayTime(p.start))),
+    el('div', 'bet-end', stateChip(p.state), el('span', 'num', (p.price ? dollars(p.price) : dash) + (p.net ? ' \u2022 ' + signed(p.net) : ''))));
+  return box(head('Every bet', badge(rows.length + (rows.length === 1 ? ' bet' : ' bets'))),
+    toggles(rec_.show, [['all', 'All'], ['won', 'Won'], ['lost', 'Lost'], ['open', 'Waiting']], v => { rec_.show = v; }),
+    el('div', 'hscroll pills', ...[['', 'Every sport'], ...sports.map(s => [s, sportName_(s)])].map(([v, text]) => {
+      const b = el('button', 'pill-button' + (rec_.sport === v ? ' on' : ''), text);
+      b.setAttribute('aria-pressed', String(rec_.sport === v));
+      b.onclick = () => { rec_.sport = v; render(true); };
+      return b;
+    })),
+    rec_.day ? (() => { const b = el('button', 'pill-button on', sayDay(rec_.day) + ' \u00d7'); b.onclick = () => { rec_.day = ''; render(true); }; return b; })() : null,
+    rows.length ? longer('bets' + JSON.stringify(rec_), rows.map(line), 20) : empty('Nothing here with those choices.'));
+}
+// A long list shows its first rows and a button for more. The choice lasts while the app is open.
+const shown_ = new Map();
+function longer(key, rows, first) {
+  const node = el('div', 'longer');
+  const draw = () => {
+    const n = shown_.get(key) || first, more = el('button', 'secondary-button small-button', 'Show more (' + (rows.length - n) + ' left)');
+    more.onclick = () => { shown_.set(key, n + 40); draw(); };
+    node.replaceChildren(...rows.slice(0, n), ...(rows.length > n ? [more] : []));
+  };
+  draw();
+  return node;
+}
+// Any card with a long run of plain rows is folded the same way, on every screen.
+function foldLong(screen) {
+  view.querySelectorAll('.card').forEach((card, i) => {
+    const rows = [...card.children].filter(n => n.matches('.row, .note-row, .unit-row'));
+    const key = screen + i;
+    if (rows.length <= 10 || shown_.has(key)) return;
+    rows.slice(6).forEach(n => { n.hidden = true; });
+    const more = el('button', 'secondary-button small-button', 'Show all ' + rows.length);
+    more.onclick = () => { shown_.set(key, 1); rows.forEach(n => { n.hidden = false; }); more.remove(); };
+    rows[5].after(more);
+  });
+}
+// Today's kept Big 5 with each leg ticked off as its result arrives.
+const LEG = {WINNER: ['won', '\u2713'], LOSER: ['lost', '\u00d7'], REMOVED: ['void', '\u2013']};
+function trackerBox(big, key) {
+  if (!big) return null;
+  const rows = big.lists[key] || [];
+  const one = (m, i) => el('div', 'chase ' + m.state, el('div', 'head', el('strong', '', (i + 1) + '. ' + dollars(m.price)), badge({alive: 'Still alive', won: 'Won', lost: 'Lost', void: 'Scratched leg'}[m.state], null, m.state === 'lost' || m.state === 'void' ? 'off' : '')),
+    el('div', 'chase-legs', ...m.legs.map(l => el('div', 'chase-leg', el('span', 'leg-mark ' + (LEG[l.state] || ['wait'])[0], (LEG[l.state] || ['', ''])[1]),
+      el('span', 'grow small', l.runner), l.state ? el('span', 'muted small', STATE_WORD[l.state]) : l.start ? countdown(l.start) : null))));
+  return box(head(big.day === perthDay(new Date()) ? 'Today\u2019s five, live' : 'Yesterday\u2019s five'), ...(rows.length ? rows.map(one) : [empty('None was kept for this list.')]),
+    note('Kept at noon, so they cannot change. Each leg ticks over when its result arrives.'));
+}
+// A picture of a multi or of the record, to send to a mate. Drawn on the phone; nothing is uploaded.
+async function sharePicture(name, big, small, lines) {
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = 1080; c.height = 1350;
+  await document.fonts.ready;
+  const back = new Image();
+  back.src = '/hero-arena.webp';
+  await back.decode().catch(() => {});
+  g.fillStyle = '#0E1013'; g.fillRect(0, 0, 1080, 1350);
+  if (back.width) { const h = 1080 * back.height / back.width; g.drawImage(back, 0, 0, 1080, h); }
+  const fade = g.createLinearGradient(0, 120, 0, 640);
+  fade.addColorStop(0, 'rgba(14,16,19,0)'); fade.addColorStop(1, 'rgba(14,16,19,1)');
+  g.fillStyle = fade; g.fillRect(0, 120, 1080, 1230);
+  g.strokeStyle = '#C9A24A'; g.lineWidth = 4; g.strokeRect(36, 36, 1008, 1278);
+  const write = (text, x, y, font, colour, align) => { g.font = font; g.fillStyle = colour; g.textAlign = align || 'left'; g.fillText(text, x, y, 920); };
+  write('J.E.D.I. SPORTS INTELLIGENCE', 540, 110, '500 34px Cinzel', '#E6C77F', 'center');
+  write(name, 84, 560, '600 72px Cormorant', '#EEF0F2');
+  write(big, 84, 720, '600 150px Data', '#FBF0CF');
+  write(small, 84, 785, '500 38px Data', '#9AA2AB');
+  lines.slice(0, 5).forEach(([a, b], i) => {
+    write(a, 84, 875 + i * 78, '600 40px Inter', '#EEF0F2');
+    write(b, 996, 875 + i * 78, '600 42px Data', '#E6C77F', 'right');
+  });
+  write('Paper only. Not a tip. 18+ Gambling Help 1800 858 858', 540, 1278, '500 28px Inter', '#9AA2AB', 'center');
+  const shut = el('button', 'secondary-button', 'Close'), pic = image(c.toDataURL('image/png'), name + ' ' + big);
+  const send_ = el('button', 'primary-button', 'Share');
+  const veil = el('div', 'overlay', el('div', 'overlay-in', pic, note('Hold the picture to save it, or take a screenshot.'), send_, shut));
+  c.toBlob(blob => {
+    const file = new File([blob], 'jedi.png', {type: 'image/png'});
+    if (!navigator.canShare || !navigator.canShare({files: [file]})) { send_.remove(); return; }
+    send_.onclick = () => navigator.share({files: [file]}).catch(() => {});
+  });
+  shut.onclick = () => veil.remove();
+  veil.onclick = e => { if (e.target === veil) veil.remove(); };
+  document.body.append(veil);
+}
+function shareButton(make) {
+  const b = el('button', 'secondary-button small-button', 'Share picture');
+  b.onclick = async () => { b.disabled = true; try { await sharePicture(...make()); } catch (e) { toast('The picture could not be drawn.'); } b.disabled = false; };
+  return b;
+}
+// The first time the app opens: three short pages. It can be read again from Profile.
+const TOUR = [['/hero-arena.webp', 'Welcome to J.E.D.I.', 'Every few minutes it reads the prices, searches the multis and checks its own work.'],
+  ['/hero-ledger.webp', 'Nothing is hidden', 'Every practice bet is saved before the start and marked after it, win or lose. You can see all of them in Ledger.'],
+  ['/hero-card.webp', 'Practice money only', 'This app never places a bet and never holds your money. It is for adults, and no profit has been proven.']];
+function tour() {
+  let at = 0;
+  const inside = el('div', 'overlay-in tour'), veil = el('div', 'overlay', inside);
+  const draw = () => {
+    const [pic, name, text] = TOUR[at], on = el('button', 'primary-button', at === TOUR.length - 1 ? 'Open the app' : 'Next'), skip = el('button', 'text-button', 'Skip');
+    const done = () => { keep('welcomed', '1'); veil.remove(); };
+    on.onclick = () => { if (at === TOUR.length - 1) return done(); at++; draw(); };
+    skip.onclick = done;
+    inside.replaceChildren(image(pic, ''), el('h1', '', name), el('p', '', text), el('div', 'tour-dots', ...TOUR.map((_, i) => el('i', i === at ? 'on' : ''))), on, ...(at < TOUR.length - 1 ? [skip] : []));
+  };
+  draw();
+  veil.setAttribute('role', 'dialog');
+  veil.setAttribute('aria-label', 'Welcome');
+  document.body.append(veil);
+}
+const buzz = () => { if (stored('buzz') !== '0' && navigator.vibrate) navigator.vibrate(12); };
+// Says so once when a bet you have seen waiting is marked.
+function tellResults(d) {
+  const held = readStore('seenStates', null), now = {}, fresh = [];
+  d.picks.slice(0, 80).forEach(p => { if (p.locked) { now[p.id] = p.state || ''; if (held && held[p.id] === '' && p.state) fresh.push(p); } });
+  if (JSON.stringify(held) !== JSON.stringify(now)) writeStore('seenStates', now);
+  if (!fresh.length) return;
+  const won = fresh.filter(p => p.net > 0);
+  toast(fresh.length === 1 ? fresh[0].runner + ' ' + (STATE_WORD[fresh[0].state] || '').toLowerCase() + (fresh[0].net ? ', ' + signed(fresh[0].net) : '')
+    : fresh.length + ' results in: ' + won.length + ' won, ' + signed(cents(fresh.reduce((t, p) => t + (p.net || 0), 0))));
+  if (won.length) buzz();
+}
+const skeleton = () => [el('div', 'bone tall'), el('div', 'bone'), el('div', 'bone'), el('div', 'bone short')];
+const textSize = () => { view.style.zoom = {big: '112%', huge: '125%'}[stored('textSize')] || ''; };
+textSize();
+
+// A part of a screen that stays shut until it is wanted. It remembers being opened.
+const folds_ = new Set();
+function fold(name, small, ...inside) {
+  const node = el('details', 'card fold keep', el('summary', '', el('div', 'grow', el('strong', '', name), small ? el('span', 'muted small', small) : null), el('span', 'chev')), el('div', 'fold-in', ...inside.filter(Boolean)));
+  node.open = folds_.has(name);
+  node.ontoggle = () => { folds_[node.open ? 'add' : 'delete'](name); };
+  return node;
+}
+// Each AI against simply backing the favourite, on the same races.
+function aiBoard(d) {
+  const rows = Object.entries(d.scores || {}).filter(([k, s]) => roleOf(k) && s.races >= 20).sort((a, b) => b[1].won - a[1].won);
+  if (!rows.length) return null;
+  return box(head('Which AI is right?'), ...rows.map(([key, s], i) => {
+    const r = roleOf(key), fill = el('i'), mark = el('b');
+    fill.style.width = Math.min(100, s.won * 2) + '%';
+    mark.style.left = Math.min(100, s.favourite_won * 2) + '%';
+    return link('ai-row', '#sheet/' + key, el('span', 'mark', String(i + 1)), el('div', 'grow', el('div', 'head', el('strong', '', r.name), el('span', 'num', s.won + '% right')),
+      el('div', 'ai-track', fill, mark), el('span', 'muted small', r.role + ' \u2022 ' + s.races + ' races \u2022 favourite won ' + s.favourite_won + '%')));
+  }), note(rows.every(([, s]) => s.won < s.favourite_won) ? 'The gold bar is how often the AI\u2019s top pick won. The white line is the favourite. So far the favourite beats every one of them.'
+    : 'The gold bar is how often the AI\u2019s top pick won. The white line is the favourite on the same races.'));
+}
+const aiLights = d => d.providers.length ? box(head('Who is answering', badge(d.used_today + ' of ' + d.cap + ' calls today')), ...d.providers.map(p => el('div', 'light-row',
+  el('span', 'dot' + (p.on ? ' lit' : '')), el('strong', 'grow', p.name.replace(/ \(.*/, '')), el('span', 'muted small', p.on ? 'Working' : (p.why || 'Off').replace(/^./, c => c.toUpperCase()))))) : null;
+
+async function todayScreen_() {
+  const [d, big] = await Promise.all([api('/record'), api('/big5').catch(() => null)]);
+  tellResults(d);
+  const bad = big ? big.checks.filter(c => !c.ok) : [], m = big && big.lists['10'][0];
+  const header = el('header', 'today-head slim', image('/t-mark.webp'), el('div', 'grow', el('span', 'full-title', 'J.E.D.I. SPORTS'), liveMark()), round('profile', '#profile', 'Profile'));
+  const art_ = el('div', 'panel', image('/t-hero.webp', 'A gold horse and greyhound running'),
+    el('div', 'panel-words', micro('The Big 5 \u2022 next 48 hours'), el('strong', '', m ? dollars(m.price) + ' multi' : 'Searching now')));
+  art_.append(link('cover', '#big5'));
+  return [header, moneyCard(d, true), art_,
+    m ? link('card big-card first teaser', '#big5', el('div', 'big-top', el('span', 'big-rank', '1'), el('div', 'grow', micro('Best of the five'), el('span', 'big-pays', dollars(m.price))),
+      el('div', 'big-side', starLine(m.stars), el('span', 'num', inWords(m.p)))), ...m.legs.map(l => el('div', 'bet-row flat', sportMark(l.sport), el('strong', 'grow small', l.runner), countdown(l.start_utc), el('span', 'num', dollars(l.price)))),
+      el('span', 'see', 'See all five')) : null,
+    nextCards(d), testsBox(d.tests), el('div', 'sub-head', el('h2', '', 'Go to')), tiles(),
+    big && big.checks.length ? el('details', 'card health' + (bad.length ? ' bad' : ''), el('summary', '', bad.length ? 'System check: ' + bad.length + ' of ' + big.checks.length + ' need a look' : 'System check: all ' + big.checks.length + ' good'), ...watchRows(big.checks)) : null];
+}
+
+const ledgerTop = d => [brand(), jediMenu('ledger'), title('Results'), moneyCard(d), calendarBox(d), heatBox(d), pickList(d)];
 const screens = {
   big5: bigScreen,
   async today() {
     if (!navigator.onLine) return offlineScreen();
+    return todayScreen_();
+  },
+  async ledger() {
+    const d = await api('/record');
+    tellResults(d);
+    return [...ledgerTop(d), testsBox(d.tests), shareButton(() => ['Paper record', signed(d.total.net_dollars), d.total.won + ' won, ' + d.total.lost + ' lost',
+      [['Bets finished', String(d.total.won + d.total.lost)], ['Paper money bet', dollars(d.total.staked_dollars)], ['Worst losing run', String(d.total.worst_run) + ' in a row']]]),
+      item('evidence', 'Official record', 'Sign-off, closing prices and the tamper check', null, '#official'), item('issues', 'Reports', 'What the stored records show', null, '#reports')];
+  },
+  async raceday() {
     const found = await api('/tracks').catch(() => ({unmatched: [], owner: false}));
     const [first, ...rest] = await todayScreen(await api('/cards'), found.owner ? found.unmatched.length : 0);
     const [big, board] = await Promise.all([bigTeaser(), dashboardBox()]);
-    return [first, big, board, ...rest, toolsBox()];
+    return [first, jediMenu('raceday'), big, board, ...rest, toolsBox()];
   },
   async locked(id) {
     if (!id) return screens.today();
@@ -1988,7 +2323,7 @@ const screens = {
         row('Playbook hash', d.playbook_hash || 'Not loaded')),
       id && c ? primary('Back to Card Detail', '#card/' + encodeURIComponent(id)) : null];
   },
-  async ledger() {
+  async official() {
     const [d, self, cards, who] = await Promise.all([api('/ledger'), api('/self-test'), api('/cards'), api('/me')]);
     const seen_ = (await api('/scores').catch(() => ({locks: {}}))).locks;
     const exchange = r => ({WINNER: 'EXCHANGE: WON', LOSER: 'EXCHANGE: LOST', 'DEAD HEAT': 'EXCHANGE: DEAD HEAT', REMOVED: 'EXCHANGE: VOID'})[seen_[r.ticket_id]] || 'PENDING';
@@ -2023,7 +2358,7 @@ const screens = {
     const g = gateStates(self, upcoming.find(x => x.selection_source === 'FUSION') || upcoming[0] || null);
     const chainWords = {VERIFIED: 'VERIFIED', BROKEN: 'BROKEN', EMPTY: 'NOTHING TO VERIFY'};
     const key = (icon, name, small) => el('div', 'cell', glyph(icon), el('strong', '', name), el('span', 'muted small', small));
-    return [brand(), jediMenu('ledger'),
+    return [brand(), jediMenu('official'),
       el('div', 'hero tall', image('/hero-ledger.webp', 'Two gold boxers'), el('div', 'shade', el('div', 'hero-text', micro('Ledger'),
         el('h1', '', 'RECORD & EVIDENCE GATES'), el('div', 'small', 'Paper only. No real money moves.'), badge('Paper trial \u2022 No wager placed in app')))),
       grid('four', box(cell('Strike rate', rate, settled.length + ' settled')), box(cell('Wilson', wilson(settled), settled.length ? 'Likely range' : 'Not measured')),
@@ -2033,10 +2368,10 @@ const screens = {
       box(head('Price model (AUD)'), strip(key('lock', 'Locked price', 'At issue'), key('card', 'Floor price', 'Minimum odds'),
         key('ledger', 'Paper stake', 'Flat, per pick'))),
       box(head('Waiting for a result', badge(daily.filter(r => !r.outcome && r.price_taken).length + ' PENDING')),
-        ...daily.filter(r => !r.outcome && r.price_taken).map(r => row(r.selection + ' \u2022 ' + raceName(r) + ' \u2022 ' + dollars(r.price_taken), el('span', 'ink small-ink ' + ({WINNER: 'pass', LOSER: 'fail'}[seen_[r.ticket_id]] || 'wait'), exchange(r))))),
+        longer('officialWait', daily.filter(r => !r.outcome && r.price_taken).map(r => row(r.selection + ' \u2022 ' + raceName(r) + ' \u2022 ' + dollars(r.price_taken), el('span', 'ink small-ink ' + ({WINNER: 'pass', LOSER: 'fail'}[seen_[r.ticket_id]] || 'wait'), exchange(r)))), 15)),
         note('An exchange result is not official. A lock stays unsettled until the official result is recorded.'),
       box(head('Ledger record', badge(daily.length + (daily.length === 1 ? ' lock' : ' locks'))), rows.length ? null : empty('No locked card yet.'),
-        el('div', 'scroll', el('table', 'ledger-table', line(COLUMNS, 'th'), ...rows)),
+        el('div', 'scroll', el('table', 'ledger-table', line(COLUMNS, 'th'), ...rows.slice(0, 25))), rows.length > 25 ? note('The newest 25 are shown. Results lists every bet, and Reports can copy the whole record.') : null,
         rows.length ? null : clvBar(null), note('CLV is locked over closing price, less one. A full bar is 10%.')),
       box(head('Futures book', badge(book.length + ' held')), note('Kept apart from the daily record, with its own CLV.'), secondary('Open futures book', '#futures')),
       box(head('Hash chain', badge(chainWords[d.chain.status], null, d.chain.status === 'BROKEN' ? 'loss' : '')),
@@ -2045,15 +2380,20 @@ const screens = {
       secondary('Evidence Gates', '#gates'), waiting.length ? dock(open) : null, waiting.length ? behind : null, waiting.length ? sheet : null];
   },
   async premium() {
-    const start = el('button', 'secondary-button', 'Start PREMIUM \u2014 not on sale yet');
+    const d = await api('/record').catch(() => EMPTY['/record']);
+    const start = el('button', 'secondary-button', 'Not on sale yet');
     start.disabled = true;
-    return [brand(badge('Premium', 'lock')), hero('/hero-card.webp', 'Gold glove with a horse and a greyhound'),
-      box(micro('Full intelligence'), el('div', 'verdict', 'PREMIUM'), el('span', 'price big', 'AUD $49/month'),
-        note('Subscription. Cancel any time. No charge per card. Not on sale yet, so nothing can be charged.')),
-      box(head('The Full Card'), ...['Selection', 'Locked and floor price', 'Operator prices', 'Model and Wilson interval',
-        'Sample size and paper stake', 'Price movement', 'Anomaly Detection score', 'Nine gates breakdown', 'Falsifier block']
-        .map(t => row(t, badge('Planned', null, 'off')))),
-      start, secondary('Not now', '#today'), note('Bets are not placed in this app. Paper stake only.')];
+    const has = (icon, name, small) => el('div', 'bet-row flat', el('span', 'sport-mark', glyph(icon)), el('div', 'grow', el('strong', '', name), el('span', 'muted small', small)), el('span', 'watch-mark', '\u2713'));
+    const done = d.total.won + d.total.lost;
+    return [brand(badge('Premium', 'lock')), el('div', 'hero tall', image('/hero-card.webp', 'Gold glove with a horse and a greyhound'), el('div', 'shade', el('div', 'hero-text', micro('J.E.D.I. Sports Intelligence'), el('h1', '', 'Every pick. Every result. Nothing hidden.')))),
+      box(micro('Full intelligence'), el('div', 'verdict', 'PREMIUM'), el('span', 'price big', 'AUD $49/month'), note('The planned price. Nothing is on sale and nobody is charged.')),
+      box(head('What is in it today'), has('star', 'The Big 5', 'Five multis paying $10, $15 or $25 and up, searched again every few minutes'),
+        has('ladder', 'Top 20', 'The most likely winners and multis, each with its reasons'), has('chart', 'Full results', 'Every paper bet, the money line, and where it wins and loses'),
+        has('today', 'Live countdowns', 'To the jump, then won or lost'), has('members', 'The AI team', 'What each AI got right, against the favourite'),
+        has('ledger', 'Paper bank and calculators', 'Practise without spending a cent')),
+      done ? box(head('The honest record'), el('div', 'trio', cell('Bets', String(done)), cell('Won', String(d.total.won)), cell('Paper money', signed(d.total.net_dollars))),
+        note('Every finished paper bet, losses included. No profit has been proven.')) : null,
+      start, secondary('Back to Today', '#today'), note('Bets are not placed in this app. 18+ only.')];
   },
   async support() {
     const out = (icon, strong, small, href) => {
@@ -2121,7 +2461,8 @@ const screens = {
     };
     const preview = el('button', 'secondary-button', premium() ? 'Show the FREE view' : 'Preview the PREMIUM view');
     preview.onclick = () => { if (keep('premiumPreview', premium() ? '0' : '1')) render(); };
-    const planned = () => badge('Planned', null, 'off');
+    const welcome = el('button', 'secondary-button small-button', 'Show the welcome again');
+    welcome.onclick = tour;
     const trial = el('span', '', 'Needs a token');
     const memberRows = el('div', '', note('Not signed in.'));
     const access = box(head('Access'), memberRows,
@@ -2140,13 +2481,13 @@ const screens = {
     const out = [crest(), el('h1', 'center', 'SETTINGS & HEALTH SUPPORT'),
       el('p', 'muted small center', 'Manage your experience. We\u2019re here to help.'), view,
       stored('member') ? null : access,
-      box(head('Settings'), item('issues', 'Notifications', 'Selections and results', planned()),
-        item('ledger', 'Odds Format', 'Decimal (AUD)'), item('feedback', 'Language', 'English (AU)'),
-        item('settings', 'Appearance', 'Dark only'), item('lock', 'Data & Privacy', 'Your information, your control', planned())),
+      box(head('Settings'), el('strong', 'small', 'Text size'), toggles(stored('textSize') || 'normal', [['normal', 'Normal'], ['big', 'Bigger'], ['huge', 'Biggest']], v => { keep('textSize', v); textSize(); }),
+        navigator.vibrate ? el('strong', 'small', 'Buzz on a win') : null, navigator.vibrate ? toggles(stored('buzz') === '0' ? '0' : '1', [['1', 'On'], ['0', 'Off']], v => { keep('buzz', v); if (v === '1') buzz(); }) : null,
+        item('ledger', 'Odds', 'Decimal, in Australian dollars'), item('today', 'Times', 'Perth time'), welcome),
       box(head('AI engine'), item('self-test', 'Agents', 'Who checks each sport, and the coach\u2019s notes', null, '#agents')),
       box(head('Health & support'), item('feedback', 'Contact Support', 'Send feedback', null, '#feedback'),
         item('health', 'Your Wellbeing', 'Limits and help', null, '#support')),
-      box(head('Safer gambling'), item('today', 'Reality Check', 'Reminders as you play', planned()),
+      box(head('Safer gambling'),
         item('safer', 'Self-Exclusion', 'And other controls', null, '#support')),
       box(head('Members', badge(premium() ? 'Premium active' : 'Premium inactive', null, premium() ? '' : 'off')),
         row('Subscription', 'AUD $49/month'), premium() ? note('Trial: every member is PREMIUM ACTIVE. No subscription exists and nothing is charged.') : null,
@@ -2251,7 +2592,7 @@ async function render(quiet) {
   const mine = ++latest;
   document.body.classList.toggle('simple', screen === 'profile' && stored('detail') !== '1');
   document.querySelectorAll('nav a').forEach(a =>
-    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', multis: 'boards', big5: 'boards', top20: 'boards', pick: 'boards', futures: 'boards', watch: 'boards', bank: 'boards', calc: 'boards', jedi: 'playroom', staff: 'playroom', teams: 'playroom', evolution: 'playroom', plugins: 'playroom', foundations: 'playroom', sheet: 'playroom', reports: 'playroom', help: 'playroom'}[screen] || screen)
+    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', raceday: 'today', official: 'ledger', multis: 'boards', big5: 'boards', top20: 'boards', pick: 'boards', futures: 'boards', watch: 'boards', bank: 'boards', calc: 'boards', jedi: 'playroom', staff: 'playroom', teams: 'playroom', evolution: 'playroom', plugins: 'playroom', foundations: 'playroom', sheet: 'playroom', reports: 'playroom', help: 'playroom'}[screen] || screen)
       ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   const arg = decodeURIComponent(rest.join('/'));
   const draw = async memory => {
@@ -2276,24 +2617,29 @@ async function render(quiet) {
     document.body.dataset.screen = screen;
     const parts = content.filter(Boolean);
     const foot = n => n.classList && n.classList.contains('dock');
+    const slid = fresh ? [] : [...view.querySelectorAll('.hscroll')].map(n => n.scrollLeft);
     document.getElementById('dock').replaceChildren(...parts.filter(foot));
     view.replaceChildren(...parts.filter(n => !foot(n)), note('18+ only. Paper trial: no bets are placed. Gambling help 1800 858 858.'));
     view.classList.toggle('dimmed', parts.some(n => n.classList && n.classList.contains('auth')));
+    foldLong(screen);
+    slid.forEach((x, i) => { const n = view.querySelectorAll('.hscroll')[i]; if (n) n.scrollLeft = x; });
+    view.querySelectorAll('.rail').forEach(r => { const on = r.querySelector('.primary-button'); if (on) r.scrollLeft = on.offsetLeft - (r.clientWidth - on.offsetWidth) / 2; });
     ticked();
     if (fresh) { view.scrollTop = 0; enter(); }
   };
   if (quiet === true) return show(await draw(false), false);
   // Never leave the previous tab's page under the new tab: blank it unless the answer is instant.
-  const waiting = setTimeout(() => show([brand(), note('Loading\u2026')], false), 120);
+  const waiting = setTimeout(() => show([brand(), ...skeleton()], false), 120);
   const first = await draw(true);
   clearTimeout(waiting);
+  // Countdowns change by the second, so they are left out of the comparison.
+  const said = parts => parts.filter(Boolean).map(n => { const c = n.cloneNode(true); if (c.querySelectorAll) c.querySelectorAll('[data-until]').forEach(x => x.remove()); return c.textContent; }).join('');
+  const words = said(first);
   show(first, true);
   // Then fetch again, and redraw only if something changed and nothing is being typed.
   // Read the words without moving the nodes: they are on the screen now.
-  const said = parts => parts.filter(Boolean).map(n => n.textContent).join('');
-  const words = said(first);
   const next = await draw(false);
-  const typing = view.querySelector('details[open], .sheet.open') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+  const typing = view.querySelector('details[open]:not(.keep), .sheet.open') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
   if (mine === latest && !typing && said(next) !== words) show(next, false);
 }
 
@@ -2307,7 +2653,7 @@ function paintTicker() {
     el('span', 'tk', el('b', '', 'MODE'), ' PAPER'), el('span', 'tk end', '18+'));
 }
 // The header light, and a quiet redraw when a fetch has written new prices.
-const LIVE_SCREENS = ['today', 'card', 'analytics', 'gates', 'ledger', 'boards', 'multis', 'big5', 'top20', 'watch', 'playroom', 'jedi'];
+const LIVE_SCREENS = ['today', 'raceday', 'official', 'card', 'analytics', 'gates', 'ledger', 'boards', 'multis', 'big5', 'top20', 'watch', 'playroom', 'jedi'];
 async function poll() {
   if (document.hidden || !token() || !navigator.onLine) return;
   try {
@@ -2319,7 +2665,7 @@ async function poll() {
     document.querySelectorAll('.live').forEach(paintLive);
     paintTicker();
     const screen = (location.hash.slice(1) || 'today').split('/')[0];
-    if (before && before !== newest(status) && LIVE_SCREENS.includes(screen) && !view.querySelector('details[open], .sheet.open')
+    if (before && before !== newest(status) && LIVE_SCREENS.includes(screen) && !view.querySelector('details[open]:not(.keep), .sheet.open')
       && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) render(true);  // never under an open form
   } catch (e) { /* the light keeps its last reading */ }
 }
@@ -2345,9 +2691,17 @@ setInterval(poll, 15000);
 setInterval(paintTicker, 60000);
 paintTicker();
 setInterval(watchAlerts, 30000);
+// Back to the top of a long page.
+const upButton = el('button', 'to-top', '\u2191');
+upButton.setAttribute('aria-label', 'Back to the top');
+upButton.hidden = true;
+upButton.onclick = () => view.scrollTo({top: 0, behavior: still() ? 'auto' : 'smooth'});
+document.body.append(upButton);
+view.addEventListener('scroll', () => { upButton.hidden = view.scrollTop < 1400; }, {passive: true});
 join().finally(() => {
   render();
   poll();
   setTimeout(firstMultis, 1500);
+  if (!stored('welcomed')) tour();
 });
-if (token()) setTimeout(() => ['/cards', '/ledger', '/self-test', '/me', '/version'].forEach(p => api(p).catch(() => {})), 800);
+if (token()) setTimeout(() => ['/record', '/big5', '/me', '/version'].forEach(p => api(p).catch(() => {})), 800);
