@@ -445,7 +445,7 @@ function planBox(p) {
     p.ideas.length ? micro('Coach AI: worth testing') : null, ...p.ideas.map(i => el('p', 'small', i)));
 }
 // The Big 5: the best big multis over 48 hours, searched again every few minutes.
-const big_ = {pays: '10'};
+const big_ = {pays: '10', pool: ''};
 const inWords = p => 'about 1 in ' + Math.max(2, Math.round(1 / p));
 const signed = n => (n < 0 ? '\u2212' : '+') + dollars(Math.abs(n));
 function bigCard(m, n, commission) {
@@ -473,16 +473,18 @@ const watchRows = checks => checks.map(c => el('div', 'watch-row' + (c.ok ? '' :
   el('strong', '', c.name), el('span', 'muted small', c.said)));
 async function bigScreen() {
   const d = await api('/big5');
-  const rows = d.lists[big_.pays] || [];
+  const rows = d.lists[big_.pool + big_.pays] || [];
   return [brand(), el('div', 'hero big-hero', image('/hero-arena.webp', ''), el('div', 'shade', micro('Next 48 hours'), el('h1', '', 'The Big 5'))),
     jediMenu('big5'),
     el('section', 'card search-strip', el('div', 'head', el('strong', '', 'Always searching'), el('span', 'muted small', d.at_utc ? 'Last search ' + clock(d.at_utc) : 'Starting up')),
       d.at_utc ? el('div', 'trio', cell('Searches today', String(d.runs)), cell('This search', d.count.toLocaleString('en-AU'), 'combinations'),
         cell('Looked at today', d.looked.toLocaleString('en-AU'), 'combinations')) : null),
+    toggles(big_.pool, [['', 'Everything'], ['racing:', 'Racing only']], v => { big_.pool = v; }),
     toggles(big_.pays, [['10', 'Pays $10+'], ['15', 'Pays $15+'], ['25', 'Pays $25+']], v => { big_.pays = v; }),
     note('Number 1 gives the most back for the risk. When two are close, the one our form and AI back goes first. These are hard to land: most will lose. Paper only.'),
+    big_.pool ? note('Race prices only settle in the last minutes, so these chances are rougher and the price costs you more.') : null,
     ...(rows.length ? rows.map((m, i) => bigCard(m, i + 1, d.commission)) : [box(empty('Nothing with a settled price yet. It is searched again every five minutes.'))]),
-    box(head('Is the Big 5 winning?'), ...d.score.map(s => row('$' + s.name + '+ \u2022 ' + s.won + ' of ' + s.bets + ' won', signed(s.net_dollars))),
+    box(head('Is the Big 5 winning?'), ...d.score.map(s => row((s.name.startsWith('racing') ? 'Racing $' : 'All $') + s.name.split(':').pop() + '+ \u2022 ' + s.won + ' of ' + s.bets + ' won', signed(s.net_dollars))),
       d.score.length ? note('Each day\u2019s five at $2 on paper, after commission.') : empty('Each day\u2019s five are kept from noon and marked when the last leg finishes.')),
     box(head('Is everything working?'), ...watchRows(d.checks))];
 }

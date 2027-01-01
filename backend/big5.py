@@ -14,6 +14,7 @@ from backend import boards, store, top20
 
 KEY = "TOP-BIG5"  # one row, rewritten by each search
 PAYS = (10, 15, 25)  # the least each list pays per dollar
+POOLS = ("", "racing:")  # everything, and the races on their own
 SHOWN, KEPT, EVERY = 5, 10, 290
 # A leg over $4 is left out: in our finished races the longer prices lost the most.
 LEG_PRICE, LEGS, DEEP_LEGS, PER_EVENT = (1.3, 4.0), 36, 20, 2
@@ -23,12 +24,13 @@ _searched = [0.0]
 _said = {}
 
 
-def _legs(conn, now, commission, age):
-    """The best-valued runners in settled markets, at most two an event."""
+def _legs(conn, now, commission, age, racing=False):
+    """The best-valued runners, at most two an event. Settled markets only, except on the racing
+    list: races settle in their last minutes, so it takes the middle price of a loose one."""
     oldest, events = (now - age).strftime(boards.FORMAT), {}
     for horizon in ("today", "48h"):
         for row in boards.entries(conn, horizon, now, commission, True):
-            if not row["tight"] or (row["priced_utc"] or "") < oldest:
+            if (row["sport"] not in top20.RACES if racing else not row["tight"]) or (row["priced_utc"] or "") < oldest:
                 continue
             for name, (p, price) in row["field"].items():
                 if LEG_PRICE[0] <= price <= LEG_PRICE[1]:
@@ -108,10 +110,14 @@ def search(now=None):
     day = now.astimezone(boards.PERTH).strftime("%Y-%m-%d")
 
     def work(conn):
-        for age in AGES:
-            lists, count = find(_legs(conn, now, COMMISSION, age), COMMISSION)
-            if len(lists[str(PAYS[0])]) >= SHOWN:
-                break
+        lists, count = {}, 0
+        for prefix in POOLS:
+            for age in AGES:
+                found, looked = find(_legs(conn, now, COMMISSION, age, bool(prefix)), COMMISSION)
+                count += looked
+                if len(found[str(PAYS[0])]) >= SHOWN:
+                    break
+            lists.update({prefix + least: listed for least, listed in found.items()})
         before = _read(conn, KEY)
         known, stamp = before.get("known", {}), now.strftime(boards.FORMAT)
         names = {_name(m) for listed in lists.values() for m in listed}
@@ -124,10 +130,11 @@ def search(now=None):
                            "looked": (before.get("looked", 0) if same else 0) + count, "count": count, "lists": lists, "known": known})
         if now.astimezone(boards.PERTH).hour >= top20.MULTIS_FROM:
             filed = _read(conn, "TOP-" + day)
-            if not filed.get("big") and lists[str(PAYS[0])]:
-                filed = {"singles": {}, "multis": {}, **filed, "big": {
+            new = {name: listed for name, listed in lists.items() if listed and name not in filed.get("big", {})}
+            if new:
+                filed = {"singles": {}, "multis": {}, **filed, "big": {**filed.get("big", {}), **{
                     least: [[round(m["p"], 4), round(m["price"], 2), [[leg["market_id"], leg["runner"]] for leg in m["legs"]]]
-                            for m in listed[:SHOWN]] for least, listed in lists.items()}}
+                            for m in listed[:SHOWN]] for least, listed in new.items()}}}
                 _write(conn, "TOP-" + day, filed)
         return checks(conn, now)
     for check in store.run(work):
@@ -169,7 +176,8 @@ def checks(conn, now):
 def show(conn, now, commission):
     """The lists as last searched, without anything that has started since."""
     held, stamp = _read(conn, KEY), now.strftime(boards.FORMAT)
-    lists = {str(least): [m for m in held.get("lists", {}).get(str(least), []) if m["start_utc"] > stamp][:SHOWN] for least in PAYS}
+    lists = {name: [m for m in held.get("lists", {}).get(name, []) if m["start_utc"] > stamp][:SHOWN]
+             for name in (prefix + str(least) for prefix in POOLS for least in PAYS)}
     return {"lists": lists, "commission": commission, "checks": checks(conn, now),
             "score": [s for s in top20.score(conn) if s["kind"] == "big"],
             **{k: held.get(k) for k in ("at_utc", "runs", "looked", "count")}}

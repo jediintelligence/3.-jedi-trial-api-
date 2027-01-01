@@ -41,7 +41,7 @@ def test_five_ranked_multis_for_each_payout_over_both_days(monkeypatch):
         backs = [round(m["back"] / big5.NEAR) for m in listed]
         assert backs[0] == max(backs)
         for m in listed:
-            assert m["price"] >= int(least) and 2 <= len(m["legs"]) <= 5
+            assert m["price"] >= int(least.split(":")[-1]) and 2 <= len(m["legs"]) <= 5
             assert len({leg["event"] for leg in m["legs"]}) == len(m["legs"])
             assert all(leg["price"] <= 4 for leg in m["legs"])
     assert shown["runs"] == 1 and shown["count"] > 1000
@@ -125,3 +125,12 @@ def test_a_provider_that_only_fails_is_tried_every_few_hours(monkeypatch):
 def test_the_tracks_the_feed_named_have_a_state():
     for name, state in (("leeton", "NSW"), ("q1 lakeside", "QLD"), ("longford", "TAS"), ("wagin", "WA"), ("burrumbeet", "VIC")):
         assert racing_authorities.KNOWN[name] == state
+
+
+def test_the_races_have_their_own_five_even_before_they_settle(monkeypatch):
+    sports = [{**r, "sport": "TENNIS", "market_id": "S" + r["market_id"], "event": "S" + r["event"]} for r in rows()]
+    use(monkeypatch, sports + rows(tight=False))
+    big5.search(NOW)
+    lists = store.run(lambda c: big5.show(c, NOW, .05))["lists"]
+    said = lambda name: {leg["sport"] for m in lists[name] for leg in m["legs"]}
+    assert said("10") == {"TENNIS"} and said("racing:10") == {"GRY"} and len(lists["racing:10"]) == 5
