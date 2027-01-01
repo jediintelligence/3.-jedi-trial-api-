@@ -17,7 +17,7 @@ SIZE, LEGS, MAX_LEGS, LEG_REPEAT, AGE_MINUTES = 20, 20, 4, 5, 90
 PAYS = (2, 3, 4, 5, 10, 20)  # the least a multi on each list returns per dollar
 LONG = ((5, 10), (10, 20), (20, 101))  # price bands for one long shot
 BANDS = ((0, .3), (.3, .45), (.45, .6), (.6, 1.01))
-LEG_KEYS = ("market_id", "sport", "event", "runner", "p", "price", "start_utc", "basis", "stars")
+LEG_KEYS = ("market_id", "sport", "event", "runner", "p", "price", "start_utc", "basis", "stars", "priced_utc")
 RECORD_EVERY, RECORD_BEFORE, MULTIS_FROM, KEPT_DAYS = 300, timedelta(minutes=30), 12, 60
 _recorded = [0.0]
 _bare = lambda name: re.sub(r"^\s*\d+\.\s*", "", name or "")
@@ -210,6 +210,9 @@ def score(conn):
         for name, listed in note.get("multis", {}).items():
             for p, price, legs in listed:
                 add(("multis", name), p, price, [results.get((m, _bare(r))) for m, r in legs])
+        for name, listed in note.get("big", {}).items():
+            for p, price, legs in listed:
+                add(("big", name), p, price, [results.get((m, _bare(r))) for m, r in legs])
     return [{"kind": kind, "name": name, "bets": n, "won": won, "expected": round(said, 1), "net_dollars": round(net, 2)}
             for (kind, name), (n, won, said, net) in sorted(groups.items())]
 

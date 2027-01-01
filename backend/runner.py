@@ -3,7 +3,7 @@ import threading
 
 import db
 
-from backend import coach, providers, top20, upgrade
+from backend import big5, coach, providers, top20, upgrade
 
 _busy = threading.Lock()
 
@@ -19,6 +19,10 @@ def work():
     if not _busy.acquire(blocking=False):
         return
     try:
+        try:  # first, and on its own: a failed coach must not stop the search, nor the search the coach
+            big5.search()
+        except Exception as exc:
+            print(f"[big5] FAILED {type(exc).__name__}", flush=True)
         coach.daily()
         coach.from_exchange()
         coach.weekly()

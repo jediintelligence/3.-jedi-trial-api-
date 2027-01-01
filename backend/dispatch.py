@@ -21,6 +21,8 @@ PERTH = ZoneInfo("Australia/Perth")
 CAP, CACHE_SECONDS, SKEPTIC_CAP = 200, 6 * 3600, 20  # unchanged evidence is not asked twice
 # Share of the day's cap at which a role stops calling.
 STOPS = {"sport": 160, "weather": 160, "scratchings": 160, "price": 160, "skeptic": 180, "coach": 200}
+# Every try counts toward the day, so a provider that keeps failing is tried again only now and then.
+DEAD_AFTER, DEAD_REST = 6, 3 * 3600
 PACED, EARLY, DAY = ("sport", "weather", "scratchings"), 30, (8, 21)
 CHAINS = {
     "sport": ("groq", "cloudflare", "gemini", "openrouter"),
@@ -82,6 +84,11 @@ def state(conn, provider, now, cycle=None):
         limit.update(rpm=max(1, limit["rpm"] // 5), rpd=limit["rpd"] // 5)
     breaker = _breaker.get(provider, {})
     if now.timestamp() < breaker.get("until", 0) or (cycle and breaker.get("cycle") == cycle):
+        return False, "resting after failures", limit
+    lately = conn.execute("SELECT status, at_epoch FROM agent_call WHERE provider = ? AND status <> 'PENDING' "
+                          "ORDER BY at_epoch DESC LIMIT ?", (provider, DEAD_AFTER)).fetchall()
+    if len(lately) == DEAD_AFTER and all(r[0] in ("429", "ERROR", "TIMEOUT") for r in lately) \
+            and now.timestamp() - lately[0][1] < DEAD_REST:
         return False, "resting after failures", limit
     spent = _count(conn, "provider = ? AND day_provider = ?", (provider, providers.provider_day(provider, now)))
     if spent >= limit["rpd"] * 0.8:
@@ -157,7 +164,7 @@ def ask(agent, role, chain, system, user, parse, market_id=None, cycle=None):
                 if exc.refused:  # a bad key or model fails the same way every time: rest it
                     _breaker.setdefault(provider, {})["until"] = _clock().timestamp() + 600
                     break
-                if retried:  # down for now: the next race should not wait on it too
+                if retried or exc.status == "TIMEOUT":  # down for now: the next race should not wait on it too
                     _breaker.setdefault(provider, {})["until"] = _clock().timestamp() + 600
                     break
                 retried = True

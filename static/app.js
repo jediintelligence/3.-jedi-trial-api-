@@ -444,11 +444,76 @@ function planBox(p) {
       note('Won ' + x.won + ' of ' + x.bets + '; the prices expected ' + x.expected + '. ' + x.do))),
     p.ideas.length ? micro('Coach AI: worth testing') : null, ...p.ideas.map(i => el('p', 'small', i)));
 }
+// The Big 5: the best big multis over 48 hours, searched again every few minutes.
+const big_ = {pays: '10'};
+const inWords = p => 'about 1 in ' + Math.max(2, Math.round(1 / p));
+const signed = n => (n < 0 ? '\u2212' : '+') + dollars(Math.abs(n));
+function bigCard(m, n, commission) {
+  const said = el('p', 'muted small', '');
+  const bank = el('button', 'secondary-button small-button', 'Paper bet ' + dollars(MULTI_STAKE));
+  bank.onclick = () => {
+    const why = bankMulti(m, commission);
+    said.textContent = why || 'Saved to the paper bank. No real bet was placed.';
+    bank.disabled = !why;
+  };
+  const fresh = m.found_utc && Date.now() - new Date(m.found_utc) < 30 * 60000;
+  return el('section', 'card big-card' + (n === 1 ? ' first' : ''),
+    el('div', 'big-top', el('span', 'big-rank', String(n)),
+      el('div', 'grow', micro(n === 1 ? 'Best of the five' : 'Pays'), el('span', 'big-pays', dollars(m.price)),
+        el('span', 'muted small', '$10 would return ' + dollars(10 * netPrice(m.price, commission)))),
+      el('div', 'big-side', fresh ? badge('New') : null, starLine(m.stars), el('span', 'num', inWords(m.p)))),
+    el('div', 'big-legs', ...m.legs.map(l => el('div', 'big-leg', el('span', 'big-dot'),
+      el('div', 'grow', el('strong', '', l.runner), el('span', 'muted small', [(SPORTS[l.sport] || l.sport).split(' \u2022')[0], l.event, startAt(l.start_utc)].filter(Boolean).join(' \u2022 '))),
+      el('div', 'big-odds', el('span', 'num', dollars(l.price)), el('span', 'muted small', (l.p * 100).toFixed(0) + '%'))))),
+    el('div', 'trio', cell('Chance', (m.p * 100).toFixed(1) + '%'), cell('$100 brings back', dollars(m.back), 'on average'),
+      cell('Backed legs', m.backed + ' of ' + m.legs.length, 'by form or AI')),
+    bank, said);
+}
+const watchRows = checks => checks.map(c => el('div', 'watch-row' + (c.ok ? '' : ' bad'), el('span', 'watch-mark', c.ok ? '\u2713' : '!'),
+  el('strong', '', c.name), el('span', 'muted small', c.said)));
+async function bigScreen() {
+  const d = await api('/big5');
+  const rows = d.lists[big_.pays] || [];
+  return [brand(), el('div', 'hero big-hero', image('/hero-arena.webp', ''), el('div', 'shade', micro('Next 48 hours'), el('h1', '', 'The Big 5'))),
+    jediMenu('big5'),
+    el('section', 'card search-strip', el('div', 'head', el('strong', '', 'Always searching'), el('span', 'muted small', d.at_utc ? 'Last search ' + clock(d.at_utc) : 'Starting up')),
+      d.at_utc ? el('div', 'trio', cell('Searches today', String(d.runs)), cell('This search', d.count.toLocaleString('en-AU'), 'combinations'),
+        cell('Looked at today', d.looked.toLocaleString('en-AU'), 'combinations')) : null),
+    toggles(big_.pays, [['10', 'Pays $10+'], ['15', 'Pays $15+'], ['25', 'Pays $25+']], v => { big_.pays = v; }),
+    note('Number 1 gives the most back for the risk. When two are close, the one our form and AI back goes first. These are hard to land: most will lose. Paper only.'),
+    ...(rows.length ? rows.map((m, i) => bigCard(m, i + 1, d.commission)) : [box(empty('Nothing with a settled price yet. It is searched again every five minutes.'))]),
+    box(head('Is the Big 5 winning?'), ...d.score.map(s => row('$' + s.name + '+ \u2022 ' + s.won + ' of ' + s.bets + ' won', signed(s.net_dollars))),
+      d.score.length ? note('Each day\u2019s five at $2 on paper, after commission.') : empty('Each day\u2019s five are kept from noon and marked when the last leg finishes.')),
+    box(head('Is everything working?'), ...watchRows(d.checks))];
+}
+async function bigTeaser() {
+  const d = await api('/big5').catch(() => null);
+  if (!d) return null;
+  const m = d.lists['10'][0], bad = d.checks.filter(c => !c.ok);
+  return el('div', '', m ? link('card big-card first teaser', '#big5',
+    el('div', 'big-top', el('span', 'big-rank', '1'), el('div', 'grow', micro('The Big 5 \u2022 next 48 hours'), el('span', 'big-pays', dollars(m.price)),
+      el('span', 'muted small', m.legs.map(l => l.runner).join(' + '))), el('div', 'big-side', starLine(m.stars), el('span', 'num', inWords(m.p)))),
+    el('span', 'see', 'See all five')) : null,
+    el('div', 'watch-line' + (bad.length ? ' bad' : ''), bad.length ? 'Needs a look: ' + bad.map(c => c.name.toLowerCase()).join(', ') : 'All ' + d.checks.length + ' system checks are good'));
+}
+// How the paper bets stand, drawn from zero: right is up, left is down.
+function scoreBoard(p) {
+  if (!p || !p.lines.length) return null;
+  const sum = key => p.lines.reduce((t, x) => t + x[key], 0), net = sum('net_dollars');
+  const most = Math.max(...p.lines.map(x => Math.abs(x.net_dollars)), 1);
+  return box(head('Paper scoreboard'), el('div', 'score-top', el('span', 'score-net' + (net < 0 ? ' down' : ''), signed(net)),
+      el('span', 'muted small', sum('won') + ' of ' + sum('bets') + ' bets won')),
+    ...[...p.lines].sort((a, b) => b.net_dollars - a.net_dollars).map(x => {
+      const fill = el('i', x.net_dollars < 0 ? 'down' : '');
+      fill.style.width = Math.abs(x.net_dollars) / most * 50 + '%';
+      return el('div', 'score-row', el('span', 'small', x.name), el('span', 'score-track', fill), el('span', 'num', signed(x.net_dollars)));
+    }));
+}
 async function dashboardBox() {
   try {
     const [d, agents, scores] = await Promise.all([api('/boards?horizon=today'), api('/agents/data').catch(() => ({})), api('/scores').catch(() => ({}))]);
     const next = d.singles.filter(r => r.start_utc > new Date().toISOString()).sort((a, b) => a.start_utc < b.start_utc ? -1 : 1)[0];
-    return el('div', '', box(head('Race day'),
+    return el('div', 'stacked', scoreBoard(scores.plan), box(head('Race day'),
       row('Next to start', next ? [SPORTS[next.sport] || next.sport, next.event, startAt(next.start_utc)].filter(Boolean).join(' \u2022 ') : dash),
       row('Open this week', d.rail.filter(x => x.markets).map(x => x.name + ' ' + x.markets).join(', ') || dash),
       row('Multis in the next 24 hours', String(d.multis.length)),
@@ -750,7 +815,7 @@ async function futuresScreen() {
     ...(offered.length ? offered : [box(note('None loaded yet.'))]), secondary('Back to Ledger', '#ledger')];
 }
 // The engine screens, in the order of the design preview. Names and wording come from it.
-const jediMenu = here => el('div', 'rail', ...[['playroom', 'AI All Stars'], ['top20', 'Top 20'], ['boards', 'Boards'], ['multis', 'Multis'], ['watch', 'Watch List'], ['bank', 'Paper Bank'], ['calc', 'Calculators'], ['jedi', 'Master J.E.D.I.'], ['engine', 'Engine Build'], ['staff', 'Coaching Staff'],
+const jediMenu = here => el('div', 'rail', ...[['playroom', 'AI All Stars'], ['big5', 'The Big 5'], ['top20', 'Top 20'], ['boards', 'Boards'], ['multis', 'Multis'], ['watch', 'Watch List'], ['bank', 'Paper Bank'], ['calc', 'Calculators'], ['jedi', 'Master J.E.D.I.'], ['engine', 'Engine Build'], ['staff', 'Coaching Staff'],
   ['teams', 'Sport AI Teams'], ['evolution', 'Evolution Lab'], ['plugins', 'Plugins'], ['ledger', 'Ledger'], ['foundations', 'Foundations'], ['reports', 'Reports'], ['help', 'Help']]
   .map(([id, text]) => link((id === here ? 'primary-button' : 'secondary-button') + ' small-button', '#' + id, text)));
 const standby = () => badge('STANDBY \u2022 awaiting activation', null, 'off');
@@ -1777,15 +1842,17 @@ async function calcScreen() {
   return [brand(), title('Calculators'), jediMenu('calc'), note('Sums only. No bet is placed.'),
     box(head('Multi'), prices, stake, out), box(head('Exotics'), runners, spend, found)];
 }
-const toolsBox = () => box(head('Your tools'), el('div', 'tabs', secondary('Top 20 most likely', '#top20'), secondary('Watch list', '#watch'),
+const toolsBox = () => box(head('Your tools'), el('div', 'tabs', secondary('The Big 5', '#big5'), secondary('Top 20 most likely', '#top20'), secondary('Watch list', '#watch'),
   secondary('Paper bank', '#bank'), secondary('Calculators', '#calc'), secondary('Coaching staff', '#playroom'), secondary('Futures', '#futures')));
 
 const screens = {
+  big5: bigScreen,
   async today() {
     if (!navigator.onLine) return offlineScreen();
     const found = await api('/tracks').catch(() => ({unmatched: [], owner: false}));
     const [first, ...rest] = await todayScreen(await api('/cards'), found.owner ? found.unmatched.length : 0);
-    return [first, await dashboardBox(), ...rest, toolsBox()];
+    const [big, board] = await Promise.all([bigTeaser(), dashboardBox()]);
+    return [first, big, board, ...rest, toolsBox()];
   },
   async locked(id) {
     if (!id) return screens.today();
@@ -2182,7 +2249,7 @@ async function render(quiet) {
   const mine = ++latest;
   document.body.classList.toggle('simple', screen === 'profile' && stored('detail') !== '1');
   document.querySelectorAll('nav a').forEach(a =>
-    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', multis: 'boards', pick: 'boards', futures: 'boards', watch: 'boards', bank: 'boards', calc: 'boards', jedi: 'playroom', staff: 'playroom', teams: 'playroom', evolution: 'playroom', plugins: 'playroom', foundations: 'playroom', sheet: 'playroom', reports: 'playroom', help: 'playroom'}[screen] || screen)
+    a.hash === '#' + ({card: 'today', locked: 'today', operators: 'today', analytics: 'today', offline: 'today', feedback: 'support', premium: 'profile', agents: 'profile', multis: 'boards', big5: 'boards', top20: 'boards', pick: 'boards', futures: 'boards', watch: 'boards', bank: 'boards', calc: 'boards', jedi: 'playroom', staff: 'playroom', teams: 'playroom', evolution: 'playroom', plugins: 'playroom', foundations: 'playroom', sheet: 'playroom', reports: 'playroom', help: 'playroom'}[screen] || screen)
       ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   const arg = decodeURIComponent(rest.join('/'));
   const draw = async memory => {
@@ -2238,7 +2305,7 @@ function paintTicker() {
     el('span', 'tk', el('b', '', 'MODE'), ' PAPER'), el('span', 'tk end', '18+'));
 }
 // The header light, and a quiet redraw when a fetch has written new prices.
-const LIVE_SCREENS = ['today', 'card', 'analytics', 'gates', 'ledger', 'boards', 'multis', 'top20', 'watch', 'playroom', 'jedi'];
+const LIVE_SCREENS = ['today', 'card', 'analytics', 'gates', 'ledger', 'boards', 'multis', 'big5', 'top20', 'watch', 'playroom', 'jedi'];
 async function poll() {
   if (document.hidden || !token() || !navigator.onLine) return;
   try {

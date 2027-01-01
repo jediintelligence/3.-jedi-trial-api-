@@ -43,12 +43,12 @@ def every(sport):
 
 # Tracks whose state is not in doubt, so the owner is not asked about them.
 _KNOWN = {
-    "NSW": "bowraville|gosford|grafton|lismore|maitland|randwick|rosehill|warwick farm|canterbury|newcastle|wyong|kembla grange|hawkesbury|wentworth park|the gardens|richmond|menangle|bathurst|dubbo|tamworth|wagga|ballina|port macquarie|taree|nowra|goulburn|bulli|casino|muswellbrook|scone|mudgee|orange",
-    "VIC": "ballarat|bendigo|stony creek|warrnambool|yarra valley|flemington|caulfield|moonee valley|sandown|sandown hillside|sandown lakeside|sandown park|geelong|cranbourne|mornington|pakenham|sale|seymour|mildura|horsham|shepparton|warragul|traralgon|the meadows|healesville|melton|kilmore|echuca|wangaratta|hamilton",
-    "QLD": "q straight|q lakeside|q parklands|doomben|eagle farm|ipswich|toowoomba|rockhampton|townsville|mackay|cairns|gold coast|sunshine coast|beaudesert|albion park|capalaba|redcliffe",
-    "SA": "angle park|naracoorte|victor harbor|morphettville|murray bridge|gawler|mount gambier|port augusta|port lincoln|port pirie|globe derby|strathalbyn|balaklava",
-    "WA": "bunbury|pinjarra|ascot|belmont|northam|geraldton|albany|kalgoorlie|cannington|mandurah|gloucester park|york|narrogin|broome|esperance",
-    "TAS": "launceston|hobart|devonport|mowbray",
+    "NSW": "bowraville|gosford|grafton|lismore|maitland|randwick|rosehill|warwick farm|canterbury|newcastle|wyong|kembla grange|hawkesbury|wentworth park|the gardens|richmond|menangle|bathurst|dubbo|tamworth|wagga|ballina|port macquarie|taree|nowra|goulburn|bulli|casino|muswellbrook|scone|mudgee|orange|albury|canberra|coffs harbour|corowa|gunnedah|illawarra grange|inverell|leeton|parkes|richmond straight|sapphire coast",
+    "VIC": "ballarat|bendigo|stony creek|warrnambool|yarra valley|flemington|caulfield|moonee valley|sandown|sandown hillside|sandown lakeside|sandown park|geelong|cranbourne|mornington|pakenham|sale|seymour|mildura|horsham|shepparton|warragul|traralgon|the meadows|healesville|melton|kilmore|echuca|wangaratta|hamilton|burrumbeet|charlton|hanging rock",
+    "QLD": "q straight|q1 lakeside|q2 parklands|q lakeside|q parklands|doomben|eagle farm|ipswich|toowoomba|rockhampton|townsville|mackay|cairns|gold coast|sunshine coast|beaudesert|albion park|capalaba|redcliffe",
+    "SA": "angle park|murray bridge straight|naracoorte|victor harbor|morphettville|murray bridge|gawler|mount gambier|port augusta|port lincoln|port pirie|globe derby|strathalbyn|balaklava",
+    "WA": "bunbury|pinjarra|ascot|belmont|northam|geraldton|albany|kalgoorlie|cannington|mandurah|gloucester park|york|narrogin|broome|esperance|wagin",
+    "TAS": "launceston|hobart|devonport|mowbray|longford",
     "NT": "darwin|alice springs",
 }
 KNOWN = {name: state for state, names in _KNOWN.items() for name in names.split("|")}
