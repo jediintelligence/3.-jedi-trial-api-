@@ -82,20 +82,34 @@ def _pool(conn, now, commission, sport):
     return singles, outsiders
 
 
-def _multis(singles, commission):
+def _legs(singles, least):
+    """The likeliest legs that can reach the payout: four short favourites never pay $20."""
+    if least >= 5:
+        singles = [r for r in singles if r["price"] >= least ** (1 / MAX_LEGS)]
     legs = singles[:LEGS]
     if any(r["sport"] not in RACES for r in legs):  # half the places go to the races, when there are some
         races = [r for r in singles if r["sport"] in RACES][:LEGS // 2]
         legs = [r for r in singles if r not in races][:LEGS - len(races)] + races
+    return legs
+
+
+def _made(legs, least):
     made = []
     for size in range(2, MAX_LEGS + 1):
         for some in combinations(legs, size):
             price = math.prod(leg["price"] for leg in some)
-            if price >= PAYS[0]:
+            if price >= least:
                 made.append((math.prod(leg["p"] for leg in some), price, some))
-    made.sort(key=lambda m: (-m[0], -m[1], [leg["market_id"] for leg in m[2]]))
-    out = {}
+    return sorted(made, key=lambda m: (-m[0], -m[1], [leg["market_id"] for leg in m[2]]))
+
+
+def _multis(singles, commission):
+    out, short = {}, None
     for least in PAYS:
+        if least >= 5:
+            made = _made(_legs(singles, least), least)
+        else:
+            made = short = short or _made(_legs(singles, PAYS[0]), PAYS[0])
         used, chosen = {}, set()
         for most in (LEG_REPEAT, LEG_REPEAT * 2, SIZE):  # the same leg again only when the list is short
             for i, (_, price, some) in enumerate(made):

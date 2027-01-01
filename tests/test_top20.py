@@ -126,3 +126,23 @@ def test_ai_reads_are_spread_over_the_racing_day():
 def test_the_prompt_names_the_agent_it_wants_back():
     sheet = {"name": "TB_FORM", "exact_role": "Rates form.", "guiding_method": "Weigh it."}
     assert '{"agents": {"TB_FORM": {"probabilities"' in dispatch.system_prompt([sheet])
+
+
+def test_big_payouts_fill_even_when_the_likeliest_are_short(monkeypatch):
+    short = [{**r, "p": .85, "price": 1.1} for r in rows(20, sport="TENNIS")]
+    longer = [{**r, "p": .4, "price": 2.3} for r in rows(12, sport="CRICKET")]
+    built = build(monkeypatch, short + longer)
+    assert len(built["multis"]["10"]) == len(built["multis"]["20"]) == 20
+
+
+
+def test_a_wide_gap_in_the_prices_is_not_value(monkeypatch):
+    row = {"market_id": "1", "sport": "GRY", "market_type": "MATCH", "venue": "X", "race_no": "1", "market_name": "",
+           "event_start_utc": NOW.strftime(boards.FORMAT), "mids": {"A": 2.7, "B": 3.4, "C": 9.0}}
+    monkeypatch.setattr(boards, "latest_prices", lambda *a: {"1": (row, {"A": 2.2, "B": 2.5, "C": 6.0}, row["event_start_utc"])})
+
+    class Empty:
+        execute = lambda self, *a: self
+        fetchall = lambda self: []
+    found = boards.entries(Empty(), "today", NOW, .05, True)[0]
+    assert abs(found["p"] - 1 / 2.7) < 1e-9 and found["ev"] < 0

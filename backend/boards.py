@@ -89,7 +89,9 @@ def entries(conn, horizon, now, commission, every=False):
         price = prices[runner]
         extra = {}
         if every:  # every runner's chance from the middle price, for the long shots
-            total = sum(1 / v for v in mids.values())
+            # Never scaled up: a wide gap between back and lay is not value.
+            total = max(1, sum(1 / v for v in mids.values()))
+            p = 1 / mids[runner] / total if basis == "Price only" and market_only else p
             extra = {"tight": markets.book_ok(prices.values()), "field": {r: (1 / mids[r] / total, prices[r]) for r in prices}}
         where = f"{row['venue'] or ''}{' R' + str(row['race_no']) if row['race_no'] else ''}".strip()
         out.append({"market_id": market_id, "ticket_id": tickets.get((market_id, runner)), "sport": row["sport"], "sports": [row["sport"]],
