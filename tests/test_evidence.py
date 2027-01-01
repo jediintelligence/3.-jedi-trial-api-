@@ -294,3 +294,27 @@ def test_the_coach_counts_the_list_and_its_ai_speaks_once_a_day(monkeypatch):
     assert coach.ideas(NOW) == [] and len(asked) == 1
     assert store.run(coach.plan)["ideas"] == ["Try fewer long shots."]
     assert not any(n["ticket_id"].startswith("PLAN") for n in store.run(coach.notes))
+
+
+def test_one_unfinished_race_does_not_hide_the_finished_ones():
+    for n in range(1, 6):
+        race(f"1.{n}", start=-60 - n)
+
+    class Mixed(Exchange):
+        """Betfair's rule: with one still open, only it and one just closed come back."""
+        def call(self, method, payload):
+            found = super().call(method, payload)
+            if "1.1" in payload["marketIds"]:
+                return [{"marketId": "1.1", "status": "OPEN", "runners": []}] + [b for b in found if b["marketId"] == "1.2"]
+            return found
+
+    client = Mixed()
+    assert record(client) == 4 and len(client.calls) == 2
+    assert store.run(lambda c: evidence.due(c, NOW)) == ["1.1"]
+
+
+def test_a_match_is_given_time_to_finish():
+    for market_id, sport, start in (("1.1", "NBA", -60), ("1.2", "NBA", -200), ("1.3", "CRICKET", -200), ("1.4", "CRICKET", -310)):
+        race(market_id, start=start)
+        store.run(lambda c: c.execute("UPDATE market SET sport = ? WHERE market_id = ?", (sport, market_id)))
+    assert store.run(lambda c: evidence.due(c, NOW)) == ["1.4", "1.2"]

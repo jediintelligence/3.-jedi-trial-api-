@@ -13,6 +13,7 @@ FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 PERTH = timezone(timedelta(hours=8))
 RESULT_CALLS_A_DAY, RESULT_BATCH = 3, 40
 RESULT_WAIT = timedelta(minutes=20)  # after the start, before asking who won
+MATCH_WAIT, CRICKET_WAIT = timedelta(hours=3), timedelta(hours=5)  # a match still being played holds up the races
 RESULT_KEPT = timedelta(days=85)     # Betfair holds runner status for 90
 RESULT_PATIENCE = timedelta(hours=36)  # past this, newer races are asked about first
 # One round of the owner's side-by-side paper tests: the same stake, two groups of picks, the
@@ -78,13 +79,14 @@ def due(conn, now):
     inside each group the longest waiting. One still unanswered after a day and a half
     goes behind the rest, so it cannot hold up a place for ever."""
     return [r[0] for r in conn.execute(
-        "SELECT m.market_id FROM market m WHERE m.market_type = 'MATCH' AND m.event_start_utc < ? "
+        "SELECT m.market_id FROM market m WHERE m.market_type = 'MATCH' AND m.event_start_utc < "
+        "CASE WHEN m.sport IN ('TB','HRN','GRY') THEN ? WHEN m.sport = 'CRICKET' THEN ? ELSE ? END "
         "AND m.event_start_utc > ? "
         "AND EXISTS (SELECT 1 FROM quote_history q WHERE q.market_id = m.market_id) "
         "AND NOT EXISTS (SELECT 1 FROM race_result r WHERE r.market_id = m.market_id) "
         "ORDER BY CASE WHEN " + LOCKED + " THEN 0 ELSE 1 END, "
         "CASE WHEN m.event_start_utc < ? THEN 1 ELSE 0 END, m.event_start_utc, m.market_id LIMIT ?",
-        (_stamp(now - RESULT_WAIT), _stamp(now - RESULT_KEPT), _stamp(now - RESULT_PATIENCE), RESULT_BATCH)).fetchall()]
+        (_stamp(now - RESULT_WAIT), _stamp(now - CRICKET_WAIT), _stamp(now - MATCH_WAIT), _stamp(now - RESULT_KEPT), _stamp(now - RESULT_PATIENCE), RESULT_BATCH)).fetchall()]
 
 
 def _ask(conn, client, ids, now, day):
@@ -129,13 +131,13 @@ def record_results(conn, client, now=None):
     if not ids or used >= limit or (last and now.timestamp() - last < gap):
         return 0
     books, written = _ask(conn, client, ids, now, day)
-    # Asked for open and closed markets together, Betfair answers with the open ones
-    # only. Ask once more without them, still inside the day's count.
-    unfinished = {b["marketId"] for b in books if b.get("status") != "CLOSED"}
-    rest = [i for i in ids if i not in unfinished]
-    if unfinished and rest and not written and used + 1 < limit:
-        books, written = _ask(conn, client, rest, now, day)
-        ids = rest
+    # Asked for open and closed markets together, Betfair answers with the open ones, and
+    # sometimes one just closed, and leaves the rest out without saying so. Ask once more
+    # for what was left out, still inside the day's count.
+    answered = {b["marketId"] for b in books}
+    rest = [i for i in ids if i not in answered]
+    if books and rest and used + 1 < limit:
+        written += _ask(conn, client, rest, now + timedelta(seconds=1), day)[1]  # each request is logged at its own time
     print(f"[results] asked for {len(ids)} markets, {written} had a winner", flush=True)
     return written
 
