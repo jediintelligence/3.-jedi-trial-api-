@@ -8,6 +8,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from itertools import combinations
 
+import db
 import engine
 
 from backend import boards, store, top20
@@ -15,6 +16,7 @@ from backend import boards, store, top20
 KEY = "TOP-BIG5"  # one row, rewritten by each search
 PAYS = (10, 15, 25)  # the least each list pays per dollar
 POOLS = ("", "racing:")  # everything, and the races on their own
+SPACE = 500  # megabytes on the free database; past it nothing more can be saved
 SHOWN, KEPT, EVERY = 5, 10, 290
 # A leg over $4 is left out: in our finished races the longer prices lost the most.
 LEG_PRICE, LEGS, DEEP_LEGS, PER_EVENT = (1.3, 4.0), 36, 20, 2
@@ -170,6 +172,9 @@ def checks(conn, now):
     add("AI answers", good >= tried * .6, f"{good} of {tried} usable in the last day")
     waiting = one("SELECT COUNT(*) FROM track WHERE state IS NULL")
     add("Race tracks", not waiting, "all matched" if not waiting else f"{waiting} not matched to a state")
+    if db.backend() == "postgres":
+        used = one("SELECT pg_database_size(current_database())") // 2 ** 20
+        add("Database space", used < SPACE * .8, f"{used} of {SPACE} MB used")
     return out
 
 
