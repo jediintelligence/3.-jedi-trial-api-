@@ -39,7 +39,7 @@ def test_five_ranked_multis_for_each_payout_over_both_days(monkeypatch):
     for least, listed in shown["lists"].items():
         assert len(listed) == 5
         backs = [round(m["back"] / big5.NEAR) for m in listed]
-        assert backs[0] == max(backs)
+        assert backs == sorted(backs, reverse=True)
         for m in listed:
             assert m["price"] >= int(least.split(":")[-1]) and 2 <= len(m["legs"]) <= 5
             assert len({leg["event"] for leg in m["legs"]}) == len(m["legs"])

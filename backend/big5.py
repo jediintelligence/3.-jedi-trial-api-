@@ -176,7 +176,9 @@ def checks(conn, now):
 def show(conn, now, commission):
     """The lists as last searched, without anything that has started since."""
     held, stamp = _read(conn, KEY), now.strftime(boards.FORMAT)
-    lists = {name: [m for m in held.get("lists", {}).get(name, []) if m["start_utc"] > stamp][:SHOWN]
+    # The five are chosen to stand on different events, then put in order among themselves.
+    order = lambda m: (-round(m["back"] / NEAR), -m["backed"] / len(m["legs"]), -m["p"])
+    lists = {name: sorted([m for m in held.get("lists", {}).get(name, []) if m["start_utc"] > stamp][:SHOWN], key=order)
              for name in (prefix + str(least) for prefix in POOLS for least in PAYS)}
     return {"lists": lists, "commission": commission, "checks": checks(conn, now),
             "score": [s for s in top20.score(conn) if s["kind"] == "big"],
