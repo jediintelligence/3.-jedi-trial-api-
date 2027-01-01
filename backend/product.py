@@ -8,7 +8,7 @@ import db
 import engine
 from operators import BUTTONS, OPERATORS
 
-from backend import boards, intel, markets, ondemand, racing_authorities, shop_prices, sports, store
+from backend import boards, intel, markets, ondemand, racing_authorities, shop_prices, sports, store, top20
 
 product = Blueprint("product", __name__)
 COMMISSION = next(o["commission"] for o in OPERATORS if o["name"] == "Betfair AU")
@@ -76,9 +76,11 @@ def board():
 
 
 @product.get("/top20")
-def top20():
-    now = datetime.now(timezone.utc)
-    return jsonify(store.run(lambda conn: boards.top(conn, now, COMMISSION)))
+def top_twenty():
+    now, sport = datetime.now(timezone.utc), request.args.get("sport", "all")
+    if sport not in top20.POOLS:
+        return jsonify(error="unknown list"), 400
+    return jsonify(store.run(lambda conn: top20.top(conn, now, COMMISSION, sport)))
 
 
 @product.get("/competitions")

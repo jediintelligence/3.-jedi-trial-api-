@@ -146,7 +146,7 @@ def weekly(now=None):
 
 def notes(conn, sport=None, limit=50):
     where, args = ("WHERE sport = ? ", (sport,)) if sport else ("", ())
-    where = (where + "AND " if where else "WHERE ") + "ticket_id NOT LIKE 'PLAN-%' "
+    where = (where + "AND " if where else "WHERE ") + "ticket_id NOT LIKE 'PLAN-%' AND ticket_id NOT LIKE 'TOP-%' "
     found = store.rows(conn, f"SELECT * FROM coach_note {where}ORDER BY created_at_utc DESC, ticket_id "
                              f"LIMIT {int(limit)}", args)
     settled = conn.execute("SELECT COUNT(*) FROM trial_result WHERE superseded_by IS NULL "

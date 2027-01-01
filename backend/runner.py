@@ -3,7 +3,7 @@ import threading
 
 import db
 
-from backend import coach, providers, upgrade
+from backend import coach, providers, top20, upgrade
 
 _busy = threading.Lock()
 
@@ -23,6 +23,7 @@ def work():
         coach.from_exchange()
         coach.weekly()
         coach.ideas()
+        top20.record()
         upgrade.score()
     except Exception as exc:  # the message could echo a secret
         print(f"[agents] FAILED {type(exc).__name__}", flush=True)

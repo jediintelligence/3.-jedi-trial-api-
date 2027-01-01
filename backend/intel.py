@@ -190,7 +190,7 @@ def pipeline(conn):
                                               "s.feature LIKE ?", now, "%.win_prob"), "unit": "upcoming markets read"},
         {"step": "Locked picks", "figure": locks, "unit": "on paper"},
         {"step": "Results", "figure": resulted, "unit": "locks with an exchange result"},
-        {"step": "Coach", "figure": one("SELECT COUNT(*) FROM coach_note"), "unit": "lessons written"},
+        {"step": "Coach", "figure": one("SELECT COUNT(*) FROM coach_note WHERE ticket_id NOT LIKE 'PLAN-%' AND ticket_id NOT LIKE 'TOP-%'"), "unit": "lessons written"},
         {"step": "Changes on trial", "figure": one("SELECT COUNT(*) FROM agent_proposal WHERE status = 'SHADOW'"),
          "unit": "running in shadow"},
     ]

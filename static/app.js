@@ -818,32 +818,64 @@ async function multisScreen() {
       : [box(empty('No multi yet. It needs two priced races or matches in this window.'))]), creditLine(d.shop_credit), bookBox(), slipBox(d)];
 }
 
-// Number 1 to 20, by chance alone.
-const top_ = {kind: 'singles'};
+// Number 1 to 20, by chance alone. Stars say how much stands behind a pick.
+const top_ = {kind: 'singles', sport: 'all', pays: '2', long: 'runner', band: '5'};
+const TOP_SPORTS = [['all', 'Everything'], ['racing', 'All racing'], ['TB', 'Horses'], ['HRN', 'Harness'], ['GRY', 'Dogs']];
+function starLine(n) {
+  const line = el('span', 'stars', el('span', 'on', '\u2605'.repeat(n)), el('span', 'dim', '\u2606'.repeat(5 - n)));
+  line.setAttribute('role', 'img');
+  line.setAttribute('aria-label', n + ' out of 5 stars');
+  return line;
+}
+function chanceBar(p) {
+  const fill = el('i');
+  fill.style.transform = 'scaleX(' + Math.max(0, Math.min(1, p)) + ')';
+  return el('div', 'ev-track chance', fill);
+}
 function topRow(r, n, commission) {
-  const legs = r.legs || [r], said = el('p', 'muted small', '');
+  const legs = r.legs || [r], said = el('p', 'muted small', ''), crown = n === null;
   const bank = el('button', 'secondary-button small-button', 'Paper bet ' + dollars(MULTI_STAKE));
   bank.onclick = () => {
     const why = bankMulti({...r, legs}, commission);
     said.textContent = why || 'Saved to the paper bank. No real bet was placed.';
     bank.disabled = !why;
   };
-  const chance = el('span', 'price side', (r.p * 100).toFixed(1) + '%');
-  return el('section', 'card board-row', el('div', 'head', el('span', 'mark', String(n)), chance),
+  return el('section', 'card board-row top-row' + (crown ? ' crown' : ''),
+    el('div', 'head', crown ? badge('OUR FAVOURITE') : el('span', 'mark', String(n)), starLine(r.stars),
+      el('span', 'price side', (r.p * 100).toFixed(1) + '%')), chanceBar(r.p),
     ...legs.map(l => el('div', 'leg', el('strong', '', l.runner + (r.legs ? ' \u2022 ' + (l.p * 100).toFixed(0) + '%' : '')),
-      el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, startAt(l.start_utc), l.basis].filter(Boolean).join(' \u2022 ')))),
-    row(r.legs ? 'Prices multiplied' : 'Price now', dollars(r.price)), row('Needs at least', dollars(r.needs)),
-    el('div', 'tabs marks', r.fair ? badge('FAIR PRICE') : badge('PRICE TOO SHORT', null, 'loss')), bank, said);
+      el('span', 'muted small', [SPORTS[l.sport] || l.sport, l.event, startAt(l.start_utc), r.legs ? dollars(l.price) : null].filter(Boolean).join(' \u2022 ')))),
+    el('div', 'trio', cell(r.legs ? 'Pays' : 'Price', dollars(r.price)), cell('Needs', dollars(r.needs)), cell('$100 brings back', dollars(r.back), 'on average')),
+    el('div', 'tabs marks', r.fair ? badge('FAIR PRICE') : badge('PRICE TOO SHORT', null, 'loss')),
+    el('details', 'evidence', el('summary', 'muted small', 'Why ' + r.stars + (r.stars === 1 ? ' star' : ' stars')),
+      ...r.why.map(([text, ok]) => el('p', 'small' + (ok ? '' : ' muted'), (ok ? '\u2605 ' : '\u2606 ') + text + (ok ? '' : ': not yet')))), bank, said);
+}
+function topScore(d) {
+  const stars = d.score.filter(s => s.kind === 'stars'), multis = d.score.filter(s => s.kind === 'multis');
+  const line = (name, s) => row(name + ' \u2022 ' + s.won + ' of ' + s.bets + ' won', (s.net_dollars < 0 ? '\u2212' : '+') + dollars(Math.abs(s.net_dollars)));
+  const named = s => (s.name.startsWith('racing') ? 'Racing multis $' : 'All multis $') + s.name.split(':')[1] + '+';
+  return box(head('Are these lists winning?'), ...stars.map(s => line(s.name + (s.name === '1' ? ' star' : ' stars'), s)), ...multis.map(s => line(named(s), s)),
+    d.score.length ? note('Every listed pick at $2 on paper, after commission. It fills in by itself as results arrive.')
+      : empty('Scoring has just started. Each pick is kept before its start and marked when the result arrives.'));
 }
 async function topScreen() {
-  const d = await api('/top20');
-  const rows = top_.kind === 'singles' ? d.singles : d.multis[top_.kind];
+  const d = await api('/top20?sport=' + top_.sport);
+  const long = top_.kind === 'long';
+  const rows = top_.kind === 'singles' ? d.singles : long && top_.long === 'runner' ? d.long[top_.band] : d.multis[long ? top_.band : top_.pays];
   const share = v => (v * 100).toFixed(0) + '%';
+  const multi = top_.kind === 'multis' || long && top_.long === 'multi';
   return [brand(), title('Top 20 most likely'), jediMenu('top20'), el('h2', '', boardTime([{priced_utc: d.priced_utc}])),
-    toggles(top_.kind, [['singles', 'Singles'], ['2', 'Multis $2+'], ['5', 'Multis $5+'], ['10', 'Multis $10+']], v => { top_.kind = v; }),
-    note('Number 1 is the most likely to win. The chance is our estimate, not a promise. A likely winner can still be a poor bet if the price is too short.'),
-    top_.kind === 'singles' ? null : note('Two to four legs. The chance multiplies the legs, as if none affects another.'),
-    ...(rows.length ? rows.map((r, i) => topRow(r, i + 1, d.commission)) : [box(empty('Nothing with a fresh price yet. This fills as races are priced.'))]),
+    toggles(top_.kind, [['singles', 'Singles'], ['multis', 'Multis'], ['long', 'Long shots']], v => { top_.kind = v; }),
+    toggles(top_.sport, TOP_SPORTS, v => { top_.sport = v; }),
+    top_.kind === 'multis' ? toggles(top_.pays, [['2', 'Pays $2+'], ['3', 'Pays $3+'], ['4', 'Pays $4+']], v => { top_.pays = v; }) : null,
+    long ? toggles(top_.long, [['runner', 'One runner'], ['multi', 'Multi']], v => { top_.long = v; }) : null,
+    long ? toggles(top_.band, [['5', multi ? '$5+' : '$5 to $10'], ['10', multi ? '$10+' : '$10 to $20'], ['20', '$20+']], v => { top_.band = v; }) : null,
+    top_.kind === 'singles' && d.favourite ? topRow(d.favourite, null, d.commission) : null,
+    note('Number 1 is the most likely to win. Stars count what stands behind it. A $2.00 bet at a 50% chance breaks even at best.'),
+    multi ? note('Two to four legs. The chance multiplies the legs, as if none affects another. Many of these share a leg, so they win or lose together.') : null,
+    long ? note('Long shots lose most of the time. In our finished races, every price group from $5 up lost money. Paper only.') : null,
+    ...(rows.length ? rows.map((r, i) => topRow(r, i + 1, d.commission)) : [box(empty('Nothing with a fresh price yet. Races fill in during the last hours before they start.'))]),
+    topScore(d),
     d.proof.length ? box(head('How our chances are going'), ...d.proof.map(b => row('Given ' + share(b.low) + ' to ' + share(b.high) + ' \u2022 ' + b.picks + ' picks',
       'said ' + share(b.said) + ', won ' + share(b.won))), note('Every finished pick so far. The closer the two figures, the better. Small groups jump around.')) : null,
     bookBox()];

@@ -353,6 +353,15 @@ textarea.field{min-height:96px;resize:vertical}
 .board-row .leg strong{color:var(--value)}
 .board-row .badge{align-self:flex-start}
 .board-row>.head .price{font-size:26px}
+.stars{font-size:16px;line-height:1;letter-spacing:.08em;margin-left:auto;white-space:nowrap}
+.stars .on{color:var(--g-hi)}
+.stars .dim{color:var(--quiet)}
+.top-row .chance{height:6px}
+.top-row .evidence summary{justify-content:flex-start}
+.top-row .evidence p{margin:4px 0}
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.trio .price{font-size:18px}
+.card.crown{background:linear-gradient(155deg,rgba(201,162,74,.20),rgba(201,162,74,.04) 55%),var(--plate) padding-box,var(--rim) border-box}
 .card.pick{flex-direction:row;align-items:center;gap:12px;padding:14px}
 .pick .grow strong,.pick .grow span{display:block}
 .pick .end{flex:none;text-align:right}

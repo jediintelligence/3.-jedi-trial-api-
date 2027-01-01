@@ -102,7 +102,7 @@ def call(provider, model, system, user, post=_post):
             url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/chat/completions"
         body = {"model": model, "messages": [{"role": "system", "content": system},
                                              {"role": "user", "content": user}]}
-        if provider == "groq" and "gpt-oss" in model:  # its free limit is tokens a minute
+        if provider in ("groq", "cloudflare") and "gpt-oss" in model:  # the free limits count tokens
             body["reasoning_effort"] = "low"
         if provider == "cloudflare":  # its default of 256 cuts the answer off
             body["max_tokens"] = 4096

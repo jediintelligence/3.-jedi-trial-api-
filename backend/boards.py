@@ -4,8 +4,6 @@ A row is MODEL only where a pick passed every gate. Everything else takes its
 probability from the market and says MARKET-ONLY.
 """
 import json
-import math
-import re
 from datetime import datetime, timedelta, timezone
 from itertools import combinations
 
@@ -53,9 +51,14 @@ def latest_prices(conn, start, end):
     return out
 
 
+# A race's prices stay loose until close to the jump. Over 1,700 finished races the middle price
+# gave the favourite's chance as well on a loose book as on a tight one, so a list may use it.
+LOOSE_BOOK = 1.60
+
+
 def entries(conn, horizon, now, commission, every=False):
     """One row per market: the gated pick, else the market's own favourite. With every, a pick
-    turned down only for its price still gives its chance."""
+    turned down only for its price still gives its chance, and so does a loose race."""
     start, end = window(horizon, now)
     picks = {r[0]: (r[1], r[2], _basis(r[3], r[4]), r[5]) for r in conn.execute(
         "SELECT t.market_id, t.selection, t.confidence, t.gates_flags, t.agents, COALESCE(t.gates_failed, '') "
@@ -68,7 +71,8 @@ def entries(conn, horizon, now, commission, every=False):
         "t.market_id WHERE m.event_start_utc > ? AND m.event_start_utc <= ?", (start, end)).fetchall()}
     out = []
     for market_id, (row, prices, at) in latest_prices(conn, start, end).items():
-        if not markets.book_ok(prices.values()):
+        book = markets.book(prices.values())
+        if not (markets.book_ok(prices.values()) or every and row["race_no"] and len(prices) > 1 and 1 <= book <= LOOSE_BOOK):
             continue
         mids = {r: row["mids"][r] for r in prices}
         pick = picks.get(market_id)
@@ -83,12 +87,16 @@ def entries(conn, horizon, now, commission, every=False):
             p, market_only = (1 / mids[runner]) / sum(1 / v for v in mids.values()), True
             basis = "Price only"
         price = prices[runner]
+        extra = {}
+        if every:  # every runner's chance from the middle price, for the long shots
+            total = sum(1 / v for v in mids.values())
+            extra = {"tight": markets.book_ok(prices.values()), "field": {r: (1 / mids[r] / total, prices[r]) for r in prices}}
         where = f"{row['venue'] or ''}{' R' + str(row['race_no']) if row['race_no'] else ''}".strip()
         out.append({"market_id": market_id, "ticket_id": tickets.get((market_id, runner)), "sport": row["sport"], "sports": [row["sport"]],
                     "event": where, "market": row["market_name"], "market_type": row["market_type"],
                     "two_way": len(prices) == 2, "start_utc": row["event_start_utc"], "priced_utc": at,
                     "runner": runner, "p": p, "price": price, "ev": p * net(price, commission) - 1, "basis": basis,
-                    "afl_model": bool(forecast and max(forecast.values()) > .5), "market_only": market_only, **_freshness(now, row["event_start_utc"], at)})
+                    "afl_model": bool(forecast and max(forecast.values()) > .5), "market_only": market_only, **extra, **_freshness(now, row["event_start_utc"], at)})
     return out
 
 
@@ -244,71 +252,6 @@ def build(conn, horizon, now, commission, book=None, hours=None):
         row["score"] = row["ev"] * row["p"] - LEG_COST * len(row["legs"])
     best = _best(pool)
     return {"horizon": horizon, "singles": singles, "multis": multis, "best": best}
-
-
-TOP_LEGS, TOP_MAX_LEGS, TOP_REPEAT, TOP_AGE_MINUTES = 24, 4, 5, 90
-PAYS = (2, 5, 10)  # the least a multi on each list returns per dollar
-BANDS = ((0, .3), (.3, .45), (.45, .6), (.6, 1.01))
-
-
-def top(conn, now, commission):
-    """The twenty likeliest singles, and the twenty likeliest multis at each payout,
-    strictly by chance. Later days are used only when the next 24 hours are short."""
-    oldest = (now - timedelta(minutes=TOP_AGE_MINUTES)).strftime(FORMAT)
-    singles = []
-    for horizon in HORIZONS:
-        if len(singles) < SIZE:
-            likeliest = {}  # one row an event, however many markets it has
-            for row in singles + [r for r in entries(conn, horizon, now, commission, True) if (r["priced_utc"] or "") >= oldest]:
-                held = likeliest.get(_race(row))
-                if not held or row["p"] > held["p"]:
-                    likeliest[_race(row)] = row
-            singles = sorted(likeliest.values(), key=lambda r: (-r["p"], r["start_utc"], r["market_id"]))
-    made = []
-    for size in range(LEGS, TOP_MAX_LEGS + 1):
-        for legs in combinations(singles[:TOP_LEGS], size):
-            price = math.prod(leg["price"] for leg in legs)
-            if price >= PAYS[0]:
-                made.append((math.prod(leg["p"] for leg in legs), price, legs))
-    made.sort(key=lambda m: (-m[0], -m[1], [leg["market_id"] for leg in m[2]]))
-
-    def priced(row):  # the least that pays for the risk, after commission
-        needs = 1 + (1 / row["p"] - 1) / (1 - commission)
-        return {**row, "needs": math.ceil(needs * 100 - 1e-9) / 100, "fair": row["price"] >= needs}
-
-    multis = {}
-    for least in PAYS:
-        used, chosen = {}, set()
-        for most in (TOP_REPEAT, TOP_REPEAT * 2, SIZE):  # the same leg again only when the list is short
-            for i, (_, price, legs) in enumerate(made):
-                if len(chosen) == SIZE:
-                    break
-                if price < least or i in chosen or any(used.get(leg["market_id"], 0) >= most for leg in legs):
-                    continue
-                used.update({leg["market_id"]: used.get(leg["market_id"], 0) + 1 for leg in legs})
-                chosen.add(i)
-        out = [priced({"p": made[i][0], "price": made[i][1], "legs": list(made[i][2]),
-                       "start_utc": min(leg["start_utc"] for leg in made[i][2])}) for i in sorted(chosen)]
-        multis[str(least)] = out
-    return {"singles": [priced(r) for r in singles[:SIZE]], "multis": multis, "proof": proof(conn), "commission": commission,
-            "priced_utc": max((r["priced_utc"] for r in singles[:SIZE]), default=None)}
-
-
-def proof(conn):
-    """How often finished picks won against the chance given beforehand."""
-    bare = lambda name: re.sub(r"^\s*\d+\.\s*", "", name or "")
-    results = {(r[0], bare(r[1])): r[2] for r in conn.execute(
-        "SELECT market_id, runner, status FROM race_result WHERE status IN ('WINNER', 'LOSER')").fetchall()}
-    done = [(r[2], results[r[0], bare(r[1])] == "WINNER") for r in conn.execute(
-        "SELECT market_id, selection, confidence FROM trial_ticket WHERE confidence IS NOT NULL").fetchall()
-        if (r[0], bare(r[1])) in results]
-    out = []
-    for low, high in BANDS:
-        group = [d for d in done if low <= d[0] < high]
-        if group:
-            out.append({"low": low, "high": min(high, 1), "picks": len(group), "said": sum(d[0] for d in group) / len(group),
-                        "won": sum(d[1] for d in group) / len(group)})
-    return out
 
 
 def counts(conn, now):
