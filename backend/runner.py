@@ -31,7 +31,7 @@ def work():
         top20.record()
         upgrade.score()
         from backend import api, product  # they import the engine this runs beside
-        ready.warm(((("scores",), api.scores_data), (("boards", "today", None), product.board_data),
+        ready.warm(((("scores",), api.scores_data), (("record",), product.record_data), (("boards", "today", None), product.board_data),
                     (("agents", False), api.overview_data)))
     except Exception as exc:  # the message could echo a secret
         print(f"[agents] FAILED {type(exc).__name__}", flush=True)
