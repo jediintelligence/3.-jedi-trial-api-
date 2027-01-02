@@ -687,3 +687,7 @@ def test_a_fight_with_no_league_is_kept_and_other_sports_are_not(monkeypatch):
     monkeypatch.setitem(LISTED, "c", [game])
     load(tick=False)
     assert "7.3" in kinds() and "4.2" not in kinds()
+
+
+def test_gosfords_second_name_is_known():
+    assert racing_authorities.KNOWN["gosford city"] == "NSW"
